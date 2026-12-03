@@ -2473,8 +2473,8 @@ var require_utils = __commonJS({
         str[i] === token && ind++;
       return ind;
     }
-    function removeDotSegments(path10) {
-      let input2 = path10, output2 = [], nextSlash = -1, len = 0;
+    function removeDotSegments(path11) {
+      let input2 = path11, output2 = [], nextSlash = -1, len = 0;
       for (; len = input2.length; ) {
         if (len === 1) {
           if (input2 === ".")
@@ -2529,10 +2529,10 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path10) {
-      if (path10 === "" || path10[0] === "/")
-        return removeDotSegments(path10);
-      let segments = path10.split("/"), last = segments.length - 1, output2 = [], trailingDirectory = !1;
+    function removeDotSegmentsRelative(path11) {
+      if (path11 === "" || path11[0] === "/")
+        return removeDotSegments(path11);
+      let segments = path11.split("/"), last = segments.length - 1, output2 = [], trailingDirectory = !1;
       for (let i = 0; i <= last; i++) {
         let segment = segments[i];
         segment === "." || segment === ".." ? (segment === ".." && (output2.length !== 0 && output2[output2.length - 1] !== ".." ? output2.pop() : output2.push("..")), trailingDirectory = i === last) : output2.push(segment);
@@ -2777,8 +2777,8 @@ var require_schemes = __commonJS({
     }
     function wsSerialize(wsComponent) {
       if ((wsComponent.port === (wsIsSecure(wsComponent) ? 443 : 80) || wsComponent.port === "") && (wsComponent.port = void 0), typeof wsComponent.secure == "boolean" && (wsComponent.scheme = wsComponent.secure ? "wss" : "ws", wsComponent.secure = void 0), wsComponent.resourceName) {
-        let queryIndex = wsComponent.resourceName.indexOf("?"), path10 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path10 && path10 !== "/" ? path10 : void 0, wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1), wsComponent.resourceName = void 0;
+        let queryIndex = wsComponent.resourceName.indexOf("?"), path11 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0, wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1), wsComponent.resourceName = void 0;
       }
       return wsComponent.fragment = void 0, wsComponent;
     }
@@ -5415,11 +5415,11 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs11, exportName) {
+    function addFormats(ajv, list, fs12, exportName) {
       var _a3, _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 || (_b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`);
       for (let f of list)
-        ajv.addFormat(f, fs11[f]);
+        ajv.addFormat(f, fs12[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: !0 });
@@ -5429,8 +5429,8 @@ var require_dist = __commonJS({
 
 // src/server/index.mjs
 import crypto4 from "node:crypto";
-import fs10 from "node:fs";
-import path9 from "node:path";
+import fs11 from "node:fs";
+import path10 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -5682,7 +5682,7 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  let { data, path: path10, errorMaps, issueData } = params, fullPath = [...path10, ...issueData.path || []], fullIssue = {
+  let { data, path: path11, errorMaps, issueData } = params, fullPath = [...path11, ...issueData.path || []], fullIssue = {
     ...issueData,
     path: fullPath
   };
@@ -5771,8 +5771,8 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path10, key) {
-    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path10, this._key = key;
+  constructor(parent, value, path11, key) {
+    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path11, this._key = key;
   }
   get path() {
     return this._cachedPath.length || (Array.isArray(this._key) ? this._cachedPath.push(...this._path, ...this._key) : this._cachedPath.push(...this._path, this._key)), this._cachedPath;
@@ -8755,8 +8755,8 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path10) {
-  return path10 ? path10.reduce((acc, key) => acc?.[key], obj) : obj;
+function getElementAtPath(obj, path11) {
+  return path11 ? path11.reduce((acc, key) => acc?.[key], obj) : obj;
 }
 function promiseAllObject(promisesObj) {
   let keys = Object.keys(promisesObj), promises = keys.map((key) => promisesObj[key]);
@@ -8994,10 +8994,10 @@ function explicitlyAborted(x, startIndex = 0) {
       return !0;
   return !1;
 }
-function prefixIssues(path10, issues) {
+function prefixIssues(path11, issues) {
   return issues.map((iss) => {
     var _a3;
-    return (_a3 = iss).path ?? (_a3.path = []), iss.path.unshift(path10), iss;
+    return (_a3 = iss).path ?? (_a3.path = []), iss.path.unshift(path11), iss;
   });
 }
 function unwrapMessage(message) {
@@ -9330,16 +9330,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
   return { formErrors, fieldErrors };
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
-  let fieldErrors = { _errors: [] }, processError = (error63, path10 = []) => {
+  let fieldErrors = { _errors: [] }, processError = (error63, path11 = []) => {
     for (let issue2 of error63.issues)
       if (issue2.code === "invalid_union" && issue2.errors.length)
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
       else if (issue2.code === "invalid_key")
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       else if (issue2.code === "invalid_element")
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       else {
-        let fullpath = [...path10, ...issue2.path];
+        let fullpath = [...path11, ...issue2.path];
         if (fullpath.length === 0)
           fieldErrors._errors.push(mapper(issue2));
         else {
@@ -9365,17 +9365,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
   return processError(error62), fieldErrors;
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
-  let result = { errors: [] }, processError = (error63, path10 = []) => {
+  let result = { errors: [] }, processError = (error63, path11 = []) => {
     var _a3;
     for (let issue2 of error63.issues)
       if (issue2.code === "invalid_union" && issue2.errors.length)
-        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
       else if (issue2.code === "invalid_key")
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       else if (issue2.code === "invalid_element")
-        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
       else {
-        let fullpath = [...path10, ...issue2.path];
+        let fullpath = [...path11, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -9395,8 +9395,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
   return processError(error62), result;
 }
 function toDotPath(_path) {
-  let segs = [], path10 = _path.map((seg) => typeof seg == "object" ? seg.key : seg);
-  for (let seg of path10)
+  let segs = [], path11 = _path.map((seg) => typeof seg == "object" ? seg.key : seg);
+  for (let seg of path11)
     typeof seg == "number" ? segs.push(`[${seg}]`) : typeof seg == "symbol" ? segs.push(`[${JSON.stringify(String(seg))}]`) : /[^\w$]/.test(seg) ? segs.push(`[${JSON.stringify(seg)}]`) : (segs.length && segs.push("."), segs.push(seg));
   return segs.join("");
 }
@@ -21176,8 +21176,8 @@ function normalizeObjectSchema(schema) {
       return schema;
   }
 }
-function getDotPath(path10) {
-  return path10.length === 0 ? "object root" : path10.reduce((acc, seg, index) => index === 0 ? String(seg) : typeof seg == "number" ? `${acc}[${seg}]` : `${acc}.${seg}`, "");
+function getDotPath(path11) {
+  return path11.length === 0 ? "object root" : path11.reduce((acc, seg, index) => index === 0 ? String(seg) : typeof seg == "number" ? `${acc}[${seg}]` : `${acc}.${seg}`, "");
 }
 function getParseErrorMessage(error62) {
   if (error62 && typeof error62 == "object") {
@@ -23126,12 +23126,12 @@ function decodeJSONPointerSegment(segment) {
 function resolveRef(ref, ctx) {
   if (!ref.startsWith("#"))
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
-  let path10 = ref.slice(1).split("/").filter(Boolean);
-  if (path10.length === 0)
+  let path11 = ref.slice(1).split("/").filter(Boolean);
+  if (path11.length === 0)
     return ctx.rootSchema;
   let defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path10[0] === defsKey) {
-    let key = path10[1] === void 0 ? void 0 : decodeJSONPointerSegment(path10[1]);
+  if (path11[0] === defsKey) {
+    let key = path11[1] === void 0 ? void 0 : decodeJSONPointerSegment(path11[1]);
     if (!key || !ctx.defs[key])
       throw new Error(`Reference not found: ${ref}`);
     return ctx.defs[key];
@@ -28304,6 +28304,12 @@ function createThreadRecord(defaultDir, {
     return hydrateThread(row);
   });
 }
+function getThreadById(defaultDir, threadId) {
+  return withProjectDb(defaultDir, (db) => {
+    let row = db.prepare("SELECT * FROM threads WHERE id = ?").get(threadId);
+    return hydrateThread(row);
+  });
+}
 function listThreads(defaultDir, { status, includeResolved = !0 } = {}) {
   return withProjectDb(defaultDir, (db) => {
     let sql = "SELECT * FROM threads", params = [];
@@ -29915,10 +29921,261 @@ async function handleUpdaterAction(data = {}, { globalDataDir: globalDataDir2, r
   return { ok: !snap.error, ...snap };
 }
 
+// src/core/transcript.mjs
+import fs10 from "node:fs";
+import os4 from "node:os";
+import path9 from "node:path";
+var DEFAULT_BRAIN_ROOT = path9.join(os4.homedir(), ".gemini", "antigravity", "brain"), VALID_CONV_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/, MAX_ITEM_CHARS = 16e3;
+function safeJsonParse(str) {
+  try {
+    return JSON.parse(str);
+  } catch {
+    return null;
+  }
+}
+function cleanUserInputText(raw) {
+  if (!raw || typeof raw != "string")
+    return { text: "", injectedContext: !1, viaPanelFollowup: !1 };
+  let text = raw, reqMatch = text.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i);
+  reqMatch ? text = reqMatch[1] : text = text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "").replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, ""), text = text.trim();
+  let viaPanelFollowup = !1;
+  text.startsWith("[Project Hub \u9762\u677F\u8FFD\u95EE]") && (viaPanelFollowup = !0, text = text.replace(/^\[Project Hub 面板追问\]\s*/i, "").trim());
+  let injectedContext = !1;
+  if (/^\[Project Hub (?:讨论串任务|定时例程讨论串)\]/.test(text)) {
+    injectedContext = !0;
+    let taskMatch = text.match(/###\s*(?:本讨论串具体任务|例程任务)\s*\n+([\s\S]*?)(?:\n+---\n+###\s*完工汇报规范|$)/);
+    taskMatch && taskMatch[1].trim() && (text = taskMatch[1].trim());
+  }
+  return {
+    text: text.slice(0, MAX_ITEM_CHARS),
+    injectedContext,
+    viaPanelFollowup
+  };
+}
+function parseSystemMessage(raw) {
+  if (!raw || typeof raw != "string") return null;
+  let lastOpen = raw.lastIndexOf("<SYSTEM_MESSAGE>"), lastClose = raw.lastIndexOf("</SYSTEM_MESSAGE>"), inner = (lastOpen >= 0 && lastClose > lastOpen ? raw.slice(lastOpen + 16, lastClose) : raw).trim();
+  if (!inner || /sender=[^\s]+\/task-\d+/i.test(inner) || /\[Project Hub 共享记忆增量同步/.test(inner)) return null;
+  let msgMatch = inner.match(/^\[Message\][^\n]*?content=([\s\S]*)$/i);
+  if (msgMatch) {
+    let payload = msgMatch[1].trim(), viaPanelFollowup = !1;
+    return payload.startsWith("[Project Hub \u9762\u677F\u8FFD\u95EE]") && (viaPanelFollowup = !0, payload = payload.replace(/^\[Project Hub 面板追问\]\s*/i, "").trim()), payload ? {
+      text: payload.slice(0, MAX_ITEM_CHARS),
+      viaPanelFollowup
+    } : null;
+  }
+  return null;
+}
+function parseAskQuestionCalls(toolCalls) {
+  if (!Array.isArray(toolCalls)) return null;
+  let askCall = toolCalls.find((tc) => tc && tc.name === "ask_question");
+  if (!askCall) return null;
+  let rawQuestions = askCall.args?.questions, parsed = null;
+  return Array.isArray(rawQuestions) ? parsed = rawQuestions : typeof rawQuestions == "string" && (parsed = safeJsonParse(rawQuestions)), !Array.isArray(parsed) || parsed.length === 0 ? [{ question: "\u8BA8\u8BBA\u4E32\u6B63\u5728\u7B49\u5F85\u4F60\u5728\u539F\u751F\u754C\u9762\u505A\u51FA\u9009\u62E9", options: [] }] : parsed.slice(0, 6).map((q) => ({
+    question: String(q?.question || "\u8BF7\u9009\u62E9").slice(0, 400),
+    options: Array.isArray(q?.options) ? q.options.slice(0, 8).map((o) => String(o).slice(0, 160)) : []
+  }));
+}
+function summarizeToolCalls(toolNames) {
+  let counts = /* @__PURE__ */ new Map();
+  for (let name of toolNames)
+    counts.set(name, (counts.get(name) || 0) + 1);
+  let parts = [];
+  for (let [name, count] of counts.entries())
+    parts.push(count > 1 ? `${name} \xD7${count}` : name);
+  return parts.join(", ");
+}
+function loadFullLinesMap(fullPath, neededSteps) {
+  let map2 = /* @__PURE__ */ new Map();
+  if (!neededSteps.size || !fs10.existsSync(fullPath)) return map2;
+  try {
+    let lines = fs10.readFileSync(fullPath, "utf8").split(/\r?\n/);
+    for (let line of lines) {
+      if (!line) continue;
+      let stepMatch = line.match(/"step_index"\s*:\s*(\d+)/);
+      if (!stepMatch) continue;
+      let idx = Number(stepMatch[1]);
+      if (!neededSteps.has(idx)) continue;
+      let obj = safeJsonParse(line);
+      obj && typeof obj.content == "string" && map2.set(idx, obj.content);
+    }
+  } catch {
+  }
+  return map2;
+}
+function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_BRAIN_ROOT } = {}) {
+  let cid = String(conversationId || "").trim();
+  if (!cid || !VALID_CONV_ID_RE.test(cid))
+    return {
+      exists: !1,
+      conversationId: cid,
+      signature: "",
+      items: [],
+      totalItems: 0,
+      hasMore: !1,
+      lastModel: null,
+      tokenUsage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+      pendingAskQuestion: null
+    };
+  let logsDir = path9.join(brainRoot, cid, ".system_generated", "logs"), compactPath = path9.join(logsDir, "transcript.jsonl"), fullPath = path9.join(logsDir, "transcript_full.jsonl");
+  if (!fs10.existsSync(compactPath))
+    return {
+      exists: !1,
+      conversationId: cid,
+      signature: "",
+      items: [],
+      totalItems: 0,
+      hasMore: !1,
+      lastModel: null,
+      tokenUsage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+      pendingAskQuestion: null
+    };
+  let stat;
+  try {
+    stat = fs10.statSync(compactPath);
+  } catch {
+    return {
+      exists: !1,
+      conversationId: cid,
+      signature: "",
+      items: [],
+      totalItems: 0,
+      hasMore: !1,
+      lastModel: null,
+      tokenUsage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+      pendingAskQuestion: null
+    };
+  }
+  let signature = `${Math.trunc(stat.mtimeMs)}:${stat.size}`, raw = "";
+  try {
+    raw = fs10.readFileSync(compactPath, "utf8");
+  } catch {
+    return {
+      exists: !1,
+      conversationId: cid,
+      signature,
+      items: [],
+      totalItems: 0,
+      hasMore: !1,
+      lastModel: null,
+      tokenUsage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+      pendingAskQuestion: null
+    };
+  }
+  let records = [], truncatedSteps = /* @__PURE__ */ new Set();
+  for (let line of raw.split(/\r?\n/)) {
+    if (!line) continue;
+    let obj = safeJsonParse(line);
+    obj && (records.push(obj), (obj.type === "USER_INPUT" || obj.type === "PLANNER_RESPONSE" || obj.type === "SYSTEM_MESSAGE") && Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes("content") && typeof obj.step_index == "number" && truncatedSteps.add(obj.step_index));
+  }
+  let fullMap = loadFullLinesMap(fullPath, truncatedSteps), items = [], lastModel = null, totalIn = 0, totalCache = 0, totalOut = 0, pendingToolNames = [], pendingToolStart = null, pendingAskQuestion = null, flushTools = () => {
+    pendingToolNames.length !== 0 && (items.push({
+      kind: "tool_group",
+      count: pendingToolNames.length,
+      summary: summarizeToolCalls(pendingToolNames),
+      createdAt: pendingToolStart
+    }), pendingToolNames = [], pendingToolStart = null);
+  };
+  for (let obj of records) {
+    let content = typeof obj.step_index == "number" && fullMap.has(obj.step_index) ? fullMap.get(obj.step_index) : obj.content;
+    if (obj.type === "USER_INPUT") {
+      flushTools(), pendingAskQuestion = null;
+      let cleaned = cleanUserInputText(content);
+      if (!cleaned.text) continue;
+      items.push({
+        kind: "user",
+        stepIndex: obj.step_index ?? null,
+        text: cleaned.text,
+        injectedContext: cleaned.injectedContext,
+        viaPanelFollowup: cleaned.viaPanelFollowup,
+        createdAt: obj.created_at || null
+      });
+      continue;
+    }
+    if (obj.type === "SYSTEM_MESSAGE") {
+      let parsedSys = parseSystemMessage(content);
+      if (!parsedSys) continue;
+      flushTools(), pendingAskQuestion = null, items.push({
+        kind: parsedSys.viaPanelFollowup ? "user" : "system_message",
+        stepIndex: obj.step_index ?? null,
+        text: parsedSys.text,
+        viaPanelFollowup: parsedSys.viaPanelFollowup,
+        createdAt: obj.created_at || null
+      });
+      continue;
+    }
+    if (obj.type === "PLANNER_RESPONSE") {
+      obj.model && (lastModel = obj.model), typeof obj.input_tokens == "number" && (totalIn += obj.input_tokens), typeof obj.cache_read_tokens == "number" && (totalCache += obj.cache_read_tokens), typeof obj.output_tokens == "number" && (totalOut += obj.output_tokens);
+      let askQuestions = parseAskQuestionCalls(obj.tool_calls), visibleRaw = typeof content == "string" ? content.trim() : "";
+      if (visibleRaw) {
+        flushTools();
+        let hubSummary = "", hubWaiting = "", sumMatch = visibleRaw.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
+        sumMatch && (hubSummary = sumMatch[1].trim());
+        let waitMatch = visibleRaw.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
+        waitMatch && (hubWaiting = waitMatch[1].trim());
+        let cleanedReply = visibleRaw.replace(/\n?\s*\[HUB_SUMMARY:\s*[^\]]+\]\s*/gi, `
+`).replace(/\n?\s*\[HUB_WAITING:\s*[^\]]+\]\s*/gi, `
+`).trim().slice(0, MAX_ITEM_CHARS);
+        items.push({
+          kind: "assistant",
+          stepIndex: obj.step_index ?? null,
+          text: cleanedReply || hubSummary || visibleRaw.slice(0, MAX_ITEM_CHARS),
+          model: obj.model || lastModel || null,
+          hubSummary,
+          hubWaiting,
+          toolCount: Array.isArray(obj.tool_calls) ? obj.tool_calls.length : 0,
+          createdAt: obj.created_at || null
+        });
+      } else if (Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0 && !askQuestions) {
+        pendingToolStart || (pendingToolStart = obj.created_at || null);
+        for (let tc of obj.tool_calls)
+          tc?.name && tc.name !== "update_focus" && tc.name !== "update_steps" && pendingToolNames.push(tc.name);
+      }
+      askQuestions && (flushTools(), pendingAskQuestion = {
+        questions: askQuestions,
+        createdAt: obj.created_at || null
+      }, items.push({
+        kind: "waiting_question",
+        stepIndex: obj.step_index ?? null,
+        questions: askQuestions,
+        createdAt: obj.created_at || null
+      }));
+      continue;
+    }
+    if (obj.type === "ERROR_MESSAGE") {
+      flushTools();
+      let errText2 = String(obj.error || obj.content || "\u6267\u884C\u53D1\u751F\u9519\u8BEF").trim().slice(0, 2e3);
+      items.push({
+        kind: "error",
+        stepIndex: obj.step_index ?? null,
+        text: errText2,
+        createdAt: obj.created_at || null
+      });
+    }
+  }
+  flushTools();
+  let maxItems = Math.max(10, Math.min(200, Number(limit) || 80)), totalItems = items.length, sliced = totalItems > maxItems ? items.slice(totalItems - maxItems) : items;
+  return {
+    exists: !0,
+    conversationId: cid,
+    signature,
+    items: sliced,
+    totalItems,
+    hasMore: totalItems > maxItems,
+    lastModel,
+    tokenUsage: {
+      inputTokens: totalIn,
+      cacheReadTokens: totalCache,
+      outputTokens: totalOut
+    },
+    pendingAskQuestion
+  };
+}
+
 // src/server/index.mjs
-var __dirname2 = path9.dirname(fileURLToPath2(import.meta.url)), pluginRoot = fs10.existsSync(path9.join(__dirname2, "app.html")) ? path9.resolve(__dirname2, "..") : path9.resolve(__dirname2, "..", ".."), globalDataDir = resolveGlobalDataDir(), APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
+var __dirname2 = path10.dirname(fileURLToPath2(import.meta.url)), pluginRoot = fs11.existsSync(path10.join(__dirname2, "app.html")) ? path10.resolve(__dirname2, "..") : path10.resolve(__dirname2, "..", ".."), globalDataDir = resolveGlobalDataDir(), APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.1.0"
+  version: "1.2.0"
 });
 function okJson(summaryText, structured) {
   return {
@@ -29946,7 +30203,7 @@ function errText(message) {
   };
 }
 async function detectCurrentNativeSession() {
-  let sess = readJsonSafe(path9.join(globalDataDir, "last-active-session.json"), null);
+  let sess = readJsonSafe(path10.join(globalDataDir, "last-active-session.json"), null);
   if (!sess?.conversationId) return null;
   let antigravityProjectId = null, convTitle = "";
   if (isConversationApiAvailable(globalDataDir))
@@ -29962,7 +30219,7 @@ async function detectCurrentNativeSession() {
     convTitle,
     defaultDir,
     linkedDirs,
-    suggestedName: defaultDir ? path9.basename(defaultDir) : convTitle || "\u65B0\u534F\u8C03\u8005\u9879\u76EE",
+    suggestedName: defaultDir ? path10.basename(defaultDir) : convTitle || "\u65B0\u534F\u8C03\u8005\u9879\u76EE",
     updatedAt: sess.updatedAt
   };
 }
@@ -30046,7 +30303,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }
   return {
-    version: "1.1.0",
+    version: "1.2.0",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     daemon: {
@@ -30075,7 +30332,7 @@ ${instr.content.trim()}` : "",
     mem.index.content.trim() ? `---
 ### \u9879\u76EE\u5171\u4EAB\u8BB0\u5FC6 (MEMORY.md)
 ${mem.index.content.trim()}` : "",
-    mem.topics.length > 0 ? `### \u53EF\u6309\u9700\u8BFB\u53D6\u7684\u4E13\u9898\u8BB0\u5FC6 (${path9.join(proj.defaultDir, ".project-hub", "memory", "topics")})
+    mem.topics.length > 0 ? `### \u53EF\u6309\u9700\u8BFB\u53D6\u7684\u4E13\u9898\u8BB0\u5FC6 (${path10.join(proj.defaultDir, ".project-hub", "memory", "topics")})
 ` + mem.topics.map((t) => `- ${t.filename}: ${t.preview}`).join(`
 `) : "",
     `---
@@ -30141,7 +30398,7 @@ server.registerResource(
     }
   },
   async () => {
-    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path9.join(pluginRoot, "dist", "app.html"), html = fs10.existsSync(htmlPath) ? fs10.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${htmlPath}</p></body></html>`;
+    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path10.join(pluginRoot, "dist", "app.html"), html = fs11.existsSync(htmlPath) ? fs11.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${htmlPath}</p></body></html>`;
     return {
       contents: [
         {
@@ -30227,9 +30484,9 @@ server.registerTool(
     }
   },
   async ({ timeoutMs = 5e3 }) => {
-    let { id } = enqueueEvent({ type: "ping_daemon" }, globalDataDir), q = getQueuePaths(globalDataDir), donePath = path9.join(q.done, `${id}.json`), failPath = path9.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
+    let { id } = enqueueEvent({ type: "ping_daemon" }, globalDataDir), q = getQueuePaths(globalDataDir), donePath = path10.join(q.done, `${id}.json`), failPath = path10.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
     for (; Date.now() < deadline; ) {
-      if (fs10.existsSync(donePath)) {
+      if (fs11.existsSync(donePath)) {
         let res = readJsonSafe(donePath, {});
         return okJson(`hub-daemon responded to ping ${id}.`, {
           ok: !0,
@@ -30238,7 +30495,7 @@ server.registerTool(
           daemon: readDaemonStatus(globalDataDir)
         });
       }
-      if (fs10.existsSync(failPath)) {
+      if (fs11.existsSync(failPath)) {
         let res = readJsonSafe(failPath, {});
         return errText(`hub-daemon failed ping ${id}: ${JSON.stringify(res.result)}`);
       }
@@ -30271,7 +30528,7 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside a native Antigravity Project or pass defaultDir explicitly."
         );
       let res = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path9.basename(targetDir),
+        name: name || detected?.suggestedName || path10.basename(targetDir),
         defaultDir: targetDir,
         linkedDirs: detected?.linkedDirs || [],
         antigravityProjectId: detected?.antigravityProjectId || null,
@@ -30318,7 +30575,7 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside the existing Antigravity project or pass defaultDir explicitly."
         );
       let attached = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path9.basename(targetDir),
+        name: name || detected?.suggestedName || path10.basename(targetDir),
         defaultDir: targetDir,
         linkedDirs: detected?.linkedDirs || [],
         antigravityProjectId: detected?.antigravityProjectId || null,
@@ -30797,7 +31054,7 @@ server.registerTool(
     try {
       let res = await dispatchThreadCore(args);
       return okJson(
-        `Dispatched thread '${res.thread.title}' (${res.thread.id})${res.link ? ` -> ${res.link}` : " (queued via sidecar)"}.`,
+        `Dispatched thread '${res.thread.title}' (${res.thread.id})${res.link ? ` -> [${res.thread.title}](${res.link})` : " (queued via sidecar)"}.`,
         res
       );
     } catch (e) {
@@ -31017,7 +31274,7 @@ server.registerTool(
   },
   async ({ action }) => {
     if (action === "status") {
-      let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path9.join(globalDataDir, "overlay-state.json"), null);
+      let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path10.join(globalDataDir, "overlay-state.json"), null);
       return okJson("Taskbar tray status", { overlayPrefs: daemon.status?.overlayPrefs, state });
     }
     let { id } = enqueueEvent({ type: "overlay_control", action }, globalDataDir);
@@ -31605,6 +31862,98 @@ server.registerTool(
   }
 );
 server.registerTool(
+  "app_get_thread_transcript",
+  {
+    title: "App Read Thread Conversation Transcript",
+    description: "Read a tracked thread's local conversation transcript (cleaned user/assistant turns, compact tool summaries, ask_question alerts, and live run state) for the in-panel thread viewer.",
+    inputSchema: {
+      projectKey: external_exports.string().min(1),
+      threadId: external_exports.string().min(1),
+      limit: external_exports.number().int().min(10).max(200).optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, threadId, limit = 80 }) => {
+    try {
+      let proj = requireProject(projectKey), thread = getThreadById(proj.defaultDir, threadId);
+      if (!thread) return errText(`Thread not found: ${threadId}`);
+      let transcript = readThreadTranscript(thread.conversationId, { limit }), liveRunState = null;
+      if (thread.conversationId && isConversationApiAvailable(globalDataDir))
+        try {
+          liveRunState = (await getConversation(thread.conversationId))?.state?.runState || null;
+        } catch {
+        }
+      let currentThread = thread;
+      return thread.unread && (currentThread = updateThreadRecord(proj.defaultDir, thread.id, { unread: !1 }) || thread), appOk({
+        thread: currentThread,
+        liveRunState,
+        transcript
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
+  "app_send_thread_message",
+  {
+    title: "App Send Follow-Up Message to Thread",
+    description: "Send a user follow-up message directly into a tracked thread conversation from the Project Hub panel via hub-daemon, automatically unarchiving if previously resolved.",
+    inputSchema: {
+      projectKey: external_exports.string().min(1),
+      threadId: external_exports.string().min(1),
+      message: external_exports.string().min(1).max(16e3)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, threadId, message }) => {
+    try {
+      let proj = requireProject(projectKey), thread = getThreadById(proj.defaultDir, threadId);
+      if (!thread) return errText(`Thread not found: ${threadId}`);
+      if (!thread.conversationId)
+        return errText("\u8BE5\u8BA8\u8BBA\u4E32\u5C1A\u672A\u5173\u8054\u539F\u751F\u4F1A\u8BDD ID\uFF0C\u65E0\u6CD5\u53D1\u9001\u8FFD\u95EE\u3002");
+      let cleanMsg = String(message || "").trim();
+      if (!cleanMsg) return errText("\u8FFD\u95EE\u5185\u5BB9\u4E0D\u80FD\u4E3A\u7A7A\u3002");
+      if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir))
+        try {
+          await updateConversation(thread.conversationId, { archived: !1 });
+        } catch {
+        }
+      let updatedThread = updateThreadRecord(proj.defaultDir, thread.id, {
+        status: "working",
+        statusSummary: "\u5DF2\u53D1\u9001\u8FFD\u95EE\uFF0C\u6B63\u5728\u5904\u7406\u2026",
+        waitingReason: "",
+        unread: !1
+      }), { id } = enqueueEvent(
+        {
+          type: "send_thread_message",
+          projectKey: proj.key,
+          projectName: proj.name,
+          threadId: thread.id,
+          conversationId: thread.conversationId,
+          title: `\u8FFD\u95EE \xB7 ${thread.title}`,
+          message: `[Project Hub \u9762\u677F\u8FFD\u95EE]
+${cleanMsg}`
+        },
+        globalDataDir
+      );
+      return addActivityLog(proj.defaultDir, {
+        eventType: "thread_followup_sent",
+        threadId: thread.id,
+        conversationId: thread.conversationId,
+        summary: `Panel follow-up sent to '${thread.title}': ${cleanMsg.slice(0, 80)}`
+      }), appOk({
+        ok: !0,
+        eventId: id,
+        thread: updatedThread || thread,
+        snapshot: buildAppSnapshot(projectKey)
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
   "app_updater_action",
   {
     title: "App Check or Install Plugin Updates",
@@ -31637,4 +31986,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.1.0 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.2.0 ready (globalDataDir=${globalDataDir})`);

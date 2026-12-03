@@ -608,20 +608,26 @@ async function handleEvent(filePath) {
     return;
   }
 
-  if (ev.type === "wake_coordinator") {
+  if (ev.type === "wake_coordinator" || ev.type === "send_thread_message") {
+    const isThreadFollowup = ev.type === "send_thread_message";
     const proj = ev.projectKey ? getProject(ev.projectKey, globalDataDir) : null;
-    if (proj?.paused && !ev.force) {
+    if (!isThreadFollowup && proj?.paused && !ev.force) {
       archiveEventFile(filePath, true, { skipped: "project_paused" }, globalDataDir);
       return;
     }
 
-    const convId = ev.coordinatorConversationId;
+    const convId = isThreadFollowup ? ev.conversationId : ev.coordinatorConversationId;
     if (!convId) {
-      archiveEventFile(filePath, false, { error: "Missing coordinatorConversationId" }, globalDataDir);
+      archiveEventFile(
+        filePath,
+        false,
+        { error: isThreadFollowup ? "Missing conversationId" : "Missing coordinatorConversationId" },
+        globalDataDir
+      );
       return;
     }
 
-    // Enforce post-send cooldown per coordinator so Antigravity flips RUN_STATE_RUNNING before the next wake checks idle
+    // Enforce post-send cooldown per conversation so Antigravity flips RUN_STATE_RUNNING before the next send checks idle
     const lastSent = lastWakeSentAt.get(convId) || 0;
     const sinceLast = Date.now() - lastSent;
     if (lastSent > 0 && sinceLast < WAKE_COOLDOWN_MS && !ev.skipIdleCheck) {
@@ -641,13 +647,15 @@ async function handleEvent(filePath) {
             ev.attempts = attempts;
             ev.nextRetryAt = Date.now() + delayMs;
             writeJsonAtomic(filePath, ev);
-            console.log(`[hub-daemon] coordinator ${convId} busy, deferred attempt=${attempts} (+${delayMs}ms)`);
+            console.log(
+              `[hub-daemon] ${isThreadFollowup ? "thread" : "coordinator"} ${convId} busy, deferred attempt=${attempts} (+${delayMs}ms)`
+            );
             return;
           }
           archiveEventFile(
             filePath,
             false,
-            { error: `Coordinator stayed RUN_STATE_RUNNING after ${WAKE_MAX_ATTEMPTS} retries` },
+            { error: `Target conversation stayed RUN_STATE_RUNNING after ${WAKE_MAX_ATTEMPTS} retries` },
             globalDataDir
           );
           return;
@@ -657,7 +665,7 @@ async function handleEvent(filePath) {
           archiveEventFile(
             filePath,
             false,
-            { error: `Coordinator conversation ${convId} not found (possibly deleted): ${e.message}` },
+            { error: `Target conversation ${convId} not found (possibly deleted): ${e.message}` },
             globalDataDir
           );
           return;
@@ -685,7 +693,7 @@ async function handleEvent(filePath) {
       lastWakeSentAt.set(convId, Date.now());
     }
     console.log(
-      `[hub-daemon] wake_coordinator id=${ev.id} ok=${ok} status=${finalRes.status} stderr=${finalRes.stderr.slice(0, 200)}`
+      `[hub-daemon] ${ev.type} id=${ev.id} ok=${ok} status=${finalRes.status} stderr=${finalRes.stderr.slice(0, 200)}`
     );
     archiveEventFile(filePath, ok, finalRes, globalDataDir);
     syncOverlayState(false);

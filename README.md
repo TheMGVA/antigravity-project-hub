@@ -12,25 +12,28 @@
 
 > 以下均为插件真实界面截图（使用脱敏开源示例数据）。
 
-### 1. 讨论串主控台（等待处理 / 并行运行 / 待验收 / `🔄 同步旧对话` / Artifacts）
+### 1. 讨论串主控台（等待处理 / 并行运行 / 待验收 / `🔄 同步旧对话` / 点击直进对话）
 ![讨论串主控台](docs/screenshots/01-threads-overview.png)
 
-### 2. 实时交互式总览看板（里程碑倒计时 / 卡片打勾自动回调协调者 / `×` 关闭与 `＋` 重开标签）
+### 2. 面板内嵌讨论串对话视图（`← 返回讨论串` / 实时流式记录 / 待处理提问卡 / 底部直接追问）
+![面板内嵌讨论串对话视图](docs/screenshots/08-thread-viewer.png)
+
+### 3. 实时交互式总览看板（里程碑倒计时 / 卡片打勾自动回调协调者 / `×` 关闭与 `＋` 重开标签）
 ![实时交互式总览看板](docs/screenshots/02-live-dashboard.png)
 
-### 3. 多目录上下文、置顶文件与资料库 Artifacts
+### 4. 多目录上下文、置顶文件与资料库 Artifacts
 ![多目录上下文与资料库](docs/screenshots/03-context-library.png)
 
-### 4. 双层共享记忆（`MEMORY.md` 水位条 + `topics/` 专题）与常驻项目指令
+### 5. 双层共享记忆（`MEMORY.md` 水位条 + `topics/` 专题）与常驻项目指令
 ![双层共享记忆与项目指令](docs/screenshots/04-memory-and-instructions.png)
 
-### 5. 本地 5 字段 Cron 定时巡查（唤醒协调者 / 拉起新讨论串 / 一键试跑）
+### 6. 本地 5 字段 Cron 定时巡查（唤醒协调者 / 拉起新讨论串 / 一键试跑）
 ![定时巡查例程](docs/screenshots/05-routines.png)
 
-### 6. 精确模型路由（协调者轻量高速 + 讨论串专用编排器）
+### 7. 精确模型路由（协调者轻量高速 + 讨论串专用编排器）
 ![精确模型路由](docs/screenshots/06-models-routing.png)
 
-### 7. 一键升级旧项目、内置版本检测与热更新、强提醒设置
+### 8. 一键升级旧项目、内置版本检测与热更新、强提醒设置
 ![升级旧项目、在线热更新与强提醒设置](docs/screenshots/07-upgrade-and-updater.png)
 
 ---
@@ -52,7 +55,7 @@
    - **跨轮增量 Diff 热同步（`PreInvocation` Hook）**：讨论串或协调者处于多轮对话中，若其他并行讨论串修改了 `MEMORY.md`，下一轮调用前仅自动注入行级增量 Diff，大幅节省 Token。
 
 4. **多标签控制面板（MCP App 侧边栏 + 全屏双视图）**
-   - **讨论串**：按「等待您处理 / 运行中 / 待查收 / 已解决」分组追踪，支持一键复制 `conversation://` 直达链接、搜索、状态流转与新建派发。
+   - **讨论串 + 内嵌对话视图（类 Claude 丝滑进入与秒回）**：按「等待您处理 / 运行中 / 待查收 / 已解决」分组追踪；**点击任意讨论串卡片或「查看对话 ›」直接在面板内切入完整对话流**（自动脱壳展示干净任务、合并工具调用摘要、渲染 Markdown/代码块/可点文件链接、高亮 `ask_question` 提问卡并自动刷新），底部可直接输入追问经守护进程投递（已解决讨论串追问时自动取消归档），左上角 **`← 返回讨论串`**（或按 `Esc`）一秒切回列表；同时协调者消息也默认附带一键直达原生的 `[标题](conversation://...)` 链接。
    - **上下文**：支持挂载多个本地关联文件夹，浏览目录、固定（Pin）常用文件、安全预览并挂载至当前上下文（内置二进制文件防护与越权路径拦截）、以及持久化登记项目 Artifacts。
    - **记忆与设置**：内嵌 `MEMORY.md` / 专题 / `instructions.md` 编辑器、本地 5 字段 Cron **定时巡查**（支持唤醒协调者或按指定模型拉起新讨论串 + 同分钟 `last_slot` 防重 + 一键「立即试跑」）、项目暂停、跨项目只读授权白名单与安全取消接入（不删本地文件）。
    - **实时交互式总览看板**：可同时固定多个看板标签页，支持点 **`×`** 关闭标签页（不删数据）与 **`＋`** 菜单随时重开或新建；卡片勾选框点击即持久化并自动回传 `［总览打勾］` 通知协调者。
@@ -71,13 +74,13 @@
 
 ```text
 Antigravity App
-├── Project Hub MCP App UI (dist/app.html) ──▶ MCP Server (dist/server.mjs, 57 tools)
+├── Project Hub MCP App UI (dist/app.html) ──▶ MCP Server (dist/server.mjs, 59 tools)
 │                                                    │
 │                                     (no-CSRF proxy via atomic file queue)
 │                                                    ▼
 ├── Lifecycle Hooks (src/hooks/handler.mjs) ──▶ Sidecar Daemon (src/sidecar/daemon.mjs)
 │   • SessionStart: 注入指令 + 双层记忆           • 代理 ConversationService CRUD
-│   • PreInvocation: MEMORY.md 增量 Diff 热同步    • 串行唤醒协调者 (agentapi send-message)
+│   • PreInvocation: MEMORY.md 增量 Diff 热同步    • 串行唤醒协调者与讨论串追问投递
 │   • PreToolUse: 捕获 ask_question 强提醒         • 15s 轮询本地 5 字段 Cron 定时巡查
 │   • Stop: 解析摘要/Token + 排队唤醒协调者        • OS 通知 + Windows 任务栏托盘/闪烁
 │                                                • 后台 GitHub 版本检测 + 一键安全热更新
@@ -161,7 +164,7 @@ npm run test:smoke
 
 ## English Overview
 
-**Project Hub** brings a Claude-style **Coordinator Project Workspace** natively to **Google Antigravity** (57 MCP tools) — featuring a persistent Project Coordinator, parallel persistent worker threads, automatic serialized coordinator wakeup, **one-click existing project upgrade** (`hub_upgrade_project` / `🔄 Sync Legacy Threads` to idempotently import prior native conversations and bootstrap memory), dual-tier memory (`MEMORY.md` + `memory/topics/*.md`) with `PreInvocation` line-diff hot-sync, multi-folder context & artifacts, local 5-field cron routines, live interactive overview dashboards, native OS alerts (including a dynamic Windows taskbar tray badge, flash, and toast notifications), and a **built-in GitHub version checker & safe hot-updater** (`git pull --ff-only` or Release ZIP with `node --check` syntax validation, backup, and automatic rollback).
+**Project Hub** brings a Claude-style **Coordinator Project Workspace** natively to **Google Antigravity** (59 MCP tools) — featuring a persistent Project Coordinator, parallel persistent worker threads with an **in-panel conversation viewer, inline follow-up composer, and instant `← Back` navigation**, automatic serialized coordinator wakeup, **one-click existing project upgrade** (`hub_upgrade_project` / `🔄 Sync Legacy Threads` to idempotently import prior native conversations and bootstrap memory), dual-tier memory (`MEMORY.md` + `memory/topics/*.md`) with `PreInvocation` line-diff hot-sync, multi-folder context & artifacts, local 5-field cron routines, live interactive overview dashboards, native OS alerts (including a dynamic Windows taskbar tray badge, flash, and toast notifications), and a **built-in GitHub version checker & safe hot-updater** (`git pull --ff-only` or Release ZIP with `node --check` syntax validation, backup, and automatic rollback).
 
 ### Zero-Dependency Install
 No `npm install` needed — both `dist/app.html` and `dist/server.mjs` are pre-bundled and hooks/sidecars use Antigravity's built-in Node.js runtime (`node:sqlite`, etc.):

@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 
-const app = new App({ name: "Project Hub", version: "1.1.0" }, {});
+const app = new App({ name: "Project Hub", version: "1.2.0" }, {});
 
 const BUILTIN_MODEL_GROUPS = [
   {
@@ -166,6 +166,14 @@ const state = {
   checkingUpdate: false,
   installingUpdate: false,
   syncingLegacy: false,
+  // In-panel thread conversation viewer state
+  activeThreadId: null,
+  threadDetail: null,
+  threadLoading: false,
+  threadSending: false,
+  threadDraft: "",
+  threadPendingBubble: null,
+  lastThreadSig: "",
   // Context browser state
   browseDir: null,
   browseEntries: [],
@@ -208,7 +216,8 @@ function isUserEditingOrFormOpen() {
     state.showNewThread ||
     state.showNewProject ||
     state.showNewTopic ||
-    state.editingTopic
+    state.editingTopic ||
+    (state.activeTab === "threads" && state.activeThreadId)
   ) {
     return true;
   }
@@ -244,6 +253,137 @@ function relTime(iso) {
   if (hr < 24) return `${hr}小时前`;
   const day = Math.floor(hr / 24);
   return `${day}天前`;
+}
+
+function formatClockTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function formatTokenSummary(usage) {
+  if (!usage) return "";
+  const total =
+    (Number(usage.inputTokens) || 0) +
+    (Number(usage.cacheReadTokens) || 0) +
+    (Number(usage.outputTokens) || 0);
+  if (total <= 0) return "";
+  if (total >= 1000000) return `${(total / 1000000).toFixed(1)}M tokens`;
+  if (total >= 1000) return `${(total / 1000).toFixed(1)}k tokens`;
+  return `${total} tokens`;
+}
+
+function fileUriToLocalPath(uri) {
+  try {
+    let p = decodeURIComponent(String(uri || "").replace(/^file:\/\//i, ""));
+    if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);
+    return p.split("#")[0];
+  } catch {
+    return String(uri || "").replace(/^file:\/\/\/?/i, "").split("#")[0];
+  }
+}
+
+function renderInlineMarkdown(escapedLine, proj) {
+  const threads = proj?.threads || [];
+  let s = escapedLine;
+  // Inline code spans first using placeholder tokens so other rules don't touch code
+  const codeTokens = [];
+  s = s.replace(/`([^`\n]+)`/g, (_, inner) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<code class="md-code">${inner}</code>`);
+    return `@@CODE_${idx}@@`;
+  });
+  // Markdown links: [label](file:///...) and [label](conversation://...)
+  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => {
+    if (/^file:\/\//i.test(href)) {
+      const localPath = fileUriToLocalPath(href);
+      return `<a class="md-file-link" data-act="open-file" data-path="${esc(localPath)}" title="在侧边栏打开 ${esc(localPath)}">${label}</a>`;
+    }
+    if (/^conversation:\/\//i.test(href)) {
+      const cid = href.replace(/^conversation:\/\//i, "").trim();
+      const matched = threads.find((t) => t.conversationId === cid);
+      if (matched) {
+        return `<span class="md-conv-chip" data-act="open-thread" data-tid="${esc(matched.id)}" title="在面板内查看讨论串">💬 ${label}</span>`;
+      }
+      return `<span class="md-conv-chip" data-act="copy-conv" data-cid="${esc(cid)}" data-title="${esc(label)}" title="点击复制直达链接">💬 ${label}</span>`;
+    }
+    return `<strong>${label}</strong>`;
+  });
+  // Bold **text**
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  // Restore inline code tokens
+  s = s.replace(/@@CODE_(\d+)@@/g, (_, idx) => codeTokens[Number(idx)] || "");
+  return s;
+}
+
+function renderSimpleMarkdown(rawText, proj) {
+  const src = String(rawText || "").replace(/\r\n/g, "\n");
+  if (!src.trim()) return "";
+
+  const segments = [];
+  const fenceRe = /```[^\n]*\n([\s\S]*?)```/g;
+  let lastIdx = 0;
+  let m;
+  while ((m = fenceRe.exec(src)) !== null) {
+    if (m.index > lastIdx) {
+      segments.push({ type: "text", content: src.slice(lastIdx, m.index) });
+    }
+    segments.push({ type: "code", content: m[1] });
+    lastIdx = fenceRe.lastIndex;
+  }
+  if (lastIdx < src.length) {
+    segments.push({ type: "text", content: src.slice(lastIdx) });
+  }
+
+  const out = [];
+  for (const seg of segments) {
+    if (seg.type === "code") {
+      out.push(`<pre class="md-pre"><code>${esc(seg.content.replace(/\n$/, ""))}</code></pre>`);
+      continue;
+    }
+    const lines = seg.content.split("\n");
+    let inUl = false;
+    let inOl = false;
+    const closeLists = () => {
+      if (inUl) { out.push("</ul>"); inUl = false; }
+      if (inOl) { out.push("</ol>"); inOl = false; }
+    };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd();
+      if (!line.trim()) {
+        closeLists();
+        continue;
+      }
+      const hMatch = line.match(/^#{1,4}\s+(.+)$/);
+      if (hMatch) {
+        closeLists();
+        out.push(`<div class="md-h">${renderInlineMarkdown(esc(hMatch[1]), proj)}</div>`);
+        continue;
+      }
+      const ulMatch = line.match(/^\s*[-*•]\s+(.+)$/);
+      if (ulMatch) {
+        if (inOl) { out.push("</ol>"); inOl = false; }
+        if (!inUl) { out.push("<ul>"); inUl = true; }
+        out.push(`<li>${renderInlineMarkdown(esc(ulMatch[1]), proj)}</li>`);
+        continue;
+      }
+      const olMatch = line.match(/^\s*\d+[.)]\s+(.+)$/);
+      if (olMatch) {
+        if (inUl) { out.push("</ul>"); inUl = false; }
+        if (!inOl) { out.push("<ol>"); inOl = true; }
+        out.push(`<li>${renderInlineMarkdown(esc(olMatch[1]), proj)}</li>`);
+        continue;
+      }
+      closeLists();
+      out.push(`<p>${renderInlineMarkdown(esc(line), proj)}</p>`);
+    }
+    closeLists();
+  }
+  return `<div class="md-body">${out.join("")}</div>`;
 }
 
 function toFileUri(winPath) {
@@ -424,6 +564,91 @@ async function loadFolder(dirPath) {
   }
 }
 
+function scrollThreadChatToBottom() {
+  requestAnimationFrame(() => {
+    const el = document.getElementById("thread-chat-body");
+    if (el) el.scrollTop = el.scrollHeight;
+  });
+}
+
+async function openThreadDetail(threadId) {
+  if (!threadId || !state.activeKey) return;
+  state.activeTab = "threads";
+  state.activeThreadId = threadId;
+  state.threadLoading = true;
+  state.threadPendingBubble = null;
+  state.lastThreadSig = "";
+  render();
+  await refreshThreadDetail(threadId, { scrollToBottom: true });
+}
+
+function closeThreadDetail() {
+  state.activeThreadId = null;
+  state.threadDetail = null;
+  state.threadLoading = false;
+  state.threadPendingBubble = null;
+  state.lastThreadSig = "";
+  render();
+}
+
+async function refreshThreadDetail(threadId, { fromPoll = false, scrollToBottom = false } = {}) {
+  if (!threadId || !state.activeKey) return;
+  try {
+    const res = await callTool("app_get_thread_transcript", {
+      projectKey: state.activeKey,
+      threadId
+    });
+    // Ignore stale response if user already navigated away or switched threads
+    if (state.activeThreadId !== threadId) return;
+
+    const nextSig = [
+      res?.transcript?.signature || "",
+      res?.thread?.status || "",
+      res?.liveRunState || "",
+      res?.thread?.updatedAt || ""
+    ].join("|");
+
+    // Clear optimistic pending bubble once real transcript advances
+    if (state.threadPendingBubble && state.lastThreadSig && res?.transcript?.signature && res.transcript.signature !== state.threadPendingBubble.baseSig) {
+      state.threadPendingBubble = null;
+    }
+
+    const changed = nextSig !== state.lastThreadSig;
+    state.threadDetail = res;
+    state.threadLoading = false;
+    state.lastThreadSig = nextSig;
+
+    if (fromPoll && !changed) return;
+
+    // Targeted DOM update during background poll so textarea focus & IME typing are NEVER disturbed
+    const chatBody = document.getElementById("thread-chat-body");
+    if (fromPoll && chatBody) {
+      const wasNearBottom = chatBody.scrollHeight - chatBody.scrollTop - chatBody.clientHeight < 90;
+      const proj = state.snapshot?.activeProject;
+      chatBody.innerHTML = renderThreadChatItems(res, proj);
+      const statusBadge = document.getElementById("tv-live-status");
+      if (statusBadge) {
+        statusBadge.innerHTML = renderThreadLiveBadge(res);
+      }
+      if (wasNearBottom) {
+        chatBody.scrollTop = chatBody.scrollHeight;
+      }
+      return;
+    }
+
+    render();
+    if (scrollToBottom) {
+      scrollThreadChatToBottom();
+    }
+  } catch (e) {
+    state.threadLoading = false;
+    if (!fromPoll) {
+      showToast(`加载讨论串对话失败：${e.message}`);
+      render();
+    }
+  }
+}
+
 // ============================================================================
 // RENDER FUNCTIONS
 // ============================================================================
@@ -470,7 +695,7 @@ function renderSidebar() {
       <div class="tiny" style="padding:4px 6px;border-top:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:4px;">
         <span>Daemon: ${snap?.daemon?.alive ? "在线" : "离线"}</span>
         <button class="xs ghost" data-act="open-update-card" title="检查更新或查看版本" style="padding:1px 5px;font-size:11px;">
-          ${snap?.pluginUpdate?.hasUpdate ? `⬆️ v${esc(snap.pluginUpdate.latestVersion)}` : `v${esc(snap?.pluginUpdate?.currentVersion || snap?.version || "1.1.0")}`}
+          ${snap?.pluginUpdate?.hasUpdate ? `⬆️ v${esc(snap.pluginUpdate.latestVersion)}` : `v${esc(snap?.pluginUpdate?.currentVersion || snap?.version || "1.2.0")}`}
         </button>
       </div>
     </aside>
@@ -565,15 +790,15 @@ function renderThreadRow(t) {
     .join("");
 
   return `
-    <div class="thread-row">
+    <div class="thread-row" data-act="open-thread" data-tid="${esc(t.id)}" title="点击在面板内查看完整对话与直接追问">
       <div class="thread-icon ${iconCls}">${iconGlyph}</div>
       <div class="thread-main">
         <div class="thread-top">
           <div class="thread-title">
             <span class="name">${esc(t.title)}</span>
-            ${t.model && t.model !== "inherit" ? `<span class="badge soft-gray" title="${esc(t.model)}">${esc(formatModelLabel(t.model))}</span>` : ""}
+            ${t.model && t.model !== "inherit" ? `<span class="badge soft-gray model-pill" title="${esc(t.model)}">${esc(formatModelLabel(t.model))}</span>` : ""}
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
             <span class="time-ago">${relTime(t.updatedAt)}</span>
             ${t.unread ? `<span class="unread-dot" title="未读"></span>` : ""}
           </div>
@@ -581,6 +806,7 @@ function renderThreadRow(t) {
         <div class="thread-summary">${esc(summaryLine)}</div>
         ${arts ? `<div class="thread-artifacts">${arts}</div>` : ""}
         <div class="thread-actions">
+          <button class="xs" data-act="open-thread" data-tid="${esc(t.id)}">查看对话 ›</button>
           ${
             t.conversationId
               ? `<button class="xs" data-act="copy-conv" data-cid="${esc(t.conversationId)}" data-title="${esc(t.title)}">复制直达链接</button>`
@@ -597,6 +823,257 @@ function renderThreadRow(t) {
               : `<button class="xs" data-act="thread-reopen" data-tid="${esc(t.id)}">重新打开</button>`
           }
         </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderThreadLiveBadge(detail) {
+  const t = detail?.thread;
+  if (!t) return "";
+  const running = detail?.liveRunState === "RUN_STATE_RUNNING" || t.status === "working";
+  if (t.status === "waiting_on_you") return `<span class="badge soft-amber">等待您处理</span>`;
+  if (t.status === "error") return `<span class="badge soft-red">执行出错</span>`;
+  if (running) return `<span class="badge soft-blue">运行中…</span>`;
+  if (t.status === "ready_for_review") return `<span class="badge soft-green">待查收</span>`;
+  if (t.status === "resolved") return `<span class="badge soft-green">已解决</span>`;
+  return `<span class="badge soft-gray">空闲</span>`;
+}
+
+function renderThreadChatItems(detail, proj) {
+  const t = detail?.thread;
+  const tr = detail?.transcript;
+  const isWorking = detail?.liveRunState === "RUN_STATE_RUNNING" || t?.status === "working";
+  const parts = [];
+
+  if (state.threadLoading && !tr) {
+    parts.push(`<div class="empty-state" style="padding:24px 12px;"><div class="muted">正在读取本地对话记录…</div></div>`);
+    return parts.join("");
+  }
+
+  const items = tr?.items || [];
+  if (tr?.hasMore) {
+    parts.push(`<div class="tiny" style="text-align:center;padding:2px 0;">仅展示最近 ${items.length} 条记录（共 ${tr.totalItems} 条）</div>`);
+  }
+
+  if (items.length === 0) {
+    if (t?.brief) {
+      parts.push(`
+        <div class="tv-msg user">
+          <div class="tv-msg-meta"><span>初始派发任务</span></div>
+          <div class="tv-bubble">${renderSimpleMarkdown(t.brief, proj)}</div>
+        </div>
+      `);
+    }
+    if (!isWorking) {
+      parts.push(`
+        <div class="empty-state" style="padding:20px 10px;">
+          <div class="muted">${t?.conversationId ? "本地尚无对话日志记录（可能刚启动或尚未生成首轮回复）。" : "该讨论串尚未关联原生会话 ID。"}</div>
+        </div>
+      `);
+    }
+  } else {
+    for (const item of items) {
+      if (item.kind === "user") {
+        parts.push(`
+          <div class="tv-msg user">
+            <div class="tv-msg-meta">
+              <span>${item.viaPanelFollowup ? "你（面板追问）" : item.injectedContext ? "派发任务" : "你"}</span>
+              ${item.injectedContext ? `<span class="badge soft-gray" style="font-size:10px;">已注入指令与记忆</span>` : ""}
+              ${item.createdAt ? `<span>${formatClockTime(item.createdAt)}</span>` : ""}
+            </div>
+            <div class="tv-bubble">${renderSimpleMarkdown(item.text, proj)}</div>
+          </div>
+        `);
+      } else if (item.kind === "system_message") {
+        parts.push(`
+          <div class="tv-msg user">
+            <div class="tv-msg-meta">
+              <span>📨 投递消息</span>
+              ${item.createdAt ? `<span>${formatClockTime(item.createdAt)}</span>` : ""}
+            </div>
+            <div class="tv-bubble">${renderSimpleMarkdown(item.text, proj)}</div>
+          </div>
+        `);
+      } else if (item.kind === "tool_group") {
+        parts.push(`
+          <div class="tv-tool-pill" title="${esc(item.summary)}">
+            <span>🔧</span>
+            <span>调用了 ${item.count} 次工具：${esc(item.summary)}</span>
+          </div>
+        `);
+      } else if (item.kind === "assistant") {
+        parts.push(`
+          <div class="tv-msg assistant">
+            <div class="tv-msg-meta">
+              <span>讨论串助手</span>
+              ${item.model ? `<span class="badge soft-gray model-pill" style="font-size:10px;">${esc(formatModelLabel(item.model))}</span>` : ""}
+              ${item.createdAt ? `<span>${formatClockTime(item.createdAt)}</span>` : ""}
+            </div>
+            <div class="tv-bubble">
+              ${renderSimpleMarkdown(item.text, proj)}
+              ${
+                item.hubSummary
+                  ? `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--bd);font-size:11.5px;color:var(--fg-2);">📌 汇报摘要：${esc(item.hubSummary)}</div>`
+                  : ""
+              }
+            </div>
+          </div>
+        `);
+      } else if (item.kind === "waiting_question") {
+        const qs = item.questions || [];
+        parts.push(`
+          <div class="tv-tool-pill" style="border-color:rgba(217,119,6,0.4);color:var(--amber);background:var(--amber-soft);">
+            <span>❓</span>
+            <span>发起交互提问：${esc(qs[0]?.question || "等待选择")}</span>
+          </div>
+        `);
+      } else if (item.kind === "error") {
+        parts.push(`
+          <div class="tv-msg error">
+            <div class="tv-msg-meta"><span>执行异常</span>${item.createdAt ? `<span>${formatClockTime(item.createdAt)}</span>` : ""}</div>
+            <div class="tv-bubble">${esc(item.text)}</div>
+          </div>
+        `);
+      }
+    }
+  }
+
+  // Place active waiting / ask_question alert card right after the latest turn so it is immediately visible at the bottom
+  const pendingAsk = tr?.pendingAskQuestion;
+  if (t?.status === "waiting_on_you" || pendingAsk) {
+    const qList = pendingAsk?.questions || [];
+    parts.push(`
+      <div class="tv-waiting-box">
+        <div class="tv-waiting-title">
+          <span>⚠️ 等待您处理</span>
+          ${
+            t?.conversationId
+              ? `<button class="xs" data-act="copy-conv" data-cid="${esc(t.conversationId)}" data-title="${esc(t.title)}">复制原生直达链接</button>`
+              : ""
+          }
+        </div>
+        ${
+          qList.length > 0
+            ? qList
+                .map(
+                  (q) => `
+                <div style="font-size:12.5px;font-weight:600;">${esc(q.question)}</div>
+                ${
+                  q.options?.length > 0
+                    ? `<div class="tv-opt-list">${q.options.map((o) => `<span class="tv-opt-chip">${esc(o)}</span>`).join("")}</div>`
+                    : ""
+                }`
+                )
+                .join("")
+            : `<div style="font-size:12.5px;">${esc(t?.waitingReason || "该讨论串需要您的确认或补充指示。")}</div>`
+        }
+        <div class="tiny" style="color:var(--fg-2);">
+          ${
+            qList.length > 0
+              ? "提示：原生多选弹窗需在左侧 Antigravity 原生对话中点击选项；普通文本补充也可直接在下方发送。"
+              : "你可以直接在下方输入框发送回复推进任务，或切到左侧原生会话处理。"
+          }
+        </div>
+      </div>
+    `);
+  }
+
+  if (state.threadPendingBubble) {
+    parts.push(`
+      <div class="tv-msg user pending">
+        <div class="tv-msg-meta"><span>你（正在投递…）</span><span>${formatClockTime(state.threadPendingBubble.sentAt)}</span></div>
+        <div class="tv-bubble">${renderSimpleMarkdown(state.threadPendingBubble.text, proj)}</div>
+      </div>
+    `);
+  }
+
+  if (isWorking) {
+    parts.push(`
+      <div class="tv-working-indicator">
+        <div class="thread-icon working" style="margin-top:0;"></div>
+        <span>讨论串正在后台运行中，最新回复会自动刷新…</span>
+      </div>
+    `);
+  }
+
+  return parts.join("");
+}
+
+function renderThreadDetailView(proj) {
+  const listMatch = (proj?.threads || []).find((x) => x.id === state.activeThreadId);
+  const detail = state.threadDetail?.thread?.id === state.activeThreadId ? state.threadDetail : null;
+  const t = detail?.thread || listMatch;
+
+  if (!t) {
+    return `
+      <div class="view-body">
+        <button class="tv-back-btn" data-act="close-thread">← 返回讨论串</button>
+        <div class="empty-state">
+          <div class="muted">未找到该讨论串（可能已被移除）。</div>
+        </div>
+      </div>
+    `;
+  }
+
+  const effectiveModel = detail?.transcript?.lastModel || (t.model && t.model !== "inherit" ? t.model : "");
+  const tokenText = formatTokenSummary(detail?.transcript?.tokenUsage || t.tokenUsage);
+  const arts = t.artifacts || [];
+
+  return `
+    <div class="thread-view">
+      <div class="tv-header">
+        <div class="tv-nav-row">
+          <button class="tv-back-btn" data-act="close-thread" title="返回讨论串列表（快捷键 Esc）">← 返回讨论串</button>
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <button class="xs" data-act="refresh-thread" data-tid="${esc(t.id)}" title="立即刷新对话记录">↻ 刷新</button>
+            ${
+              t.conversationId
+                ? `<button class="xs" data-act="copy-conv" data-cid="${esc(t.conversationId)}" data-title="${esc(t.title)}">复制直达链接</button>`
+                : ""
+            }
+            ${
+              t.status !== "resolved"
+                ? `<button class="xs" data-act="thread-resolve" data-tid="${esc(t.id)}">标记已解决</button>`
+                : `<button class="xs" data-act="thread-reopen" data-tid="${esc(t.id)}">重新打开</button>`
+            }
+          </div>
+        </div>
+        <div class="tv-title-row">
+          <div class="tv-title-text">${esc(t.title)}</div>
+        </div>
+        <div class="tv-meta-row">
+          <span id="tv-live-status">${renderThreadLiveBadge(detail || { thread: t })}</span>
+          ${effectiveModel ? `<span class="badge soft-gray model-pill" title="${esc(effectiveModel)}">${esc(formatModelLabel(effectiveModel))}</span>` : ""}
+          ${tokenText ? `<span class="badge soft-gray">${esc(tokenText)}</span>` : ""}
+          <span class="time-ago">更新于 ${relTime(t.updatedAt)}</span>
+        </div>
+        ${
+          arts.length > 0
+            ? `<div class="thread-artifacts" style="margin-top:2px;">${arts
+                .map((a) => `<span class="mini-art" data-act="open-file" data-path="${esc(a.path)}">📄 ${esc(a.title)}</span>`)
+                .join("")}</div>`
+            : ""
+        }
+      </div>
+
+      <div class="tv-chat" id="thread-chat-body">
+        ${renderThreadChatItems(detail || { thread: t, transcript: null }, proj)}
+      </div>
+
+      <div class="tv-composer">
+        <textarea
+          id="thread-followup-input"
+          rows="2"
+          placeholder="${t.conversationId ? "直接向此讨论串追问或补充要求…（Ctrl+Enter 发送）" : "该讨论串尚未关联原生会话 ID，暂不可追问"}"
+          ${!t.conversationId || state.threadSending ? "disabled" : ""}
+        >${esc(state.threadDraft)}</textarea>
+        <button
+          class="primary"
+          data-act="send-thread-followup"
+          data-tid="${esc(t.id)}"
+          ${!t.conversationId || state.threadSending ? "disabled" : ""}
+        >${state.threadSending ? "发送中…" : "发送追问"}</button>
       </div>
     </div>
   `;
@@ -1002,7 +1479,7 @@ function renderMemoryAndSettingsTab(proj) {
                     <span>⏰ ${esc(r.name)}</span>
                     <span class="badge soft-blue">${esc(r.cron)}</span>
                     <span class="badge ${r.enabled ? "soft-green" : "soft-gray"}">${r.enabled ? "已启用" : "已停用"}</span>
-                    <span class="badge soft-gray" title="${esc(r.model || "")}">${r.target === "new_thread" ? `新讨论串${r.model && r.model !== "inherit" ? ` · ${esc(formatModelLabel(r.model))}` : ""}` : "唤醒协调者"}</span>
+                    <span class="badge soft-gray model-pill" title="${esc(r.model || "")}">${r.target === "new_thread" ? `新讨论串${r.model && r.model !== "inherit" ? ` · ${esc(formatModelLabel(r.model))}` : ""}` : "唤醒协调者"}</span>
                   </div>
                   <span class="tiny">${r.lastRunAt ? `上次：${relTime(r.lastRunAt)}` : "尚未运行"}</span>
                 </div>
@@ -1343,7 +1820,7 @@ function render() {
       </div>
     `;
   } else if (state.activeTab === "threads") {
-    mainContent = renderThreadsTab(proj);
+    mainContent = state.activeThreadId ? renderThreadDetailView(proj) : renderThreadsTab(proj);
   } else if (state.activeTab === "context") {
     mainContent = renderContextTab(proj);
   } else if (state.activeTab === "memory") {
@@ -1486,6 +1963,9 @@ document.addEventListener("change", async (e) => {
     state.activeKey = target.value;
     state.browseDir = null;
     state.editingTopic = null;
+    state.activeThreadId = null;
+    state.threadDetail = null;
+    state.threadDraft = "";
     await refreshSnapshot(target.value);
     return;
   }
@@ -1547,6 +2027,8 @@ document.addEventListener("input", (e) => {
       el.focus();
       el.setSelectionRange(el.value.length, el.value.length);
     }
+  } else if (e.target.id === "thread-followup-input") {
+    state.threadDraft = e.target.value;
   }
 });
 
@@ -1570,15 +2052,76 @@ document.addEventListener("click", async (e) => {
       state.browseDir = null;
       state.editingTopic = null;
       state.activeTab = "threads";
+      state.activeThreadId = null;
+      state.threadDetail = null;
+      state.threadDraft = "";
       await refreshSnapshot(el.dataset.key);
     } else if (act === "switch-tab") {
-      state.activeTab = el.dataset.tab;
+      const nextTab = el.dataset.tab;
+      if (nextTab === "threads" && state.activeThreadId) {
+        state.activeThreadId = null;
+        state.threadDetail = null;
+      }
+      state.activeTab = nextTab;
       render();
       if (state.activeTab.startsWith("dash:")) {
         await refreshDashboard(state.activeTab.slice(5));
       }
+    } else if (act === "open-thread") {
+      await openThreadDetail(el.dataset.tid);
+    } else if (act === "close-thread") {
+      closeThreadDetail();
+      await refreshSnapshot(null, { fromPoll: false });
+    } else if (act === "refresh-thread") {
+      await refreshThreadDetail(el.dataset.tid || state.activeThreadId);
+      showToast("已刷新对话记录");
+    } else if (act === "send-thread-followup") {
+      const tid = el.dataset.tid || state.activeThreadId;
+      const inp = document.getElementById("thread-followup-input");
+      const msg = (inp ? inp.value : state.threadDraft).trim();
+      if (!msg) {
+        showToast("请输入追问内容");
+        return;
+      }
+      state.threadSending = true;
+      state.threadPendingBubble = {
+        text: msg,
+        sentAt: new Date().toISOString(),
+        baseSig: state.threadDetail?.transcript?.signature || ""
+      };
+      state.threadDraft = "";
+      if (inp) inp.value = "";
+      render();
+      scrollThreadChatToBottom();
+      try {
+        const res = await callTool("app_send_thread_message", {
+          projectKey: state.activeKey,
+          threadId: tid,
+          message: msg
+        });
+        if (res?.thread && state.threadDetail?.thread?.id === tid) {
+          state.threadDetail.thread = res.thread;
+        }
+        if (res?.snapshot) {
+          state.snapshot = res.snapshot;
+          state.lastSnapSig = JSON.stringify(res.snapshot);
+        }
+        showToast("已投递追问，讨论串正在处理…");
+      } catch (sendErr) {
+        state.threadPendingBubble = null;
+        state.threadDraft = msg;
+        showToast(`发送追问失败：${sendErr.message}`);
+      } finally {
+        state.threadSending = false;
+        render();
+        scrollThreadChatToBottom();
+      }
     } else if (act === "manual-refresh") {
-      await refreshSnapshot();
+      if (state.activeTab === "threads" && state.activeThreadId) {
+        await refreshThreadDetail(state.activeThreadId);
+      } else {
+        await refreshSnapshot();
+      }
       showToast("已刷新");
     } else if (act === "toggle-new-proj") {
       state.showNewProject = !state.showNewProject;
@@ -1681,6 +2224,9 @@ document.addEventListener("click", async (e) => {
         status: "resolved",
         unread: false
       });
+      if (state.activeThreadId === el.dataset.tid && state.threadDetail?.thread) {
+        state.threadDetail.thread = { ...state.threadDetail.thread, status: "resolved", unread: false };
+      }
       applySnapshot(res.snapshot);
       showToast("已标记为已解决");
     } else if (act === "thread-reopen") {
@@ -1689,6 +2235,9 @@ document.addEventListener("click", async (e) => {
         threadId: el.dataset.tid,
         status: "idle"
       });
+      if (state.activeThreadId === el.dataset.tid && state.threadDetail?.thread) {
+        state.threadDetail.thread = { ...state.threadDetail.thread, status: "idle" };
+      }
       applySnapshot(res.snapshot);
     } else if (act === "jump-instructions") {
       state.activeTab = "memory";
@@ -1959,7 +2508,7 @@ document.addEventListener("click", async (e) => {
         showToast(
           res?.hasUpdate
             ? `发现新版本 v${res.latestVersion}（请先接入任意项目在设置页一键更新）`
-            : `当前已是最新版本 v${res?.currentVersion || "1.1.0"}`
+            : `当前已是最新版本 v${res?.currentVersion || "1.2.0"}`
         );
       }
     } else if (act === "check-update") {
@@ -2099,6 +2648,17 @@ document.addEventListener("keydown", (e) => {
       document.querySelector('[data-act="send-dash-comment"]')?.click();
     }
   }
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && e.target.id === "thread-followup-input") {
+    e.preventDefault();
+    document.querySelector('[data-act="send-thread-followup"]')?.click();
+  }
+  if (e.key === "Escape" && state.activeTab === "threads" && state.activeThreadId) {
+    const tag = document.activeElement?.tagName;
+    if (tag !== "TEXTAREA" && tag !== "INPUT" && tag !== "SELECT") {
+      closeThreadDetail();
+      refreshSnapshot();
+    }
+  }
 });
 
 // ============================================================================
@@ -2127,9 +2687,13 @@ app.onhostcontextchanged = (ctx) => {
     await refreshSnapshot();
   }
 
-  // Live background refresh while view is visible (paused when editing forms/dropdowns, and skips DOM rebuild if unchanged)
+  // Live background refresh while view is visible
   setInterval(() => {
     if (document.hidden) return;
+    if (state.activeTab === "threads" && state.activeThreadId) {
+      refreshThreadDetail(state.activeThreadId, { fromPoll: true });
+      return;
+    }
     if (isUserEditingOrFormOpen()) return;
     refreshSnapshot(null, { fromPoll: true });
   }, 3500);

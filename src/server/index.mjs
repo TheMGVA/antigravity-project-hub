@@ -21,6 +21,7 @@ import {
   createThreadRecord,
   deleteRoutine,
   getRoutineById,
+  getThreadById,
   listRoutines,
   listThreads,
   THREAD_STATUSES,
@@ -67,6 +68,7 @@ import {
 import { readJsonSafe, resolveGlobalDataDir } from "../core/paths.mjs";
 import { syncExistingProjectConversations } from "../core/upgrade.mjs";
 import { handleUpdaterAction, readPersistedUpdateStatus } from "../core/updater.mjs";
+import { readThreadTranscript } from "../core/transcript.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = fs.existsSync(path.join(__dirname, "app.html"))
@@ -80,7 +82,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.1.0"
+  version: "1.2.0"
 });
 
 function okJson(summaryText, structured) {
@@ -251,7 +253,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   }
 
   return {
-    version: "1.1.0",
+    version: "1.2.0",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     daemon: {
@@ -1131,7 +1133,7 @@ server.registerTool(
     try {
       const res = await dispatchThreadCore(args);
       return okJson(
-        `Dispatched thread '${res.thread.title}' (${res.thread.id})${res.link ? ` -> ${res.link}` : " (queued via sidecar)"}.`,
+        `Dispatched thread '${res.thread.title}' (${res.thread.id})${res.link ? ` -> [${res.thread.title}](${res.link})` : " (queued via sidecar)"}.`,
         res
       );
     } catch (e) {
@@ -2036,6 +2038,126 @@ server.registerTool(
 );
 
 server.registerTool(
+  "app_get_thread_transcript",
+  {
+    title: "App Read Thread Conversation Transcript",
+    description:
+      "Read a tracked thread's local conversation transcript (cleaned user/assistant turns, compact tool summaries, ask_question alerts, and live run state) for the in-panel thread viewer.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      threadId: z.string().min(1),
+      limit: z.number().int().min(10).max(200).optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, threadId, limit = 80 }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const thread = getThreadById(proj.defaultDir, threadId);
+      if (!thread) return errText(`Thread not found: ${threadId}`);
+
+      const transcript = readThreadTranscript(thread.conversationId, { limit });
+      let liveRunState = null;
+      if (thread.conversationId && isConversationApiAvailable(globalDataDir)) {
+        try {
+          const conv = await getConversation(thread.conversationId);
+          liveRunState = conv?.state?.runState || null;
+        } catch {
+          // Best-effort only
+        }
+      }
+
+      // Clear unread badge automatically once opened in panel
+      let currentThread = thread;
+      if (thread.unread) {
+        currentThread = updateThreadRecord(proj.defaultDir, thread.id, { unread: false }) || thread;
+      }
+
+      return appOk({
+        thread: currentThread,
+        liveRunState,
+        transcript
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "app_send_thread_message",
+  {
+    title: "App Send Follow-Up Message to Thread",
+    description:
+      "Send a user follow-up message directly into a tracked thread conversation from the Project Hub panel via hub-daemon, automatically unarchiving if previously resolved.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      threadId: z.string().min(1),
+      message: z.string().min(1).max(16000)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, threadId, message }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const thread = getThreadById(proj.defaultDir, threadId);
+      if (!thread) return errText(`Thread not found: ${threadId}`);
+      if (!thread.conversationId) {
+        return errText("该讨论串尚未关联原生会话 ID，无法发送追问。");
+      }
+
+      const cleanMsg = String(message || "").trim();
+      if (!cleanMsg) return errText("追问内容不能为空。");
+
+      // Automatically unarchive native conversation if thread was resolved & auto-archived
+      if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir)) {
+        try {
+          await updateConversation(thread.conversationId, { archived: false });
+        } catch {
+          // Best-effort
+        }
+      }
+
+      const updatedThread = updateThreadRecord(proj.defaultDir, thread.id, {
+        status: "working",
+        statusSummary: "已发送追问，正在处理…",
+        waitingReason: "",
+        unread: false
+      });
+
+      const { id } = enqueueEvent(
+        {
+          type: "send_thread_message",
+          projectKey: proj.key,
+          projectName: proj.name,
+          threadId: thread.id,
+          conversationId: thread.conversationId,
+          title: `追问 · ${thread.title}`,
+          message: `[Project Hub 面板追问]\n${cleanMsg}`
+        },
+        globalDataDir
+      );
+
+      addActivityLog(proj.defaultDir, {
+        eventType: "thread_followup_sent",
+        threadId: thread.id,
+        conversationId: thread.conversationId,
+        summary: `Panel follow-up sent to '${thread.title}': ${cleanMsg.slice(0, 80)}`
+      });
+
+      return appOk({
+        ok: true,
+        eventId: id,
+        thread: updatedThread || thread,
+        snapshot: buildAppSnapshot(projectKey)
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
   "app_updater_action",
   {
     title: "App Check or Install Plugin Updates",
@@ -2077,4 +2199,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.1.0 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.2.0 ready (globalDataDir=${globalDataDir})`);
