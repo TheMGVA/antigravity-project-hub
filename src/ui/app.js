@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 
-const app = new App({ name: "Project Hub", version: "1.0.0" }, {});
+const app = new App({ name: "Project Hub", version: "1.1.0" }, {});
 
 const BUILTIN_MODEL_GROUPS = [
   {
@@ -163,6 +163,9 @@ const state = {
   editingRoutineId: null,
   confirmUnregisterKey: null,
   detectedNative: null,
+  checkingUpdate: false,
+  installingUpdate: false,
+  syncingLegacy: false,
   // Context browser state
   browseDir: null,
   browseEntries: [],
@@ -464,8 +467,11 @@ function renderSidebar() {
                 .join("")
         }
       </div>
-      <div class="tiny" style="padding:4px 6px;border-top:1px solid var(--bd);">
-        Daemon: ${snap?.daemon?.alive ? "在线 · agentapi 就绪" : "离线"}
+      <div class="tiny" style="padding:4px 6px;border-top:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:4px;">
+        <span>Daemon: ${snap?.daemon?.alive ? "在线" : "离线"}</span>
+        <button class="xs ghost" data-act="open-update-card" title="检查更新或查看版本" style="padding:1px 5px;font-size:11px;">
+          ${snap?.pluginUpdate?.hasUpdate ? `⬆️ v${esc(snap.pluginUpdate.latestVersion)}` : `v${esc(snap?.pluginUpdate?.currentVersion || snap?.version || "1.1.0")}`}
+        </button>
       </div>
     </aside>
   `;
@@ -477,7 +483,7 @@ function renderNewProjectForm() {
   return `
     <div class="drawer">
       <div class="card-title">
-        <span>接入协调者项目（写入本地 .project-hub 隐藏目录）</span>
+        <span>接入 / 升级协调者项目（写入本地 .project-hub 隐藏目录）</span>
         <button class="xs ghost" data-act="toggle-new-proj">✕</button>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -502,6 +508,15 @@ function renderNewProjectForm() {
         <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
           <input type="checkbox" id="np-bind-coord" checked />
           <span>同时将当前对话绑定并置顶为项目「协调者」</span>
+        </label>`
+          : ""
+      }
+      ${
+        det?.antigravityProjectId
+          ? `
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+          <input type="checkbox" id="np-import-legacy" checked />
+          <span>同时收编该原生项目已有历史对话成为讨论串（升级旧项目）</span>
         </label>`
           : ""
       }
@@ -611,6 +626,11 @@ function renderThreadsTab(proj) {
       ${renderNewProjectForm()}
       <div class="row" style="margin-bottom:10px;">
         <input type="search" id="search-threads" value="${esc(state.searchThreads)}" placeholder="搜索讨论串标题或摘要…" />
+        ${
+          proj.config?.antigravityProjectId
+            ? `<button style="flex:0 0 auto;" data-act="sync-native-threads" ${state.syncingLegacy ? "disabled" : ""} title="从 Antigravity 原生项目导入未纳管的历史对话">${state.syncingLegacy ? "同步中…" : "🔄 同步旧对话"}</button>`
+            : ""
+        }
         <button class="primary" style="flex:0 0 auto;" data-act="toggle-new-thread">＋ 派发讨论串</button>
       </div>
 
@@ -1094,6 +1114,62 @@ function renderMemoryAndSettingsTab(proj) {
         </div>
       </div>
 
+      ${
+        cfg.antigravityProjectId
+          ? `
+      <div class="card">
+        <div class="card-title"><span>升级旧项目 · 收编原生历史对话</span></div>
+        <div class="tiny" style="margin-bottom:8px;">幂等扫描当前原生项目下所有未纳管的旧对话并转为受追踪讨论串，后续追问可自动享受记忆 Diff 热同步与完工回调。</div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:8px;cursor:pointer;">
+          <input type="checkbox" id="sync-include-archived" />
+          <span>同时导入已归档的旧对话（自动归入「已解决」）</span>
+        </label>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button class="xs" data-act="sync-native-threads" ${state.syncingLegacy ? "disabled" : ""}>${state.syncingLegacy ? "正在导入…" : "🔄 仅导入历史对话"}</button>
+          <button class="xs primary" data-act="sync-native-and-summarize" ${state.syncingLegacy ? "disabled" : ""}>${state.syncingLegacy ? "正在导入…" : "✨ 导入并让协调者提炼 MEMORY.md"}</button>
+        </div>
+      </div>`
+          : ""
+      }
+
+      ${(() => {
+        const upd = state.snapshot?.pluginUpdate || {};
+        const curV = upd.currentVersion || state.snapshot?.version || "1.1.0";
+        const latV = upd.latestVersion || curV;
+        const hasUpd = Boolean(upd.hasUpdate);
+        const busyUpd = Boolean(state.installingUpdate || upd.updating);
+        const checkedStr = upd.checkedAtMs > 0 ? `上次检查：${relTime(new Date(upd.checkedAtMs).toISOString())}` : "尚未检查";
+        return `
+      <div class="card" id="update-card">
+        <div class="card-title">
+          <span>插件版本与在线热更新</span>
+          <span class="badge ${hasUpd ? "soft-green" : "soft-gray"}">${hasUpd ? `发现新版本 v${esc(latV)}` : `当前 v${esc(curV)}`}</span>
+        </div>
+        <div class="tiny" style="margin-bottom:6px;">
+          当前版本：<code>v${esc(curV)}</code> · GitHub 最新：<code>v${esc(latV)}</code> · ${esc(checkedStr)}
+        </div>
+        ${upd.error ? `<div class="tiny" style="color:var(--red);margin-bottom:6px;">检查异常：${esc(upd.error)}</div>` : ""}
+        ${
+          hasUpd && upd.releaseNotes
+            ? `<div class="muted" style="font-size:11.5px;white-space:pre-wrap;background:var(--bg-2);padding:6px 8px;border-radius:6px;margin-bottom:8px;max-height:90px;overflow:auto;">${esc(upd.releaseNotes)}</div>`
+            : ""
+        }
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:8px;cursor:pointer;">
+          <input type="checkbox" id="toggle-auto-update" ${upd.autoInstallUpdates ? "checked" : ""} />
+          <span>检测到新版本时自动下载安装并热重启</span>
+        </label>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button class="xs" data-act="check-update" ${state.checkingUpdate || busyUpd ? "disabled" : ""}>${state.checkingUpdate ? "正在检查…" : "检查更新"}</button>
+          ${
+            hasUpd
+              ? `<button class="xs primary" data-act="install-update" ${busyUpd ? "disabled" : ""}>${busyUpd ? "正在下载校验并安装…" : `⬆️ 一键热更新至 v${esc(latV)}`}</button>`
+              : ""
+          }
+          <button class="xs" data-act="copy-release-url" data-url="${esc(upd.releaseUrl || "https://github.com/TheMGVA/antigravity-project-hub/releases/latest")}">复制 Release 链接</button>
+        </div>
+      </div>`;
+      })()}
+
       <div class="card">
         <div class="card-title">
           <span>取消接入此项目</span>
@@ -1370,6 +1446,11 @@ function render() {
               </div>`
                 : ""
             }
+            ${
+              snap?.pluginUpdate?.hasUpdate
+                ? `<button class="xs primary" data-act="open-update-card" title="点击查看并一键热更新">⬆️ v${esc(snap.pluginUpdate.latestVersion)}</button>`
+                : ""
+            }
             <span class="dot ${snap.daemon?.alive ? "green" : "gray"}" title="${snap.daemon?.alive ? "Daemon 在线" : "Daemon 离线"}"></span>
             <button class="xs ghost" data-act="manual-refresh" title="手动刷新">↻</button>
           </div>
@@ -1406,6 +1487,22 @@ document.addEventListener("change", async (e) => {
     state.browseDir = null;
     state.editingTopic = null;
     await refreshSnapshot(target.value);
+    return;
+  }
+  if (target.id === "toggle-auto-update") {
+    try {
+      const res = await callTool("app_updater_action", {
+        action: "set_prefs",
+        autoInstallUpdates: Boolean(target.checked)
+      });
+      if (state.snapshot && res?.pluginUpdate) {
+        state.snapshot.pluginUpdate = res.pluginUpdate;
+      }
+      showToast(target.checked ? "已开启新版本自动下载安装" : "已切换为手动确认更新");
+      render();
+    } catch (err) {
+      showToast(`保存更新偏好失败：${err.message}`);
+    }
     return;
   }
   if (target.dataset?.act === "dash-check") {
@@ -1507,6 +1604,7 @@ document.addEventListener("click", async (e) => {
       const linkedRaw = document.getElementById("np-linked")?.value.trim();
       const threadDefaultModel = readModelPickerValue("np-model", "np-model-custom", "inherit");
       const bindAsCoordinator = Boolean(document.getElementById("np-bind-coord")?.checked);
+      const importExistingThreads = Boolean(document.getElementById("np-import-legacy")?.checked);
       if (!name || !defaultDir) {
         showToast("请填写项目名称和默认本地文件夹路径");
         return;
@@ -1519,12 +1617,15 @@ document.addEventListener("click", async (e) => {
         antigravityProjectId: state.detectedNative?.antigravityProjectId || undefined,
         coordinatorConversationId: state.detectedNative?.conversationId || undefined,
         bindAsCoordinator,
+        importExistingThreads,
         threadDefaultModel
       });
       state.showNewProject = false;
       state.detectedNative = null;
       applySnapshot(res.snapshot);
-      showToast(`已接入项目「${name}」${res.pinned ? "并置顶协调者" : ""}`);
+      showToast(
+        `已接入项目「${name}」${res.pinned ? "并置顶协调者" : ""}${res.importedCount > 0 ? `，导入 ${res.importedCount} 条历史对话` : ""}`
+      );
     } else if (act === "toggle-new-thread") {
       state.showNewThread = !state.showNewThread;
       render();
@@ -1818,6 +1919,95 @@ document.addEventListener("click", async (e) => {
       await callTool("app_tray_control", { action: el.dataset.cmd });
       setTimeout(() => refreshSnapshot(), 600);
       showToast("已执行托盘/提醒指令");
+    } else if (act === "sync-native-threads" || act === "sync-native-and-summarize") {
+      const wakeSummarize = act === "sync-native-and-summarize";
+      const includeArchived = Boolean(document.getElementById("sync-include-archived")?.checked);
+      state.syncingLegacy = true;
+      render();
+      try {
+        const res = await callTool("app_sync_native_threads", {
+          projectKey: state.activeKey,
+          includeArchived,
+          archiveOlderThanDays: 14,
+          wakeCoordinatorToSummarize: wakeSummarize
+        });
+        applySnapshot(res.snapshot);
+        if (res.importedCount > 0) {
+          showToast(
+            `已收编 ${res.importedCount} 条历史对话${wakeSummarize ? "，已通知协调者提炼 MEMORY.md" : ""}`
+          );
+        } else {
+          showToast(`未发现新的未纳管对话（已跳过 ${res.skippedExistingCount || 0} 条已纳管对话）`);
+        }
+      } finally {
+        state.syncingLegacy = false;
+        render();
+      }
+    } else if (act === "open-update-card") {
+      if (state.activeKey) {
+        state.activeTab = "memory";
+        state.settingsSubTab = "advanced";
+        render();
+        setTimeout(() => {
+          document.getElementById("update-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 60);
+      } else {
+        showToast("正在检查 GitHub 最新版本…");
+        const res = await callTool("app_updater_action", { action: "check", force: true });
+        if (state.snapshot && res?.pluginUpdate) state.snapshot.pluginUpdate = res.pluginUpdate;
+        render();
+        showToast(
+          res?.hasUpdate
+            ? `发现新版本 v${res.latestVersion}（请先接入任意项目在设置页一键更新）`
+            : `当前已是最新版本 v${res?.currentVersion || "1.1.0"}`
+        );
+      }
+    } else if (act === "check-update") {
+      state.checkingUpdate = true;
+      render();
+      try {
+        const res = await callTool("app_updater_action", { action: "check", force: true });
+        if (state.snapshot && res?.pluginUpdate) {
+          state.snapshot.pluginUpdate = res.pluginUpdate;
+        }
+        if (res?.error) {
+          showToast(`检查更新失败：${res.error}`);
+        } else if (res?.hasUpdate) {
+          showToast(`发现新版本 v${res.latestVersion}，可点击一键热更新`);
+        } else {
+          showToast(`当前已是最新版本 v${res?.currentVersion || "1.1.0"}`);
+        }
+      } finally {
+        state.checkingUpdate = false;
+        render();
+      }
+    } else if (act === "install-update") {
+      state.installingUpdate = true;
+      render();
+      try {
+        const res = await callTool("app_updater_action", { action: "install" });
+        if (state.snapshot && res?.pluginUpdate) {
+          state.snapshot.pluginUpdate = res.pluginUpdate;
+        }
+        if (res?.ok && res?.updated) {
+          showToast(res.message || `已更新至 v${res.currentVersion}，重开面板即可加载新界面`);
+        } else if (res?.ok && !res?.updated) {
+          showToast(res.message || `当前已是最新版本 v${res.currentVersion}`);
+        } else {
+          showToast(`热更新失败：${res?.error || "请稍后重试"}`);
+        }
+      } finally {
+        state.installingUpdate = false;
+        render();
+      }
+    } else if (act === "copy-release-url") {
+      const url = el.dataset.url || "https://github.com/TheMGVA/antigravity-project-hub/releases/latest";
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast("已复制 GitHub Release 链接");
+      } catch {
+        showToast(url);
+      }
     } else if (act === "ask-unregister-proj") {
       state.confirmUnregisterKey = state.activeKey;
       render();

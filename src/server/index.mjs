@@ -52,6 +52,7 @@ import {
   upsertDashboard
 } from "../core/dashboards.mjs";
 import {
+  callDaemonEvent,
   enqueueEvent,
   getQueuePaths,
   readDaemonStatus
@@ -64,6 +65,8 @@ import {
   updateConversation
 } from "../core/conversation_client.mjs";
 import { readJsonSafe, resolveGlobalDataDir } from "../core/paths.mjs";
+import { syncExistingProjectConversations } from "../core/upgrade.mjs";
+import { handleUpdaterAction, readPersistedUpdateStatus } from "../core/updater.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = fs.existsSync(path.join(__dirname, "app.html"))
@@ -77,7 +80,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.0.0"
+  version: "1.1.0"
 });
 
 function okJson(summaryText, structured) {
@@ -248,8 +251,9 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   }
 
   return {
-    version: "1.0.0",
+    version: "1.1.0",
     requestedTab: requestedTab || null,
+    pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     daemon: {
       alive: daemon.alive,
       pid: daemon.status?.pid || null,
@@ -544,6 +548,105 @@ server.registerTool(
       });
       return okJson(
         `Attached native project '${res.config.name}' (${res.config.key}), antigravityProjectId=${res.config.antigravityProjectId || "none"}, coordinator=${res.config.coordinatorConversationId || "none"}, pinned=${res.pinned}.`,
+        res
+      );
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "hub_upgrade_project",
+  {
+    title: "Upgrade Existing Native Project to Coordinator Project",
+    description:
+      "Claude-style one-step upgrade for an existing Antigravity project: attaches the current native project (if not already attached), binds/pins the current conversation as Coordinator, imports all existing historical conversations in that native project as tracked Project Hub threads, scans existing README/AGENTS docs read-only, writes memory/topics/legacy-history.md, and returns a digest so the Coordinator can initialize MEMORY.md, instructions.md, and the overview dashboard.",
+    inputSchema: {
+      name: z.string().optional(),
+      defaultDir: z.string().optional(),
+      coordinatorModel: z.string().optional(),
+      threadDefaultModel: z.string().optional(),
+      includeArchived: z.boolean().optional(),
+      archiveOlderThanDays: z.number().int().min(0).max(3650).optional()
+    }
+  },
+  async ({
+    name,
+    defaultDir,
+    coordinatorModel = "inherit",
+    threadDefaultModel = "inherit",
+    includeArchived = false,
+    archiveOlderThanDays = 14
+  } = {}) => {
+    try {
+      const detected = await detectCurrentNativeSession();
+      const targetDir = defaultDir || detected?.defaultDir;
+      if (!targetDir) {
+        return errText(
+          "Could not auto-detect a local workspace folder. Open a conversation inside the existing Antigravity project or pass defaultDir explicitly."
+        );
+      }
+      const attached = await attachNativeProjectCore({
+        name: name || detected?.suggestedName || path.basename(targetDir),
+        defaultDir: targetDir,
+        linkedDirs: detected?.linkedDirs || [],
+        antigravityProjectId: detected?.antigravityProjectId || null,
+        coordinatorConversationId: detected?.conversationId || null,
+        bindAsCoordinator: Boolean(detected?.conversationId),
+        coordinatorModel,
+        threadDefaultModel
+      });
+
+      let syncRes = null;
+      if (attached.config.antigravityProjectId && attached.config.antigravityProjectId !== "outside-of-project") {
+        syncRes = await syncExistingProjectConversations(
+          {
+            projectKey: attached.config.key,
+            includeArchived,
+            archiveOlderThanDays,
+            writeLegacyDigestTopic: true
+          },
+          globalDataDir
+        );
+      }
+
+      const summaryText = syncRes
+        ? `Upgraded existing project '${attached.config.name}' (${attached.config.key}): imported ${syncRes.importedCount} legacy conversation(s) (skipped ${syncRes.skippedExistingCount} already tracked), detected ${syncRes.detectedDocs.length} local doc(s).\n\n${syncRes.coordinatorBootstrapPrompt}`
+        : `Attached project '${attached.config.name}' (${attached.config.key}), but no native antigravityProjectId was detected to import historical conversations.`;
+
+      return okJson(summaryText, {
+        project: attached.config,
+        pinned: attached.pinned,
+        upgrade: syncRes
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "hub_sync_native_threads",
+  {
+    title: "Sync Existing Native Project Conversations",
+    description:
+      "Idempotently import any untracked historical or manually created Antigravity conversations belonging to a linked project into Project Hub threads.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      includeArchived: z.boolean().optional(),
+      archiveOlderThanDays: z.number().int().min(0).max(3650).optional(),
+      writeLegacyDigestTopic: z.boolean().optional()
+    }
+  },
+  async ({ projectKey, includeArchived = false, archiveOlderThanDays = 14, writeLegacyDigestTopic = true }) => {
+    try {
+      const res = await syncExistingProjectConversations(
+        { projectKey, includeArchived, archiveOlderThanDays, writeLegacyDigestTopic },
+        globalDataDir
+      );
+      return okJson(
+        `Synced native project '${res.projectName}': imported ${res.importedCount} conversation(s), skipped ${res.skippedExistingCount} already tracked.`,
         res
       );
     } catch (e) {
@@ -1337,6 +1440,7 @@ server.registerTool(
       antigravityProjectId: z.string().optional(),
       coordinatorConversationId: z.string().optional(),
       bindAsCoordinator: z.boolean().optional(),
+      importExistingThreads: z.boolean().optional(),
       coordinatorModel: z.string().optional(),
       threadDefaultModel: z.string().optional()
     },
@@ -1357,7 +1461,25 @@ server.registerTool(
       if (args.description) {
         updateProjectSettings(res.config.key, { description: args.description }, globalDataDir);
       }
-      return appOk({ ok: true, projectKey: res.config.key, pinned: res.pinned, snapshot: buildAppSnapshot(res.config.key) });
+      let importedCount = 0;
+      if (args.importExistingThreads && res.config.antigravityProjectId) {
+        try {
+          const synced = await syncExistingProjectConversations(
+            { projectKey: res.config.key, includeArchived: false, archiveOlderThanDays: 14, writeLegacyDigestTopic: true },
+            globalDataDir
+          );
+          importedCount = synced.importedCount;
+        } catch (syncErr) {
+          console.error("[project-hub] importExistingThreads warning:", syncErr.message);
+        }
+      }
+      return appOk({
+        ok: true,
+        projectKey: res.config.key,
+        pinned: res.pinned,
+        importedCount,
+        snapshot: buildAppSnapshot(res.config.key)
+      });
     } catch (e) {
       return errText(e.message);
     }
@@ -1868,6 +1990,91 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "app_sync_native_threads",
+  {
+    title: "App Sync Existing Native Conversations",
+    description: "Import existing native Antigravity conversations of a project into Project Hub threads and optionally wake the Coordinator to summarize history into MEMORY.md.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      includeArchived: z.boolean().optional(),
+      archiveOlderThanDays: z.number().int().min(0).max(3650).optional(),
+      wakeCoordinatorToSummarize: z.boolean().optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, includeArchived = false, archiveOlderThanDays = 14, wakeCoordinatorToSummarize = false }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const res = await syncExistingProjectConversations(
+        { projectKey, includeArchived, archiveOlderThanDays, writeLegacyDigestTopic: true },
+        globalDataDir
+      );
+      if (wakeCoordinatorToSummarize && proj.coordinatorConversationId && (res.importedCount > 0 || res.detectedDocs.length > 0)) {
+        enqueueEvent(
+          {
+            type: "wake_coordinator",
+            projectKey: proj.key,
+            projectName: proj.name,
+            coordinatorConversationId: proj.coordinatorConversationId,
+            title: `旧项目升级汇总 · ${proj.name}`,
+            message: res.coordinatorBootstrapPrompt,
+            force: true
+          },
+          globalDataDir
+        );
+      }
+      return appOk({
+        ok: true,
+        ...res,
+        snapshot: buildAppSnapshot(projectKey)
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "app_updater_action",
+  {
+    title: "App Check or Install Plugin Updates",
+    description: "Check GitHub for newer Project Hub releases, toggle auto-update preference, or trigger a safe one-click hot update.",
+    inputSchema: {
+      action: z.enum(["check", "install", "set_prefs"]),
+      force: z.boolean().optional(),
+      autoInstallUpdates: z.boolean().optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ action, force = true, autoInstallUpdates }) => {
+    try {
+      const daemon = readDaemonStatus(globalDataDir);
+      let result;
+      if (daemon.alive) {
+        const timeoutMs = action === "install" ? 65000 : 18000;
+        const rpc = await callDaemonEvent(
+          { type: "updater_action", action, force, autoInstallUpdates },
+          timeoutMs,
+          globalDataDir
+        );
+        result = rpc.result || {};
+      } else {
+        result = await handleUpdaterAction(
+          { action, force, autoInstallUpdates },
+          { globalDataDir, rootDir: pluginRoot }
+        );
+      }
+      return appOk({
+        ...result,
+        pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot)
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.0.0 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.1.0 ready (globalDataDir=${globalDataDir})`);

@@ -27,6 +27,11 @@ import {
 import { getMemoryStatus, readInstructions } from "../core/memory.mjs";
 import { matchesCron, minuteSlotKey } from "../core/cron.mjs";
 import { nowIso, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
+import {
+  handleUpdaterAction,
+  maybeRunBackgroundUpdateCycle,
+  registerHotRestartHandler
+} from "../core/updater.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const globalDataDir = resolveGlobalDataDir();
@@ -349,6 +354,13 @@ function publishHeartbeat() {
 
 console.log(`[hub-daemon] started pid=${process.pid} dataDir=${globalDataDir}`);
 console.log(`[hub-daemon] agentapiFound=${agentApi.found} path=${agentApi.path}`);
+registerHotRestartHandler(() => {
+  console.log("[hub-daemon] exiting cleanly for hot restart after plugin update...");
+  if (overlayChild && !overlayChild.killed) {
+    try { overlayChild.kill(); } catch {}
+  }
+  process.exit(0);
+});
 const prunedInit = pruneRuntimeStorage(globalDataDir);
 if (prunedInit.removed > 0) {
   console.log(`[hub-daemon] startup pruned ${prunedInit.removed} stale runtime file(s)`);
@@ -704,6 +716,26 @@ async function handleEvent(filePath) {
     return;
   }
 
+  if (ev.type === "updater_action") {
+    try {
+      const res = await handleUpdaterAction(
+        {
+          action: ev.action || "check",
+          force: ev.force !== false,
+          autoInstallUpdates: ev.autoInstallUpdates
+        },
+        { globalDataDir }
+      );
+      lastEventAt = nowIso();
+      processedCount++;
+      archiveEventFile(filePath, Boolean(res?.ok !== false), res, globalDataDir);
+      publishHeartbeat();
+    } catch (e) {
+      archiveEventFile(filePath, false, { error: e.message }, globalDataDir);
+    }
+    return;
+  }
+
   if (ev.type === "create_thread") {
     if (!agentApi.found) {
       archiveEventFile(filePath, false, { error: "agentapi executable not found on PATH" }, globalDataDir);
@@ -752,3 +784,11 @@ setInterval(() => {
     console.log(`[hub-daemon] periodic pruned ${removed} stale runtime file(s)`);
   }
 }, 600000);
+
+// Background GitHub version check (+ optional auto-install) 15s after startup and every 30 min
+setTimeout(() => {
+  maybeRunBackgroundUpdateCycle({ globalDataDir }).catch(() => {});
+}, 15000).unref?.();
+setInterval(() => {
+  maybeRunBackgroundUpdateCycle({ globalDataDir }).catch(() => {});
+}, 30 * 60 * 1000).unref?.();

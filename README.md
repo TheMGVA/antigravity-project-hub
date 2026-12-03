@@ -54,10 +54,13 @@
    - **记忆与设置**：内嵌 `MEMORY.md` / 专题 / `instructions.md` 编辑器、本地 5 字段 Cron **定时巡查**（支持唤醒协调者或按指定模型拉起新讨论串 + 同分钟 `last_slot` 防重 + 一键「立即试跑」）、项目暂停、跨项目只读授权白名单与安全取消接入（不删本地文件）。
    - **实时交互式总览看板**：可同时固定多个看板标签页，支持点 **`×`** 关闭标签页（不删数据）与 **`＋`** 菜单随时重开或新建；卡片勾选框点击即持久化并自动回传 `［总览打勾］` 通知协调者。
 
-5. **强提醒系统与跨平台支持**
+5. **一键升级已有旧项目（Claude 同款历史收编）**
+   - 对 Antigravity 左侧已有的老项目，直接发送「用 Project Hub 升级当前旧项目」或在面板勾选/点击 **`🔄 同步旧对话`**：自动幂等收编该项目下既有历史对话为受追踪讨论串，只读扫描现有 `README.md` / `AGENTS.md` 并汇总至 `memory/topics/legacy-history.md`，由协调者自动提炼初始 `MEMORY.md` 与进度总览看板。
+
+6. **强提醒系统、内置版本检测与一键热更新**
    - **Windows**：常驻系统任务栏通知区动态数字徽标图标（空闲灰 `P` / 运行蓝 / 待查绿 / 待处理橙色脉冲）+ 原生 Toast / 托盘气泡 + 提示音 + 任务栏闪烁（`FlashWindowEx`），点击托盘图标直切回 Antigravity；内置「发送测试提醒」一键自检。
    - **macOS / Linux**：自动使用 `osascript` / `notify-send` 弹出原生系统通知。
-   - 讨论串触发 `ask_question` 或输出 `[HUB_WAITING: ...]` 时立即置顶提醒，并由 `hub-daemon` 随 Antigravity 自动拉起与恢复。
+   - **内置在线热更新**：自动检测 GitHub 最新 Release；发现新版时顶栏显示 **`⬆️ vX.Y.Z`**，支持 Git fast-forward 或 Release ZIP 安全下载校验（`node --check` 语法自检 + 全量备份 + 异常自动回滚）并一键热重载，也支持开启自动下载安装。
 
 ---
 
@@ -104,7 +107,7 @@ git clone https://github.com/TheMGVA/antigravity-project-hub.git ~/.gemini/confi
 
 ### 方式 B：下载 Release ZIP 解压安装
 
-前往 [Releases](https://github.com/TheMGVA/antigravity-project-hub/releases/latest) 下载 `project-hub-v1.0.0.zip`，解压出 `project-hub` 文件夹（确保 `plugin.json` 直接位于 `project-hub/` 根目录下），放入对应目录后重启 Antigravity 即可自动发现加载：
+前往 [Releases](https://github.com/TheMGVA/antigravity-project-hub/releases/latest) 下载最新版 `project-hub-v*.zip`，解压出 `project-hub` 文件夹（确保 `plugin.json` 直接位于 `project-hub/` 根目录下），放入对应目录后重启 Antigravity 即可自动发现加载：
 - **Windows**：`%USERPROFILE%\.gemini\config\plugins\project-hub`
 - **macOS / Linux**：`~/.gemini/config/plugins/project-hub`
 
