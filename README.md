@@ -4,7 +4,31 @@
 
 **零外部依赖、开箱即用**：内置预编译的单文件 MCP App（`dist/app.html`）与单文件 MCP Server（`dist/server.mjs`），Hook 与守护进程完全基于 Antigravity 自带的 Node.js 运行时（`node:sqlite` 等内置模块），**安装后无需 `npm install`**，支持 **Windows / macOS / Linux**（Windows 额外提供原生任务栏托盘徽标、任务栏闪烁与 Toast 弹窗）。
 
-[English Overview](#english-overview)
+[界面预览](#界面预览) · [核心特性](#核心特性) · [安装步骤](#安装步骤零依赖安装即用) · [**📖 详细使用教程**](docs/GUIDE.md) · [English Overview](#english-overview)
+
+---
+
+## 界面预览
+
+> 以下均为插件真实界面截图（使用脱敏开源示例数据）。
+
+### 1. 讨论串主控台（等待处理 / 并行运行 / 待验收 / Artifacts）
+![讨论串主控台](docs/screenshots/01-threads-overview.png)
+
+### 2. 实时交互式总览看板（里程碑倒计时 / 卡片打勾自动回调协调者 / `×` 关闭与 `＋` 重开标签）
+![实时交互式总览看板](docs/screenshots/02-live-dashboard.png)
+
+### 3. 多目录上下文、置顶文件与资料库 Artifacts
+![多目录上下文与资料库](docs/screenshots/03-context-library.png)
+
+### 4. 双层共享记忆（`MEMORY.md` 水位条 + `topics/` 专题）与常驻项目指令
+![双层共享记忆与项目指令](docs/screenshots/04-memory-and-instructions.png)
+
+### 5. 本地 5 字段 Cron 定时巡查（唤醒协调者 / 拉起新讨论串 / 一键试跑）
+![定时巡查例程](docs/screenshots/05-routines.png)
+
+### 6. 精确模型路由（协调者轻量高速 + 讨论串专用编排器）
+![精确模型路由](docs/screenshots/06-models-routing.png)
 
 ---
 
@@ -86,16 +110,16 @@ git clone https://github.com/TheMGVA/antigravity-project-hub.git ~/.gemini/confi
 
 ---
 
-## 快速上手
+## 快速上手与详细教程
 
-1. **在 Antigravity 左侧新建或打开一个本地项目**，开启一条新对话作为你的**项目协调者**（建议协调者选用轻量高速模型，如 `Gemini 4 Neon · Low` 或 `Gemini 4 Hydrogen · Medium`）。
-2. 在该对话中直接发送：
+> 📘 **完整从零到高阶图文教程请阅读**：[**Project Hub 详细使用教程 (`docs/GUIDE.md`)**](docs/GUIDE.md)
+> （包含：与原生 Antigravity 界面及 Usage Monitor 的关系、协调者 vs 讨论串分工模板、模型与编排器最佳实践、双层记忆瘦身、总览看板互动、定时巡查 Cron 速查表、跨项目授权与常见问题 FAQ。）
+
+**3 步极速体验**：
+1. 在 Antigravity 左侧新建或打开一个本地项目，开启一条新对话作为**项目协调者**（建议选用 `Gemini 4 Neon · Low` 或 `Gemini 4 Hydrogen · Medium`）。
+2. 发送一句话即可一键接入：
    > 请用 Project Hub 接入当前项目并绑定为协调者，然后打开右侧 Project Hub 面板。
-3. 协调者会自动调用 `hub_attach_current_project` 与 `open_project_hub`：
-   - 在项目本地文件夹下创建隐藏目录 `.project-hub/`（不会改动你的源代码或 `AGENTS.md`）；
-   - 将当前对话置顶绑定为 `[协调者] <项目名>`；
-   - 在右侧打开 Project Hub 实时控制面板。
-4. 之后你只需像使用 Claude Projects 一样，在协调者对话里布置目标、拆分并行讨论串、勾选总览看板任务，或在右侧面板管理记忆、关联目录与定时巡查即可。
+3. 随后直接向协调者布置目标、并行派发讨论串，并在右侧面板实时查看进展、勾选看板与管理记忆。
 
 ---
 
@@ -134,7 +158,7 @@ No `npm install` needed — both `dist/app.html` and `dist/server.mjs` are pre-b
 - **Windows (PowerShell)**: `git clone https://github.com/TheMGVA/antigravity-project-hub.git "$env:USERPROFILE\.gemini\config\plugins\project-hub"`
 - Or extract `project-hub-v1.0.0.zip` from [Releases](https://github.com/TheMGVA/antigravity-project-hub/releases/latest) into your Antigravity plugins directory and restart Antigravity.
 
-Open any Antigravity project conversation and ask: *"Attach this project to Project Hub as Coordinator and open the Project Hub panel."*
+Open any Antigravity project conversation and ask: *"Attach this project to Project Hub as Coordinator and open the Project Hub panel."* See [`docs/GUIDE.md`](docs/GUIDE.md) for the complete walkthrough.
 
 ---
 
