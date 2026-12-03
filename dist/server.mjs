@@ -2473,8 +2473,8 @@ var require_utils = __commonJS({
         str[i] === token && ind++;
       return ind;
     }
-    function removeDotSegments(path11) {
-      let input2 = path11, output2 = [], nextSlash = -1, len = 0;
+    function removeDotSegments(path13) {
+      let input2 = path13, output2 = [], nextSlash = -1, len = 0;
       for (; len = input2.length; ) {
         if (len === 1) {
           if (input2 === ".")
@@ -2529,10 +2529,10 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path11) {
-      if (path11 === "" || path11[0] === "/")
-        return removeDotSegments(path11);
-      let segments = path11.split("/"), last = segments.length - 1, output2 = [], trailingDirectory = !1;
+    function removeDotSegmentsRelative(path13) {
+      if (path13 === "" || path13[0] === "/")
+        return removeDotSegments(path13);
+      let segments = path13.split("/"), last = segments.length - 1, output2 = [], trailingDirectory = !1;
       for (let i = 0; i <= last; i++) {
         let segment = segments[i];
         segment === "." || segment === ".." ? (segment === ".." && (output2.length !== 0 && output2[output2.length - 1] !== ".." ? output2.pop() : output2.push("..")), trailingDirectory = i === last) : output2.push(segment);
@@ -2777,8 +2777,8 @@ var require_schemes = __commonJS({
     }
     function wsSerialize(wsComponent) {
       if ((wsComponent.port === (wsIsSecure(wsComponent) ? 443 : 80) || wsComponent.port === "") && (wsComponent.port = void 0), typeof wsComponent.secure == "boolean" && (wsComponent.scheme = wsComponent.secure ? "wss" : "ws", wsComponent.secure = void 0), wsComponent.resourceName) {
-        let queryIndex = wsComponent.resourceName.indexOf("?"), path11 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0, wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1), wsComponent.resourceName = void 0;
+        let queryIndex = wsComponent.resourceName.indexOf("?"), path13 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path13 && path13 !== "/" ? path13 : void 0, wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1), wsComponent.resourceName = void 0;
       }
       return wsComponent.fragment = void 0, wsComponent;
     }
@@ -5415,11 +5415,11 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs12, exportName) {
+    function addFormats(ajv, list, fs14, exportName) {
       var _a3, _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 || (_b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`);
       for (let f of list)
-        ajv.addFormat(f, fs12[f]);
+        ajv.addFormat(f, fs14[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: !0 });
@@ -5429,8 +5429,8 @@ var require_dist = __commonJS({
 
 // src/server/index.mjs
 import crypto4 from "node:crypto";
-import fs11 from "node:fs";
-import path10 from "node:path";
+import fs13 from "node:fs";
+import path12 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -5682,7 +5682,7 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  let { data, path: path11, errorMaps, issueData } = params, fullPath = [...path11, ...issueData.path || []], fullIssue = {
+  let { data, path: path13, errorMaps, issueData } = params, fullPath = [...path13, ...issueData.path || []], fullIssue = {
     ...issueData,
     path: fullPath
   };
@@ -5771,8 +5771,8 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path11, key) {
-    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path11, this._key = key;
+  constructor(parent, value, path13, key) {
+    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path13, this._key = key;
   }
   get path() {
     return this._cachedPath.length || (Array.isArray(this._key) ? this._cachedPath.push(...this._path, ...this._key) : this._cachedPath.push(...this._path, this._key)), this._cachedPath;
@@ -8755,8 +8755,8 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path11) {
-  return path11 ? path11.reduce((acc, key) => acc?.[key], obj) : obj;
+function getElementAtPath(obj, path13) {
+  return path13 ? path13.reduce((acc, key) => acc?.[key], obj) : obj;
 }
 function promiseAllObject(promisesObj) {
   let keys = Object.keys(promisesObj), promises = keys.map((key) => promisesObj[key]);
@@ -8994,10 +8994,10 @@ function explicitlyAborted(x, startIndex = 0) {
       return !0;
   return !1;
 }
-function prefixIssues(path11, issues) {
+function prefixIssues(path13, issues) {
   return issues.map((iss) => {
     var _a3;
-    return (_a3 = iss).path ?? (_a3.path = []), iss.path.unshift(path11), iss;
+    return (_a3 = iss).path ?? (_a3.path = []), iss.path.unshift(path13), iss;
   });
 }
 function unwrapMessage(message) {
@@ -9330,16 +9330,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
   return { formErrors, fieldErrors };
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
-  let fieldErrors = { _errors: [] }, processError = (error63, path11 = []) => {
+  let fieldErrors = { _errors: [] }, processError = (error63, path13 = []) => {
     for (let issue2 of error63.issues)
       if (issue2.code === "invalid_union" && issue2.errors.length)
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path13, ...issue2.path]));
       else if (issue2.code === "invalid_key")
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
       else if (issue2.code === "invalid_element")
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
       else {
-        let fullpath = [...path11, ...issue2.path];
+        let fullpath = [...path13, ...issue2.path];
         if (fullpath.length === 0)
           fieldErrors._errors.push(mapper(issue2));
         else {
@@ -9365,17 +9365,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
   return processError(error62), fieldErrors;
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
-  let result = { errors: [] }, processError = (error63, path11 = []) => {
+  let result = { errors: [] }, processError = (error63, path13 = []) => {
     var _a3;
     for (let issue2 of error63.issues)
       if (issue2.code === "invalid_union" && issue2.errors.length)
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path13, ...issue2.path]));
       else if (issue2.code === "invalid_key")
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
       else if (issue2.code === "invalid_element")
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
       else {
-        let fullpath = [...path11, ...issue2.path];
+        let fullpath = [...path13, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -9395,8 +9395,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
   return processError(error62), result;
 }
 function toDotPath(_path) {
-  let segs = [], path11 = _path.map((seg) => typeof seg == "object" ? seg.key : seg);
-  for (let seg of path11)
+  let segs = [], path13 = _path.map((seg) => typeof seg == "object" ? seg.key : seg);
+  for (let seg of path13)
     typeof seg == "number" ? segs.push(`[${seg}]`) : typeof seg == "symbol" ? segs.push(`[${JSON.stringify(String(seg))}]`) : /[^\w$]/.test(seg) ? segs.push(`[${JSON.stringify(seg)}]`) : (segs.length && segs.push("."), segs.push(seg));
   return segs.join("");
 }
@@ -21176,8 +21176,8 @@ function normalizeObjectSchema(schema) {
       return schema;
   }
 }
-function getDotPath(path11) {
-  return path11.length === 0 ? "object root" : path11.reduce((acc, seg, index) => index === 0 ? String(seg) : typeof seg == "number" ? `${acc}[${seg}]` : `${acc}.${seg}`, "");
+function getDotPath(path13) {
+  return path13.length === 0 ? "object root" : path13.reduce((acc, seg, index) => index === 0 ? String(seg) : typeof seg == "number" ? `${acc}[${seg}]` : `${acc}.${seg}`, "");
 }
 function getParseErrorMessage(error62) {
   if (error62 && typeof error62 == "object") {
@@ -23126,12 +23126,12 @@ function decodeJSONPointerSegment(segment) {
 function resolveRef(ref, ctx) {
   if (!ref.startsWith("#"))
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
-  let path11 = ref.slice(1).split("/").filter(Boolean);
-  if (path11.length === 0)
+  let path13 = ref.slice(1).split("/").filter(Boolean);
+  if (path13.length === 0)
     return ctx.rootSchema;
   let defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path11[0] === defsKey) {
-    let key = path11[1] === void 0 ? void 0 : decodeJSONPointerSegment(path11[1]);
+  if (path13[0] === defsKey) {
+    let key = path13[1] === void 0 ? void 0 : decodeJSONPointerSegment(path13[1]);
     if (!key || !ctx.defs[key])
       throw new Error(`Reference not found: ${ref}`);
     return ctx.defs[key];
@@ -29441,6 +29441,7 @@ var __dirname = path8.dirname(fileURLToPath(import.meta.url)), DEFAULT_PLUGIN_RO
   releaseUrl: "",
   releaseNotes: "",
   downloadUrl: "",
+  source: "",
   error: null
 }, activeUpdatePromise = null, lastUpdateResult = null;
 var hotRestartCallback = null;
@@ -29608,6 +29609,132 @@ async function fetchBufferWithTimeout(url2, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
     clearTimeout(timer);
   }
 }
+async function refreshProjectHubMcpServer({
+  serverName = "project-hub_hub",
+  timeoutMs = 6e3
+} = {}) {
+  let lsAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || "").trim(), csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || "").trim();
+  if (!lsAddr || !csrf)
+    return { ok: !1, skipped: !0, reason: "missing_ls_env" };
+  let url2 = `http://${lsAddr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers`, ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    let res = await fetch(url2, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-codeium-csrf-token": csrf
+      },
+      body: JSON.stringify({ serverName }),
+      signal: ctrl.signal
+    });
+    if (!res.ok) {
+      let txt = await res.text().catch(() => "");
+      return { ok: !1, status: res.status, error: txt.slice(0, 200) || `HTTP ${res.status}` };
+    }
+    return { ok: !0, status: res.status, serverName };
+  } catch (e) {
+    return { ok: !1, error: e?.message || "RefreshMcpServers failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function parseVersionFromReleaseLocation(locationHeader, repo) {
+  let loc = String(locationHeader || "").trim();
+  if (!loc) return null;
+  let m = loc.match(/\/releases\/tag\/v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)/i);
+  if (!m) return null;
+  let ver = m[1];
+  if (!parseSemverTuple(ver)) return null;
+  let tagName = loc.match(/\/releases\/tag\/([^/?#]+)/i)?.[1] || `v${ver}`;
+  return {
+    version: ver,
+    tagName,
+    releaseUrl: `https://github.com/${repo}/releases/tag/${tagName}`,
+    downloadUrl: `https://github.com/${repo}/releases/download/${tagName}/project-hub-${tagName}.zip`
+  };
+}
+async function fetchLatestReleaseTagByRedirect(repo = getTargetRepo(), timeoutMs = HTTP_TIMEOUT_MS) {
+  let latestUrl = `https://github.com/${repo}/releases/latest`, ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    let res = await fetch(latestUrl, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "User-Agent": "antigravity-project-hub-updater" },
+      cache: "no-store",
+      signal: ctrl.signal
+    }), loc = res.headers.get("location") || res.url || "", parsed = parseVersionFromReleaseLocation(loc, repo);
+    if (parsed) return parsed;
+    throw new Error(`No release tag redirect (HTTP ${res.status})`);
+  } catch (fetchErr) {
+    if (process.platform === "win32") {
+      let ps = [
+        "$ErrorActionPreference = 'Stop'",
+        "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
+        `$req = [System.Net.HttpWebRequest]::Create(${JSON.stringify(latestUrl)})`,
+        "$req.Method = 'HEAD'",
+        "$req.AllowAutoRedirect = $false",
+        "$req.UserAgent = 'antigravity-project-hub-updater'",
+        `$req.Timeout = ${Math.max(timeoutMs, 7e3)}`,
+        "$resp = $req.GetResponse()",
+        "try { Write-Output $resp.Headers['Location'] } finally { $resp.Close() }"
+      ].join("; "), { stdout } = await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", ps],
+        { timeout: Math.max(timeoutMs + 3e3, 12e3) }
+      ), parsed = parseVersionFromReleaseLocation(stdout, repo);
+      if (parsed) return parsed;
+      throw fetchErr;
+    }
+    try {
+      let { stdout } = await execFileAsync(
+        "curl",
+        ["-fsSI", "--max-time", String(Math.ceil(timeoutMs / 1e3)), "-A", "antigravity-project-hub-updater", latestUrl],
+        { timeout: timeoutMs + 3e3 }
+      ), locLine = stdout.split(/\r?\n/).find((l) => /^location:/i.test(l.trim())), locVal = locLine ? locLine.replace(/^location:\s*/i, "").trim() : "", parsed = parseVersionFromReleaseLocation(locVal, repo);
+      if (parsed) return parsed;
+      throw fetchErr;
+    } catch {
+      throw fetchErr;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function probeLatestVersionViaGit(rootDir = DEFAULT_PLUGIN_ROOT, { fetchMain = !1 } = {}) {
+  if (!rootDir || !fs9.existsSync(path8.join(rootDir, ".git"))) return null;
+  let bestVersion = "", bestTag = "";
+  try {
+    let { stdout } = await execFileAsync(
+      "git",
+      ["ls-remote", "--tags", "--refs", "origin", "v*"],
+      { cwd: rootDir, timeout: 8e3 }
+    );
+    for (let line of stdout.split(/\r?\n/)) {
+      let m = line.match(/refs\/tags\/(v?([0-9]+\.[0-9]+(?:\.[0-9]+)?))$/i);
+      if (!m) continue;
+      let tag = m[1], ver = m[2];
+      parseSemverTuple(ver) && (!bestVersion || compareSemver(ver, bestVersion) > 0) && (bestVersion = ver, bestTag = tag);
+    }
+  } catch {
+  }
+  if (fetchMain)
+    try {
+      await execFileAsync("git", ["fetch", "--quiet", "origin", "main"], { cwd: rootDir, timeout: 12e3 });
+      let { stdout } = await execFileAsync("git", ["show", "origin/main:plugin.json"], { cwd: rootDir, timeout: 5e3 }), remoteManifest = JSON.parse(stdout), mainVer = String(remoteManifest?.version || "").trim();
+      parseSemverTuple(mainVer) && (!bestVersion || compareSemver(mainVer, bestVersion) > 0) && (bestVersion = mainVer, bestTag = `v${mainVer}`);
+    } catch {
+    }
+  if (!bestVersion) return null;
+  let repo = getTargetRepo();
+  return {
+    version: bestVersion,
+    tagName: bestTag || `v${bestVersion}`,
+    releaseUrl: `https://github.com/${repo}/releases/tag/${bestTag || `v${bestVersion}`}`,
+    downloadUrl: `https://github.com/${repo}/releases/download/${bestTag || `v${bestVersion}`}/project-hub-${bestTag || `v${bestVersion}`}.zip`
+  };
+}
 function getUpdateSnapshot(globalDataDir2, rootDir = DEFAULT_PLUGIN_ROOT) {
   let repo = getTargetRepo(), currentVersion = getInstalledPluginVersion(rootDir), latestVersion = updateMemo.latestVersion || currentVersion, hasUpdate = !!(parseSemverTuple(latestVersion) && compareSemver(latestVersion, currentVersion) > 0), prefs = loadUpdaterPrefs(globalDataDir2);
   return {
@@ -29632,21 +29759,55 @@ async function checkPluginUpdate({ force = !1, globalDataDir: globalDataDir2, ro
   if (force && updateMemo.lastManualForceMs > 0 && nowMs - updateMemo.lastManualForceMs < MANUAL_CHECK_COOLDOWN_MS && updateMemo.checkedAtMs > 0 && !updateMemo.error)
     return getUpdateSnapshot(globalDataDir2, rootDir);
   force && (updateMemo.lastManualForceMs = nowMs);
-  let rawManifestUrl = `https://raw.githubusercontent.com/${repo}/main/plugin.json?t=${nowMs}`, releaseApiUrl = `https://api.github.com/repos/${repo}/releases/latest`, defaultReleasePage = `https://github.com/${repo}/releases/latest`, [rawSettled, relSettled] = await Promise.allSettled([
-    fetchJsonWithTimeout(rawManifestUrl),
-    fetchJsonWithTimeout(releaseApiUrl, { Accept: "application/vnd.github+json" })
-  ]), bestVersion = "", releaseUrl = defaultReleasePage, releaseNotes = "", downloadUrl = "", lastErr = null;
+  let rawManifestUrl = `https://raw.githubusercontent.com/${repo}/main/plugin.json?t=${nowMs}`, releaseApiUrl = `https://api.github.com/repos/${repo}/releases/latest`, defaultReleasePage = `https://github.com/${repo}/releases/latest`, [redirectSettled, gitSettled, relSettled, rawSettled] = await Promise.allSettled([
+    fetchLatestReleaseTagByRedirect(repo),
+    probeLatestVersionViaGit(rootDir, { fetchMain: !!force }),
+    fetchJsonWithTimeout(releaseApiUrl, { Accept: "application/vnd.github+json" }),
+    fetchJsonWithTimeout(rawManifestUrl)
+  ]), bestVersion = "", bestSource = "", releaseUrl = defaultReleasePage, releaseNotes = "", downloadUrl = "", lastErr = null, considerCandidate = ({ version: version2, source, url: url2, notes, dlUrl }) => {
+    let clean = String(version2 || "").trim().replace(/^v/i, "");
+    if (!parseSemverTuple(clean)) return;
+    let cmp = bestVersion ? compareSemver(clean, bestVersion) : 1;
+    cmp > 0 ? (bestVersion = clean, bestSource = source, url2 && (releaseUrl = url2), dlUrl && (downloadUrl = dlUrl), releaseNotes = notes || "") : cmp === 0 && (notes && !releaseNotes && (releaseNotes = notes), dlUrl && source === "release_api" && (downloadUrl = dlUrl), url2 && releaseUrl === defaultReleasePage && (releaseUrl = url2));
+  };
   if (relSettled.status === "fulfilled" && relSettled.value) {
-    let rel = relSettled.value, tagVer = String(rel.tag_name || "").trim().replace(/^v/i, "");
-    parseSemverTuple(tagVer) && (bestVersion = tagVer), typeof rel.html_url == "string" && rel.html_url.startsWith("https://") && (releaseUrl = rel.html_url), typeof rel.body == "string" && rel.body.trim() && (releaseNotes = rel.body.trim().slice(0, 500));
-    let zipAsset = (Array.isArray(rel.assets) ? rel.assets : []).find(
+    let rel = relSettled.value, tagVer = String(rel.tag_name || "").trim().replace(/^v/i, ""), zipAsset = (Array.isArray(rel.assets) ? rel.assets : []).find(
       (a) => typeof a?.browser_download_url == "string" && /\.zip$/i.test(a.name || "")
     );
-    zipAsset?.browser_download_url && (downloadUrl = zipAsset.browser_download_url);
+    considerCandidate({
+      version: tagVer,
+      source: "release_api",
+      url: typeof rel.html_url == "string" && rel.html_url.startsWith("https://") ? rel.html_url : "",
+      notes: typeof rel.body == "string" ? rel.body.trim().slice(0, 500) : "",
+      dlUrl: zipAsset?.browser_download_url || ""
+    });
   } else relSettled.status === "rejected" && (lastErr = relSettled.reason?.message || "GitHub Release \u67E5\u8BE2\u5931\u8D25");
+  if (redirectSettled.status === "fulfilled" && redirectSettled.value) {
+    let red = redirectSettled.value;
+    considerCandidate({
+      version: red.version,
+      source: "release_redirect",
+      url: red.releaseUrl,
+      dlUrl: red.downloadUrl
+    });
+  } else redirectSettled.status === "rejected" && !bestVersion && (lastErr = redirectSettled.reason?.message || lastErr);
+  if (gitSettled.status === "fulfilled" && gitSettled.value) {
+    let g = gitSettled.value;
+    considerCandidate({
+      version: g.version,
+      source: "git_remote",
+      url: g.releaseUrl,
+      dlUrl: g.downloadUrl
+    });
+  }
   if (rawSettled.status === "fulfilled" && rawSettled.value) {
     let rawVer = String(rawSettled.value?.version || "").trim();
-    parseSemverTuple(rawVer) && (!bestVersion || compareSemver(rawVer, bestVersion) > 0) && (bestVersion = rawVer);
+    considerCandidate({
+      version: rawVer,
+      source: "raw_manifest",
+      url: defaultReleasePage,
+      dlUrl: rawVer ? `https://github.com/${repo}/releases/download/v${rawVer}/project-hub-v${rawVer}.zip` : ""
+    });
   } else rawSettled.status === "rejected" && !bestVersion && (lastErr = rawSettled.reason?.message || lastErr || "\u65E0\u6CD5\u8FDE\u63A5 GitHub \u68C0\u67E5\u66F4\u65B0");
   bestVersion ? updateMemo = {
     checkedAtMs: nowMs,
@@ -29654,7 +29815,8 @@ async function checkPluginUpdate({ force = !1, globalDataDir: globalDataDir2, ro
     latestVersion: bestVersion,
     releaseUrl,
     releaseNotes,
-    downloadUrl,
+    downloadUrl: downloadUrl || `https://github.com/${repo}/releases/download/v${bestVersion}/project-hub-v${bestVersion}.zip`,
+    source: bestSource,
     error: null
   } : updateMemo = {
     ...updateMemo,
@@ -29797,11 +29959,14 @@ async function performPluginUpdate({
               message: `\u5F53\u524D\u5DF2\u662F\u6700\u65B0\u7248\u672C v${previousVersion}`
             };
           }
-          updateMemo.latestVersion = gitRes.version, lastUpdateResult = {
+          updateMemo.latestVersion = gitRes.version;
+          let mcpRefresh = await refreshProjectHubMcpServer();
+          lastUpdateResult = {
             ok: !0,
             fromVersion: previousVersion,
             toVersion: gitRes.version,
             channel: "git",
+            mcpServerRefreshed: !!mcpRefresh?.ok,
             finishedAtMs: Date.now()
           };
           let snap = getUpdateSnapshot(globalDataDir2, targetRoot);
@@ -29810,9 +29975,10 @@ async function performPluginUpdate({
             updated: !0,
             channel: "git",
             restarting: !0,
+            mcpServerRefreshed: !!mcpRefresh?.ok,
             previousVersion,
             currentVersion: gitRes.version,
-            message: `\u5DF2\u901A\u8FC7 Git \u66F4\u65B0\u81F3 v${gitRes.version}\uFF0C\u5B88\u62A4\u8FDB\u7A0B\u6B63\u5728\u70ED\u91CD\u542F\uFF08\u5173\u6389\u518D\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\uFF09`
+            message: mcpRefresh?.ok ? `\u5DF2\u901A\u8FC7 Git \u66F4\u65B0\u81F3 v${gitRes.version}\uFF01MCP \u670D\u52A1\u7AEF\u4E0E\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B\u5747\u5DF2\u81EA\u52A8\u70ED\u91CD\u8F7D\uFF0C\u5173\u6389\u518D\u91CD\u5F00\u9762\u677F\u5373\u53EF\u4F7F\u7528\u5168\u90E8\u65B0\u529F\u80FD\u3002` : `\u5DF2\u901A\u8FC7 Git \u66F4\u65B0\u81F3 v${gitRes.version}\uFF01\u5B88\u62A4\u8FDB\u7A0B\u6B63\u5728\u70ED\u91CD\u542F\uFF0C\u5173\u6389\u518D\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\uFF08\u82E5\u63D0\u793A\u65B0\u5DE5\u5177\u7F3A\u5931\uFF0C\u8BF7\u5728 MCP Servers \u8BBE\u7F6E\u4E2D\u91CD\u542F project-hub_hub\uFF09\u3002`
           };
         }
       }
@@ -29863,11 +30029,14 @@ async function performPluginUpdate({
           throw new Error(`\u5199\u5165\u66F4\u65B0\u6587\u4EF6\u5931\u8D25\uFF0C\u5DF2\u81EA\u52A8\u56DE\u6EDA: ${applyErr.message}`);
         }
         let installedNow = getInstalledPluginVersion(targetRoot);
-        updateMemo.latestVersion = installedNow, updateMemo.error = null, lastUpdateResult = {
+        updateMemo.latestVersion = installedNow, updateMemo.error = null;
+        let mcpRefresh = isLiveRoot ? await refreshProjectHubMcpServer() : { ok: !1, skipped: !0 };
+        lastUpdateResult = {
           ok: !0,
           fromVersion: previousVersion,
           toVersion: installedNow,
           channel: "zip",
+          mcpServerRefreshed: !!mcpRefresh?.ok,
           finishedAtMs: Date.now()
         };
         let snap = getUpdateSnapshot(globalDataDir2, targetRoot);
@@ -29876,9 +30045,10 @@ async function performPluginUpdate({
           updated: !0,
           channel: "zip",
           restarting: isLiveRoot,
+          mcpServerRefreshed: !!mcpRefresh?.ok,
           previousVersion,
           currentVersion: installedNow,
-          message: `\u5DF2\u5B89\u5168\u66F4\u65B0\u81F3 v${installedNow}\uFF01\u5B88\u62A4\u8FDB\u7A0B\u4E0E Hooks \u5DF2\u70ED\u91CD\u8F7D\uFF0C\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\uFF08\u82E5\u542B\u65B0 MCP \u5DE5\u5177\uFF0C\u91CD\u542F Antigravity \u751F\u6548\uFF09\u3002`
+          message: mcpRefresh?.ok ? `\u5DF2\u5B89\u5168\u66F4\u65B0\u81F3 v${installedNow}\uFF01MCP \u670D\u52A1\u7AEF\u3001\u5B88\u62A4\u8FDB\u7A0B\u4E0E Hooks \u5747\u5DF2\u81EA\u52A8\u70ED\u91CD\u8F7D\uFF0C\u5173\u6389\u518D\u91CD\u5F00\u9762\u677F\u5373\u53EF\u4F7F\u7528\u5168\u90E8\u65B0\u529F\u80FD\u3002` : `\u5DF2\u5B89\u5168\u66F4\u65B0\u81F3 v${installedNow}\uFF01\u5B88\u62A4\u8FDB\u7A0B\u4E0E Hooks \u5DF2\u70ED\u91CD\u8F7D\uFF0C\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\uFF08\u5982\u63D0\u793A\u65B0\u589E\u5DE5\u5177\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5728 MCP Servers \u8BBE\u7F6E\u4E2D\u91CD\u542F project-hub_hub\uFF09\u3002`
         };
       } finally {
         try {
@@ -29911,6 +30081,8 @@ async function performPluginUpdate({
 }
 async function handleUpdaterAction(data = {}, { globalDataDir: globalDataDir2, rootDir = DEFAULT_PLUGIN_ROOT } = {}) {
   let action = String(data?.action || "check").trim();
+  if (action === "refresh_mcp")
+    return { ...await refreshProjectHubMcpServer(), ...readPersistedUpdateStatus(globalDataDir2, rootDir) };
   if (action === "set_prefs") {
     let prefs = saveUpdaterPrefs({ autoInstallUpdates: !!data?.autoInstallUpdates }, globalDataDir2), snap2 = { ...readPersistedUpdateStatus(globalDataDir2, rootDir), ...prefs };
     return persistUpdateStatus(snap2, globalDataDir2), { ok: !0, ...snap2 };
@@ -30172,10 +30344,442 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
   };
 }
 
+// src/core/usage.mjs
+import fs11 from "node:fs";
+import os5 from "node:os";
+import path10 from "node:path";
+var DEFAULT_BRAIN_ROOT2 = path10.join(os5.homedir(), ".gemini", "antigravity", "brain"), DEFAULT_UM_DATA_DIR = path10.join(
+  os5.homedir(),
+  ".gemini",
+  "antigravity",
+  "sidecar_data",
+  "usage-monitor",
+  "panel",
+  "data"
+), DEFAULT_UM_PLUGIN_DIR = path10.join(os5.homedir(), ".gemini", "config", "plugins", "usage-monitor"), transcriptStatsCache = /* @__PURE__ */ new Map();
+function readJsonQuiet(filePath) {
+  try {
+    return fs11.existsSync(filePath) ? JSON.parse(fs11.readFileSync(filePath, "utf8")) : null;
+  } catch {
+    return null;
+  }
+}
+function loadOptionalUsageMonitorPricing({
+  umDataDir = DEFAULT_UM_DATA_DIR,
+  umPluginDir = DEFAULT_UM_PLUGIN_DIR
+} = {}) {
+  let remoteCache = readJsonQuiet(path10.join(umDataDir, "remote_pricing_cache.json")), catalog = readJsonQuiet(path10.join(umPluginDir, "pricing-catalog.json")), pricing = remoteCache?.pricing && typeof remoteCache.pricing == "object" ? { ...catalog?.pricing || {}, ...remoteCache.pricing } : catalog?.pricing && typeof catalog.pricing == "object" ? catalog.pricing : null;
+  if (!pricing || Object.keys(pricing).length === 0)
+    return {
+      available: !1,
+      pricing: null,
+      placeholders: {},
+      currency: "USD",
+      fxRate: 1,
+      currencySymbol: "$"
+    };
+  let placeholders = {
+    ...catalog?.placeholders || {},
+    ...remoteCache?.placeholders || {}
+  }, settings = readJsonQuiet(path10.join(umDataDir, "settings.json")), fxCache = readJsonQuiet(path10.join(umDataDir, "fx_rates_cache.json")), currency = "USD", fxRate = 1, currencySymbol = "$", prefCur = String(settings?.displayCurrency || "USD").toUpperCase(), symbols = { USD: "$", CNY: "\xA5", EUR: "\u20AC", GBP: "\xA3", JPY: "\xA5", HKD: "HK$", TWD: "NT$" };
+  return prefCur !== "USD" && prefCur !== "AUTO" && fxCache?.rates?.[prefCur] > 0 && (currency = prefCur, fxRate = Number(fxCache.rates[prefCur]), currencySymbol = symbols[prefCur] || `${prefCur} `), {
+    available: !0,
+    pricing,
+    placeholders,
+    currency,
+    fxRate,
+    currencySymbol,
+    catalogVersion: remoteCache?.catalogVersion || catalog?.catalogVersion || ""
+  };
+}
+function resolveModelRate(modelId, createdAtIso, umInfo) {
+  if (!umInfo?.available || !umInfo.pricing || !modelId) return null;
+  let key = String(modelId).trim();
+  umInfo.placeholders?.[key]?.modelId && (key = umInfo.placeholders[key].modelId);
+  let entry = umInfo.pricing[key] || umInfo.pricing[key.toLowerCase()];
+  if (!entry) {
+    let lower = key.toLowerCase(), matchedKey = Object.keys(umInfo.pricing).find((k) => lower.startsWith(k.toLowerCase()));
+    matchedKey && (entry = umInfo.pricing[matchedKey]);
+  }
+  if (!entry) return null;
+  if (Array.isArray(entry.phases) && entry.phases.length > 0 && createdAtIso) {
+    let ts = new Date(createdAtIso).getTime();
+    if (!Number.isNaN(ts))
+      for (let ph of entry.phases) {
+        let fromOk = !ph.from || ts >= new Date(ph.from).getTime(), untilOk = !ph.until || ts < new Date(ph.until).getTime();
+        if (fromOk && untilOk)
+          return {
+            input: Number(ph.input ?? entry.input) || 0,
+            cache: Number(ph.cache ?? entry.cache) || 0,
+            output: Number(ph.output ?? entry.output) || 0
+          };
+      }
+  }
+  return {
+    input: Number(entry.input) || 0,
+    cache: Number(entry.cache) || 0,
+    output: Number(entry.output) || 0
+  };
+}
+function computeConversationUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAIN_ROOT2 } = {}) {
+  let cid = String(conversationId || "").trim();
+  if (!cid || !/^[a-zA-Z0-9_-]{6,128}$/.test(cid))
+    return {
+      conversationId: cid,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      turns: 0,
+      lastModel: null,
+      costUsd: umInfo?.available ? 0 : null
+    };
+  let tPath = path10.join(brainRoot, cid, ".system_generated", "logs", "transcript.jsonl");
+  if (!fs11.existsSync(tPath))
+    return {
+      conversationId: cid,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      turns: 0,
+      lastModel: null,
+      costUsd: umInfo?.available ? 0 : null
+    };
+  let stat;
+  try {
+    stat = fs11.statSync(tPath);
+  } catch {
+    return {
+      conversationId: cid,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      turns: 0,
+      lastModel: null,
+      costUsd: umInfo?.available ? 0 : null
+    };
+  }
+  let cacheKey = `${cid}|${umInfo?.available ? umInfo.catalogVersion || "um" : "no-um"}`, sig = `${Math.trunc(stat.mtimeMs)}:${stat.size}`, cached2 = transcriptStatsCache.get(cacheKey);
+  if (cached2 && cached2.sig === sig)
+    return cached2.stats;
+  let inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, anyPriced = !1;
+  try {
+    let raw = fs11.readFileSync(tPath, "utf8");
+    for (let line of raw.split(/\r?\n/)) {
+      if (!line || !line.includes('"PLANNER_RESPONSE"')) continue;
+      let obj;
+      try {
+        obj = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (obj.type !== "PLANNER_RESPONSE") continue;
+      let inTok = typeof obj.input_tokens == "number" ? obj.input_tokens : 0, cacheTok = typeof obj.cache_read_tokens == "number" ? obj.cache_read_tokens : 0, outTok = typeof obj.output_tokens == "number" ? obj.output_tokens : 0;
+      if (obj.model && (lastModel = obj.model), inputTokens += inTok, cacheReadTokens += cacheTok, outputTokens += outTok, turns += 1, umInfo?.available) {
+        let rate = resolveModelRate(obj.model || lastModel, obj.created_at, umInfo);
+        rate && (anyPriced = !0, costUsd += (inTok * rate.input + cacheTok * rate.cache + outTok * rate.output) / 1e6);
+      }
+    }
+  } catch {
+  }
+  let stats = {
+    conversationId: cid,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    totalTokens: inputTokens + cacheReadTokens + outputTokens,
+    turns,
+    lastModel,
+    costUsd: umInfo?.available ? anyPriced || turns === 0 ? costUsd : 0 : null
+  };
+  return transcriptStatsCache.size > 400 && transcriptStatsCache.clear(), transcriptStatsCache.set(cacheKey, { sig, stats }), stats;
+}
+function computeProjectUsageSummary(proj, opts = {}) {
+  let umInfo = loadOptionalUsageMonitorPricing(opts), threads = listThreads(proj.defaultDir, { includeResolved: !0 }), entries = [], seenCids = /* @__PURE__ */ new Set();
+  if (proj.coordinatorConversationId) {
+    seenCids.add(proj.coordinatorConversationId);
+    let st = computeConversationUsage(proj.coordinatorConversationId, umInfo, opts);
+    entries.push({
+      id: "coordinator",
+      threadId: null,
+      conversationId: proj.coordinatorConversationId,
+      title: `\u9879\u76EE\u534F\u8C03\u8005 \xB7 ${proj.name}`,
+      role: "coordinator",
+      status: "active",
+      model: st.lastModel || proj.models?.coordinator || "inherit",
+      ...st
+    });
+  }
+  for (let th of threads) {
+    if (th.conversationId && seenCids.has(th.conversationId)) continue;
+    th.conversationId && seenCids.add(th.conversationId);
+    let live = th.conversationId ? computeConversationUsage(th.conversationId, umInfo, opts) : null, fallbackIn = Number(th.tokenUsage?.inputTokens) || 0, fallbackCache = Number(th.tokenUsage?.cacheReadTokens) || 0, fallbackOut = Number(th.tokenUsage?.outputTokens) || 0, useLive = live && live.totalTokens > 0, inputTokens = useLive ? live.inputTokens : fallbackIn, cacheReadTokens = useLive ? live.cacheReadTokens : fallbackCache, outputTokens = useLive ? live.outputTokens : fallbackOut, totalTokens2 = inputTokens + cacheReadTokens + outputTokens, costUsd = null;
+    if (umInfo.available)
+      if (useLive && typeof live.costUsd == "number")
+        costUsd = live.costUsd;
+      else if (totalTokens2 > 0) {
+        let rate = resolveModelRate(th.model, th.updatedAt, umInfo);
+        costUsd = rate ? (inputTokens * rate.input + cacheReadTokens * rate.cache + outputTokens * rate.output) / 1e6 : 0;
+      } else
+        costUsd = 0;
+    entries.push({
+      id: th.id,
+      threadId: th.id,
+      conversationId: th.conversationId || null,
+      title: th.title,
+      role: "thread",
+      status: th.status,
+      model: useLive && live.lastModel || th.model || "inherit",
+      turns: useLive ? live.turns : 0,
+      inputTokens,
+      cacheReadTokens,
+      outputTokens,
+      totalTokens: totalTokens2,
+      costUsd
+    });
+  }
+  let totalInputTokens = 0, totalCacheReadTokens = 0, totalOutputTokens = 0, totalTokens = 0, totalCostUsd = 0;
+  for (let e of entries)
+    totalInputTokens += e.inputTokens, totalCacheReadTokens += e.cacheReadTokens, totalOutputTokens += e.outputTokens, totalTokens += e.totalTokens, umInfo.available && typeof e.costUsd == "number" && (totalCostUsd += e.costUsd);
+  let items = entries.map((e) => ({
+    ...e,
+    sharePct: totalTokens > 0 ? Math.round(e.totalTokens / totalTokens * 1e3) / 10 : 0,
+    displayCost: umInfo.available && typeof e.costUsd == "number" ? Math.round(e.costUsd * umInfo.fxRate * 1e4) / 1e4 : null
+  })).sort((a, b) => b.totalTokens - a.totalTokens);
+  return {
+    projectKey: proj.key,
+    projectName: proj.name,
+    usageMonitorInstalled: umInfo.available,
+    currency: umInfo.currency,
+    currencySymbol: umInfo.currencySymbol,
+    fxRate: umInfo.fxRate,
+    totals: {
+      inputTokens: totalInputTokens,
+      cacheReadTokens: totalCacheReadTokens,
+      outputTokens: totalOutputTokens,
+      totalTokens,
+      costUsd: umInfo.available ? Math.round(totalCostUsd * 1e4) / 1e4 : null,
+      displayCost: umInfo.available ? Math.round(totalCostUsd * umInfo.fxRate * 1e4) / 1e4 : null,
+      conversationCount: items.length
+    },
+    items
+  };
+}
+
+// src/core/composer.mjs
+import fs12 from "node:fs";
+import os6 from "node:os";
+import path11 from "node:path";
+var IGNORE_DIRS = /* @__PURE__ */ new Set([
+  ".git",
+  ".project-hub",
+  "node_modules",
+  "dist",
+  "build",
+  ".next",
+  ".cache",
+  "__pycache__",
+  ".venv",
+  "venv",
+  "target",
+  "release"
+]), MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+function collectProjectFiles(rootDir, maxFiles = 140, maxDepth = 4) {
+  let results = [];
+  if (!rootDir || !fs12.existsSync(rootDir)) return results;
+  let walk = (dir, depth) => {
+    if (depth > maxDepth || results.length >= maxFiles) return;
+    let entries;
+    try {
+      entries = fs12.readdirSync(dir, { withFileTypes: !0 });
+    } catch {
+      return;
+    }
+    for (let ent of entries) {
+      if (results.length >= maxFiles) break;
+      if (ent.name.startsWith(".") && ent.name !== ".env.example") continue;
+      let full = path11.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (IGNORE_DIRS.has(ent.name)) continue;
+        walk(full, depth + 1);
+      } else if (ent.isFile()) {
+        let rel = path11.relative(rootDir, full).replace(/\\/g, "/");
+        results.push({ name: ent.name, rel, path: full });
+      }
+    }
+  };
+  return walk(rootDir, 0), results;
+}
+function readSkillHeader(skillMdPath) {
+  try {
+    let raw = fs12.readFileSync(skillMdPath, "utf8").slice(0, 1200), nameMatch = raw.match(/^name:\s*(.+)$/m), descMatch = raw.match(/^description:\s*(?:>-?\s*\n\s*)?(.+)$/m), folderName = path11.basename(path11.dirname(skillMdPath));
+    return {
+      name: nameMatch ? nameMatch[1].trim().replace(/^["']|["']$/g, "") : folderName,
+      description: (descMatch ? descMatch[1].trim().replace(/^["']|["']$/g, "") : "\u6280\u80FD\u6307\u4EE4").slice(0, 90),
+      path: skillMdPath
+    };
+  } catch {
+    return null;
+  }
+}
+function discoverInstalledSkills(projectDefaultDir) {
+  let seen = /* @__PURE__ */ new Set(), skills = [], addFromSkillsDir = (skillsDir) => {
+    if (!(!skillsDir || !fs12.existsSync(skillsDir)))
+      try {
+        for (let ent of fs12.readdirSync(skillsDir, { withFileTypes: !0 })) {
+          if (!ent.isDirectory()) continue;
+          let md = path11.join(skillsDir, ent.name, "SKILL.md");
+          if (!fs12.existsSync(md)) continue;
+          let info = readSkillHeader(md);
+          !info || seen.has(info.name) || (seen.add(info.name), skills.push(info));
+        }
+      } catch {
+      }
+  };
+  projectDefaultDir && addFromSkillsDir(path11.join(projectDefaultDir, ".gemini", "skills")), addFromSkillsDir(path11.join(os6.homedir(), ".gemini", "config", "skills"));
+  let pluginsDir = path11.join(os6.homedir(), ".gemini", "config", "plugins");
+  if (fs12.existsSync(pluginsDir))
+    try {
+      for (let ent of fs12.readdirSync(pluginsDir, { withFileTypes: !0 }))
+        ent.isDirectory() && addFromSkillsDir(path11.join(pluginsDir, ent.name, "skills"));
+    } catch {
+    }
+  return skills.slice(0, 30);
+}
+var BUILTIN_PANEL_COMMANDS = [
+  {
+    cmd: "/plan",
+    label: "/plan",
+    kind: "prompt",
+    description: "\u5148\u7ED9\u51FA\u5206\u6B65\u5B9E\u65BD\u65B9\u6848\u5F85\u786E\u8BA4\uFF0C\u6682\u4E0D\u76F4\u63A5\u6539\u52A8\u4EE3\u7801",
+    template: "\u8BF7\u5148\u5206\u6790\u9700\u6C42\u5E76\u8F93\u51FA\u6E05\u6670\u7684\u5206\u6B65\u5B9E\u65BD\u65B9\u6848\uFF08\u542B\u4FEE\u6539\u6587\u4EF6\u4E0E\u98CE\u9669\u70B9\uFF09\uFF0C\u7B49\u6211\u786E\u8BA4\u540E\u518D\u52A8\u624B\u4FEE\u6539\u4EE3\u7801\uFF1A"
+  },
+  {
+    cmd: "/summary",
+    label: "/summary",
+    kind: "prompt",
+    description: "\u603B\u7ED3\u5F53\u524D\u8BA8\u8BBA\u4E32\u5168\u90E8\u7ED3\u8BBA\u5E76\u9644 [HUB_SUMMARY] \u6C47\u62A5\u534F\u8C03\u8005",
+    template: "\u8BF7\u603B\u7ED3\u672C\u8BA8\u8BBA\u4E32\u76EE\u524D\u7684\u6240\u6709\u8FDB\u5C55\u3001\u4FEE\u6539\u6587\u4EF6\u3001\u6D4B\u8BD5\u7ED3\u679C\u4E0E\u9057\u7559\u9879\uFF0C\u5E76\u5728\u672B\u5C3E\u9644\u4E0A\u4E00\u884C [HUB_SUMMARY: ...] \u4EE5\u4FBF\u6C47\u62A5\u7ED9\u9879\u76EE\u534F\u8C03\u8005\u3002"
+  },
+  {
+    cmd: "/memory",
+    label: "/memory",
+    kind: "prompt",
+    description: "\u5C06\u672C\u8BA8\u8BBA\u4E32\u7684\u5173\u952E\u67B6\u6784\u51B3\u7B56\u6C89\u6DC0\u5230\u9879\u76EE\u53CC\u5C42\u5171\u4EAB\u8BB0\u5FC6",
+    template: "\u8BF7\u8C03\u7528 hub_memory_write \u5C06\u672C\u8BA8\u8BBA\u4E32\u7684\u5173\u952E\u7ED3\u8BBA\u4E0E\u8E29\u5751\u660E\u7EC6\u5199\u5165 memory/topics/ \u4E13\u9898\u6587\u4EF6\uFF0C\u5E76\u5728 MEMORY.md \u7559\u4E00\u884C\u7CBE\u70BC\u7D22\u5F15\u3002"
+  },
+  {
+    cmd: "/review",
+    label: "/review",
+    kind: "prompt",
+    description: "\u81EA\u67E5\u672C\u8F6E\u4FEE\u6539\u7684\u8FB9\u754C\u60C5\u51B5\u3001\u56DE\u5F52\u98CE\u9669\u4E0E\u5355\u6D4B\u8986\u76D6",
+    template: "\u8BF7\u4E25\u683C\u4EE3\u7801\u5BA1\u67E5\u672C\u8BA8\u8BBA\u4E32\u4E2D\u6D89\u53CA\u7684\u6240\u6709\u6539\u52A8\uFF0C\u91CD\u70B9\u68C0\u67E5\u8FB9\u754C\u6761\u4EF6\u3001\u9519\u8BEF\u5904\u7406\u3001\u5E76\u53D1\u5B89\u5168\u4E0E\u5355\u5143\u6D4B\u8BD5\u8986\u76D6\uFF0C\u5E76\u6C47\u62A5\u53D1\u73B0\u7684\u95EE\u9898\u3002"
+  },
+  {
+    cmd: "/compact",
+    label: "/compact",
+    kind: "native_only",
+    description: "\u539F\u751F\u754C\u9762\u4E13\u5C5E\u6307\u4EE4\uFF08\u9700\u5728 Antigravity \u539F\u751F\u804A\u5929\u6846\u8F93\u5165\uFF09",
+    template: ""
+  },
+  {
+    cmd: "/swarm",
+    label: "/swarm",
+    kind: "native_only",
+    description: "\u539F\u751F\u754C\u9762\u4E13\u5C5E\u6307\u4EE4\uFF08\u9700\u5728 Antigravity \u539F\u751F\u804A\u5929\u6846\u8F93\u5165\uFF09",
+    template: ""
+  }
+];
+function getThreadComposerCompletions(proj) {
+  let pinned = readPinnedFiles(proj.defaultDir) || [], files = [], seenPaths = /* @__PURE__ */ new Set();
+  for (let p of pinned)
+    !p?.path || seenPaths.has(p.path) || (seenPaths.add(p.path), files.push({
+      kind: p.isDir ? "dir" : "file",
+      pinned: !0,
+      label: p.label || path11.basename(p.path),
+      rel: p.label || path11.basename(p.path),
+      path: p.path
+    }));
+  for (let dirObj of proj.linkedDirs || [{ path: proj.defaultDir, label: path11.basename(proj.defaultDir) }]) {
+    let dirFiles = collectProjectFiles(dirObj.path, 120, 4);
+    for (let f of dirFiles)
+      if (!seenPaths.has(f.path) && (seenPaths.add(f.path), files.push({
+        kind: "file",
+        pinned: !1,
+        label: f.name,
+        rel: dirObj.isDefault ? f.rel : `${dirObj.label}/${f.rel}`,
+        path: f.path
+      }), files.length >= 160))
+        break;
+    if (files.length >= 160) break;
+  }
+  let mem = getMemoryStatus(proj.defaultDir), topics = [
+    {
+      kind: "memory",
+      label: "MEMORY.md",
+      rel: "\u9879\u76EE\u5171\u4EAB\u8BB0\u5FC6\u7D22\u5F15",
+      path: path11.join(proj.defaultDir, ".project-hub", "memory", "MEMORY.md")
+    },
+    ...(mem.topics || []).map((t) => ({
+      kind: "memory",
+      label: t.filename,
+      rel: t.preview || "\u4E13\u9898\u8BB0\u5FC6",
+      path: path11.join(proj.defaultDir, ".project-hub", "memory", "topics", t.filename)
+    }))
+  ], threads = listThreads(proj.defaultDir, { includeResolved: !0 }).filter((t) => t.conversationId).slice(0, 30).map((t) => ({
+    kind: "thread",
+    label: t.title,
+    rel: t.statusSummary || t.status,
+    conversationId: t.conversationId,
+    threadId: t.id
+  })), skills = discoverInstalledSkills(proj.defaultDir).map((s) => ({
+    cmd: `/${s.name}`,
+    label: `/${s.name}`,
+    kind: "skill",
+    description: `\u6280\u80FD \xB7 ${s.description}`,
+    template: `\u8BF7\u5148\u4F7F\u7528 read_file \u9605\u8BFB\u6280\u80FD\u6587\u6863 \`${s.path}\` \u5E76\u4E25\u683C\u9075\u5FAA\u5176\u6307\u5F15\u5B8C\u6210\u4EE5\u4E0B\u4EFB\u52A1\uFF1A`
+  }));
+  return {
+    mentions: [...files, ...topics, ...threads],
+    slashCommands: [...BUILTIN_PANEL_COMMANDS, ...skills]
+  };
+}
+function stageThreadAttachment(defaultDir, { filename, base64Data }) {
+  let safeName = path11.basename(String(filename || "attachment.bin")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "attachment.bin", cleanB64 = String(base64Data || "").replace(/^data:[^;]+;base64,/, "").trim();
+  if (!cleanB64)
+    throw new Error("\u9644\u4EF6\u5185\u5BB9\u4E3A\u7A7A");
+  let buf = Buffer.from(cleanB64, "base64");
+  if (buf.length === 0)
+    throw new Error("\u9644\u4EF6\u89E3\u7801\u540E\u4E3A\u7A7A");
+  if (buf.length > MAX_ATTACHMENT_BYTES)
+    throw new Error(`\u5355\u4E2A\u9644\u4EF6\u8D85\u8FC7 ${(MAX_ATTACHMENT_BYTES / (1024 * 1024)).toFixed(0)} MB \u4E0A\u9650`);
+  let paths = getProjectHubPaths(defaultDir), uploadsDir = path11.join(paths.hubDir, "uploads");
+  ensureDir(uploadsDir);
+  let finalName = `${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}-${safeName}`, outPath = path11.join(uploadsDir, finalName);
+  return fs12.writeFileSync(outPath, buf), {
+    filename: safeName,
+    storedName: finalName,
+    path: outPath,
+    bytes: buf.length
+  };
+}
+
 // src/server/index.mjs
-var __dirname2 = path10.dirname(fileURLToPath2(import.meta.url)), pluginRoot = fs11.existsSync(path10.join(__dirname2, "app.html")) ? path10.resolve(__dirname2, "..") : path10.resolve(__dirname2, "..", ".."), globalDataDir = resolveGlobalDataDir(), APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
+var __dirname2 = path12.dirname(fileURLToPath2(import.meta.url)), pluginRoot = fs13.existsSync(path12.join(__dirname2, "app.html")) ? path12.resolve(__dirname2, "..") : path12.resolve(__dirname2, "..", ".."), globalDataDir = resolveGlobalDataDir(), uiPrefsPath = path12.join(globalDataDir, "ui-prefs.json");
+function loadUiPrefs() {
+  return {
+    railCollapsed: !!readJsonSafe(uiPrefsPath, null)?.railCollapsed
+  };
+}
+function saveUiPrefs(patch = {}) {
+  let next = { ...loadUiPrefs(), ...patch };
+  return writeJsonAtomic(uiPrefsPath, next), next;
+}
+var APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.2.0"
+  version: "1.3.0"
 });
 function okJson(summaryText, structured) {
   return {
@@ -30203,7 +30807,7 @@ function errText(message) {
   };
 }
 async function detectCurrentNativeSession() {
-  let sess = readJsonSafe(path10.join(globalDataDir, "last-active-session.json"), null);
+  let sess = readJsonSafe(path12.join(globalDataDir, "last-active-session.json"), null);
   if (!sess?.conversationId) return null;
   let antigravityProjectId = null, convTitle = "";
   if (isConversationApiAvailable(globalDataDir))
@@ -30219,7 +30823,7 @@ async function detectCurrentNativeSession() {
     convTitle,
     defaultDir,
     linkedDirs,
-    suggestedName: defaultDir ? path10.basename(defaultDir) : convTitle || "\u65B0\u534F\u8C03\u8005\u9879\u76EE",
+    suggestedName: defaultDir ? path12.basename(defaultDir) : convTitle || "\u65B0\u534F\u8C03\u8005\u9879\u76EE",
     updatedAt: sess.updatedAt
   };
 }
@@ -30290,7 +30894,18 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }), activeKey = (selectedKey && allProjects.some((p) => p.key === selectedKey) ? selectedKey : null) || projectSummaries[0]?.key || null, activeProject = null;
   if (activeKey) {
-    let p = requireProject(activeKey), threads = listThreads(p.defaultDir, { includeResolved: !0 }), mem = getMemoryStatus(p.defaultDir), instr = readInstructions(p.defaultDir), artifacts = listLibraryArtifacts(p.defaultDir), pinned = readPinnedFiles(p.defaultDir), dashboards = listDashboards(p.defaultDir), routines = listRoutines(p.defaultDir);
+    let p = requireProject(activeKey), threads = listThreads(p.defaultDir, { includeResolved: !0 }), mem = getMemoryStatus(p.defaultDir), instr = readInstructions(p.defaultDir), artifacts = listLibraryArtifacts(p.defaultDir), pinned = readPinnedFiles(p.defaultDir), dashboards = listDashboards(p.defaultDir), routines = listRoutines(p.defaultDir), usagePreview = null;
+    try {
+      let u = computeProjectUsageSummary(p);
+      usagePreview = {
+        totalTokens: u.totals.totalTokens,
+        displayCost: u.totals.displayCost,
+        currencySymbol: u.currencySymbol,
+        usageMonitorInstalled: u.usageMonitorInstalled,
+        conversationCount: u.totals.conversationCount
+      };
+    } catch {
+    }
     activeProject = {
       config: p,
       threads,
@@ -30299,16 +30914,19 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
       artifacts,
       pinned,
       dashboards,
-      routines
+      routines,
+      usagePreview
     };
   }
   return {
-    version: "1.2.0",
+    version: "1.3.0",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
+    uiPrefs: loadUiPrefs(),
     daemon: {
       alive: daemon.alive,
       pid: daemon.status?.pid || null,
+      platform: daemon.status?.platform || process.platform,
       agentapiFound: !!daemon.status?.agentapiFound,
       overlayPrefs: daemon.status?.overlayPrefs || { visible: !0, muted: !1 }
     },
@@ -30332,7 +30950,7 @@ ${instr.content.trim()}` : "",
     mem.index.content.trim() ? `---
 ### \u9879\u76EE\u5171\u4EAB\u8BB0\u5FC6 (MEMORY.md)
 ${mem.index.content.trim()}` : "",
-    mem.topics.length > 0 ? `### \u53EF\u6309\u9700\u8BFB\u53D6\u7684\u4E13\u9898\u8BB0\u5FC6 (${path10.join(proj.defaultDir, ".project-hub", "memory", "topics")})
+    mem.topics.length > 0 ? `### \u53EF\u6309\u9700\u8BFB\u53D6\u7684\u4E13\u9898\u8BB0\u5FC6 (${path12.join(proj.defaultDir, ".project-hub", "memory", "topics")})
 ` + mem.topics.map((t) => `- ${t.filename}: ${t.preview}`).join(`
 `) : "",
     `---
@@ -30398,7 +31016,7 @@ server.registerResource(
     }
   },
   async () => {
-    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path10.join(pluginRoot, "dist", "app.html"), html = fs11.existsSync(htmlPath) ? fs11.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${htmlPath}</p></body></html>`;
+    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path12.join(pluginRoot, "dist", "app.html"), html = fs13.existsSync(htmlPath) ? fs13.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${htmlPath}</p></body></html>`;
     return {
       contents: [
         {
@@ -30484,9 +31102,9 @@ server.registerTool(
     }
   },
   async ({ timeoutMs = 5e3 }) => {
-    let { id } = enqueueEvent({ type: "ping_daemon" }, globalDataDir), q = getQueuePaths(globalDataDir), donePath = path10.join(q.done, `${id}.json`), failPath = path10.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
+    let { id } = enqueueEvent({ type: "ping_daemon" }, globalDataDir), q = getQueuePaths(globalDataDir), donePath = path12.join(q.done, `${id}.json`), failPath = path12.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
     for (; Date.now() < deadline; ) {
-      if (fs11.existsSync(donePath)) {
+      if (fs13.existsSync(donePath)) {
         let res = readJsonSafe(donePath, {});
         return okJson(`hub-daemon responded to ping ${id}.`, {
           ok: !0,
@@ -30495,7 +31113,7 @@ server.registerTool(
           daemon: readDaemonStatus(globalDataDir)
         });
       }
-      if (fs11.existsSync(failPath)) {
+      if (fs13.existsSync(failPath)) {
         let res = readJsonSafe(failPath, {});
         return errText(`hub-daemon failed ping ${id}: ${JSON.stringify(res.result)}`);
       }
@@ -30528,7 +31146,7 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside a native Antigravity Project or pass defaultDir explicitly."
         );
       let res = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path10.basename(targetDir),
+        name: name || detected?.suggestedName || path12.basename(targetDir),
         defaultDir: targetDir,
         linkedDirs: detected?.linkedDirs || [],
         antigravityProjectId: detected?.antigravityProjectId || null,
@@ -30575,7 +31193,7 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside the existing Antigravity project or pass defaultDir explicitly."
         );
       let attached = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path10.basename(targetDir),
+        name: name || detected?.suggestedName || path12.basename(targetDir),
         defaultDir: targetDir,
         linkedDirs: detected?.linkedDirs || [],
         antigravityProjectId: detected?.antigravityProjectId || null,
@@ -31274,7 +31892,7 @@ server.registerTool(
   },
   async ({ action }) => {
     if (action === "status") {
-      let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path10.join(globalDataDir, "overlay-state.json"), null);
+      let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path12.join(globalDataDir, "overlay-state.json"), null);
       return okJson("Taskbar tray status", { overlayPrefs: daemon.status?.overlayPrefs, state });
     }
     let { id } = enqueueEvent({ type: "overlay_control", action }, globalDataDir);
@@ -31789,18 +32407,24 @@ server.registerTool(
     },
     _meta: APP_ONLY_META
   },
-  async ({ action }) => action === "test_alert" ? (enqueueEvent(
-    {
-      type: "notify_user",
-      level: "waiting",
-      title: "Project Hub \xB7 \u63D0\u9192\u6D4B\u8BD5",
-      body: "\u4EFB\u52A1\u680F\u56FE\u6807\u8109\u51B2\u3001\u95EA\u70C1\u3001\u63D0\u793A\u97F3\u4E0E Windows \u901A\u77E5\u5747\u5DF2\u89E6\u53D1\uFF01",
-      flash: !0,
-      forceFlash: !0,
-      isTest: !0
-    },
-    globalDataDir
-  ), appOk({ ok: !0 })) : (enqueueEvent({ type: "overlay_control", action }, globalDataDir), appOk({ ok: !0 }))
+  async ({ action }) => {
+    if (action === "test_alert") {
+      let testBody = process.platform === "darwin" ? "macOS \u9876\u90E8\u83DC\u5355\u680F\u8109\u51B2\u5FBD\u6807\u3001\u7CFB\u7EDF\u6A2A\u5E45\u901A\u77E5\u4E0E Glass \u63D0\u793A\u97F3\u5747\u5DF2\u89E6\u53D1\uFF01" : process.platform === "win32" ? "\u4EFB\u52A1\u680F\u6258\u76D8\u8109\u51B2\u3001\u7A97\u53E3\u95EA\u70C1\u3001\u63D0\u793A\u97F3\u4E0E Windows \u901A\u77E5\u5747\u5DF2\u89E6\u53D1\uFF01" : "\u684C\u9762\u7CFB\u7EDF\u901A\u77E5\u4E0E\u72B6\u6001\u5237\u65B0\u5747\u5DF2\u89E6\u53D1\uFF01";
+      return enqueueEvent(
+        {
+          type: "notify_user",
+          level: "waiting",
+          title: "Project Hub \xB7 \u63D0\u9192\u6D4B\u8BD5",
+          body: testBody,
+          flash: !0,
+          forceFlash: !0,
+          isTest: !0
+        },
+        globalDataDir
+      ), appOk({ ok: !0 });
+    }
+    return enqueueEvent({ type: "overlay_control", action }, globalDataDir), appOk({ ok: !0 });
+  }
 );
 server.registerTool(
   "app_unregister_project",
@@ -31898,15 +32522,21 @@ server.registerTool(
   "app_send_thread_message",
   {
     title: "App Send Follow-Up Message to Thread",
-    description: "Send a user follow-up message directly into a tracked thread conversation from the Project Hub panel via hub-daemon, automatically unarchiving if previously resolved.",
+    description: "Send a user follow-up message (with optional attached/mentioned file references) directly into a tracked thread conversation from the Project Hub panel via hub-daemon, automatically unarchiving if previously resolved.",
     inputSchema: {
       projectKey: external_exports.string().min(1),
       threadId: external_exports.string().min(1),
-      message: external_exports.string().min(1).max(16e3)
+      message: external_exports.string().min(1).max(16e3),
+      attachments: external_exports.array(
+        external_exports.object({
+          label: external_exports.string().min(1).max(200),
+          path: external_exports.string().min(1).max(1e3)
+        })
+      ).max(10).optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey, threadId, message }) => {
+  async ({ projectKey, threadId, message, attachments = [] }) => {
     try {
       let proj = requireProject(projectKey), thread = getThreadById(proj.defaultDir, threadId);
       if (!thread) return errText(`Thread not found: ${threadId}`);
@@ -31924,7 +32554,11 @@ server.registerTool(
         statusSummary: "\u5DF2\u53D1\u9001\u8FFD\u95EE\uFF0C\u6B63\u5728\u5904\u7406\u2026",
         waitingReason: "",
         unread: !1
-      }), { id } = enqueueEvent(
+      }), attachBlock = Array.isArray(attachments) && attachments.length > 0 ? `
+
+[\u9644\u52A0/\u63D0\u53CA\u6587\u4EF6\uFF08\u8BF7\u7528 read_file \u67E5\u770B\uFF09]
+${attachments.map((a) => `- ${a.label}: ${a.path}`).join(`
+`)}` : "", { id } = enqueueEvent(
         {
           type: "send_thread_message",
           projectKey: proj.key,
@@ -31933,7 +32567,7 @@ server.registerTool(
           conversationId: thread.conversationId,
           title: `\u8FFD\u95EE \xB7 ${thread.title}`,
           message: `[Project Hub \u9762\u677F\u8FFD\u95EE]
-${cleanMsg}`
+${cleanMsg}${attachBlock}`
         },
         globalDataDir
       );
@@ -31954,12 +32588,92 @@ ${cleanMsg}`
   }
 );
 server.registerTool(
+  "app_get_project_usage",
+  {
+    title: "App Get Project Token & Optional Cost Usage",
+    description: "Compute project-wide and per-thread token usage (Coordinator + all threads) and optional equivalent cost using usage-monitor pricing if installed.",
+    inputSchema: {
+      projectKey: external_exports.string().min(1)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey }) => {
+    try {
+      let proj = requireProject(projectKey), usage = computeProjectUsageSummary(proj);
+      return appOk({ ok: !0, usage });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
+  "app_get_composer_completions",
+  {
+    title: "App Get Thread Composer @Mentions & /Commands",
+    description: "Return project files, memory topics, sibling threads (for @ mentions) and installed skills + built-in prompt commands (for / slash commands) in the in-panel thread composer.",
+    inputSchema: {
+      projectKey: external_exports.string().min(1)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey }) => {
+    try {
+      let proj = requireProject(projectKey), data = getThreadComposerCompletions(proj);
+      return appOk({ ok: !0, ...data });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
+  "app_stage_thread_attachment",
+  {
+    title: "App Stage Uploaded File Attachment for Thread",
+    description: "Save a file or pasted image from the in-panel thread composer into .project-hub/uploads/ so the thread agent can read it cleanly via read_file.",
+    inputSchema: {
+      projectKey: external_exports.string().min(1),
+      filename: external_exports.string().min(1).max(240),
+      base64Data: external_exports.string().min(1)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, filename, base64Data }) => {
+    try {
+      let proj = requireProject(projectKey), staged = stageThreadAttachment(proj.defaultDir, { filename, base64Data });
+      return appOk({ ok: !0, attachment: staged });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
+  "app_set_ui_prefs",
+  {
+    title: "App Save UI Preferences",
+    description: "Persist UI preferences such as collapsible left sidebar state across panel reopens.",
+    inputSchema: {
+      railCollapsed: external_exports.boolean().optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ railCollapsed } = {}) => {
+    try {
+      let patch = {};
+      railCollapsed !== void 0 && (patch.railCollapsed = !!railCollapsed);
+      let uiPrefs = saveUiPrefs(patch);
+      return appOk({ ok: !0, uiPrefs });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
   "app_updater_action",
   {
     title: "App Check or Install Plugin Updates",
-    description: "Check GitHub for newer Project Hub releases, toggle auto-update preference, or trigger a safe one-click hot update.",
+    description: "Check GitHub for newer Project Hub releases, toggle auto-update preference, trigger a safe one-click hot update, or reload the MCP server.",
     inputSchema: {
-      action: external_exports.enum(["check", "install", "set_prefs"]),
+      action: external_exports.enum(["check", "install", "set_prefs", "refresh_mcp"]),
       force: external_exports.boolean().optional(),
       autoInstallUpdates: external_exports.boolean().optional()
     },
@@ -31986,4 +32700,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.2.0 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.3.0 ready (globalDataDir=${globalDataDir})`);

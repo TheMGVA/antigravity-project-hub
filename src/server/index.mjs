@@ -65,16 +65,32 @@ import {
   isConversationApiAvailable,
   updateConversation
 } from "../core/conversation_client.mjs";
-import { readJsonSafe, resolveGlobalDataDir } from "../core/paths.mjs";
+import { readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
 import { syncExistingProjectConversations } from "../core/upgrade.mjs";
 import { handleUpdaterAction, readPersistedUpdateStatus } from "../core/updater.mjs";
 import { readThreadTranscript } from "../core/transcript.mjs";
+import { computeProjectUsageSummary } from "../core/usage.mjs";
+import { getThreadComposerCompletions, stageThreadAttachment } from "../core/composer.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = fs.existsSync(path.join(__dirname, "app.html"))
   ? path.resolve(__dirname, "..")
   : path.resolve(__dirname, "..", "..");
 const globalDataDir = resolveGlobalDataDir();
+const uiPrefsPath = path.join(globalDataDir, "ui-prefs.json");
+
+function loadUiPrefs() {
+  const raw = readJsonSafe(uiPrefsPath, null);
+  return {
+    railCollapsed: Boolean(raw?.railCollapsed)
+  };
+}
+
+function saveUiPrefs(patch = {}) {
+  const next = { ...loadUiPrefs(), ...patch };
+  writeJsonAtomic(uiPrefsPath, next);
+  return next;
+}
 
 const APP_URI = "ui://project-hub/app.html";
 const APP_MIME = "text/html;profile=mcp-app";
@@ -82,7 +98,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.2.0"
+  version: "1.3.0"
 });
 
 function okJson(summaryText, structured) {
@@ -240,6 +256,17 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     const pinned = readPinnedFiles(p.defaultDir);
     const dashboards = listDashboards(p.defaultDir);
     const routines = listRoutines(p.defaultDir);
+    let usagePreview = null;
+    try {
+      const u = computeProjectUsageSummary(p);
+      usagePreview = {
+        totalTokens: u.totals.totalTokens,
+        displayCost: u.totals.displayCost,
+        currencySymbol: u.currencySymbol,
+        usageMonitorInstalled: u.usageMonitorInstalled,
+        conversationCount: u.totals.conversationCount
+      };
+    } catch {}
     activeProject = {
       config: p,
       threads,
@@ -248,17 +275,20 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
       artifacts,
       pinned,
       dashboards,
-      routines
+      routines,
+      usagePreview
     };
   }
 
   return {
-    version: "1.2.0",
+    version: "1.3.0",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
+    uiPrefs: loadUiPrefs(),
     daemon: {
       alive: daemon.alive,
       pid: daemon.status?.pid || null,
+      platform: daemon.status?.platform || process.platform,
       agentapiFound: Boolean(daemon.status?.agentapiFound),
       overlayPrefs: daemon.status?.overlayPrefs || { visible: true, muted: false }
     },
@@ -1953,12 +1983,18 @@ server.registerTool(
   },
   async ({ action }) => {
     if (action === "test_alert") {
+      const testBody =
+        process.platform === "darwin"
+          ? "macOS 顶部菜单栏脉冲徽标、系统横幅通知与 Glass 提示音均已触发！"
+          : process.platform === "win32"
+            ? "任务栏托盘脉冲、窗口闪烁、提示音与 Windows 通知均已触发！"
+            : "桌面系统通知与状态刷新均已触发！";
       enqueueEvent(
         {
           type: "notify_user",
           level: "waiting",
           title: "Project Hub · 提醒测试",
-          body: "任务栏图标脉冲、闪烁、提示音与 Windows 通知均已触发！",
+          body: testBody,
           flash: true,
           forceFlash: true,
           isTest: true
@@ -2089,15 +2125,24 @@ server.registerTool(
   {
     title: "App Send Follow-Up Message to Thread",
     description:
-      "Send a user follow-up message directly into a tracked thread conversation from the Project Hub panel via hub-daemon, automatically unarchiving if previously resolved.",
+      "Send a user follow-up message (with optional attached/mentioned file references) directly into a tracked thread conversation from the Project Hub panel via hub-daemon, automatically unarchiving if previously resolved.",
     inputSchema: {
       projectKey: z.string().min(1),
       threadId: z.string().min(1),
-      message: z.string().min(1).max(16000)
+      message: z.string().min(1).max(16000),
+      attachments: z
+        .array(
+          z.object({
+            label: z.string().min(1).max(200),
+            path: z.string().min(1).max(1000)
+          })
+        )
+        .max(10)
+        .optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey, threadId, message }) => {
+  async ({ projectKey, threadId, message, attachments = [] }) => {
     try {
       const proj = requireProject(projectKey);
       const thread = getThreadById(proj.defaultDir, threadId);
@@ -2125,6 +2170,13 @@ server.registerTool(
         unread: false
       });
 
+      const attachBlock =
+        Array.isArray(attachments) && attachments.length > 0
+          ? `\n\n[附加/提及文件（请用 read_file 查看）]\n${attachments
+              .map((a) => `- ${a.label}: ${a.path}`)
+              .join("\n")}`
+          : "";
+
       const { id } = enqueueEvent(
         {
           type: "send_thread_message",
@@ -2133,7 +2185,7 @@ server.registerTool(
           threadId: thread.id,
           conversationId: thread.conversationId,
           title: `追问 · ${thread.title}`,
-          message: `[Project Hub 面板追问]\n${cleanMsg}`
+          message: `[Project Hub 面板追问]\n${cleanMsg}${attachBlock}`
         },
         globalDataDir
       );
@@ -2158,12 +2210,102 @@ server.registerTool(
 );
 
 server.registerTool(
+  "app_get_project_usage",
+  {
+    title: "App Get Project Token & Optional Cost Usage",
+    description:
+      "Compute project-wide and per-thread token usage (Coordinator + all threads) and optional equivalent cost using usage-monitor pricing if installed.",
+    inputSchema: {
+      projectKey: z.string().min(1)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const usage = computeProjectUsageSummary(proj);
+      return appOk({ ok: true, usage });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "app_get_composer_completions",
+  {
+    title: "App Get Thread Composer @Mentions & /Commands",
+    description:
+      "Return project files, memory topics, sibling threads (for @ mentions) and installed skills + built-in prompt commands (for / slash commands) in the in-panel thread composer.",
+    inputSchema: {
+      projectKey: z.string().min(1)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const data = getThreadComposerCompletions(proj);
+      return appOk({ ok: true, ...data });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "app_stage_thread_attachment",
+  {
+    title: "App Stage Uploaded File Attachment for Thread",
+    description:
+      "Save a file or pasted image from the in-panel thread composer into .project-hub/uploads/ so the thread agent can read it cleanly via read_file.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      filename: z.string().min(1).max(240),
+      base64Data: z.string().min(1)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, filename, base64Data }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const staged = stageThreadAttachment(proj.defaultDir, { filename, base64Data });
+      return appOk({ ok: true, attachment: staged });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "app_set_ui_prefs",
+  {
+    title: "App Save UI Preferences",
+    description: "Persist UI preferences such as collapsible left sidebar state across panel reopens.",
+    inputSchema: {
+      railCollapsed: z.boolean().optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ railCollapsed } = {}) => {
+    try {
+      const patch = {};
+      if (railCollapsed !== undefined) patch.railCollapsed = Boolean(railCollapsed);
+      const uiPrefs = saveUiPrefs(patch);
+      return appOk({ ok: true, uiPrefs });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
   "app_updater_action",
   {
     title: "App Check or Install Plugin Updates",
-    description: "Check GitHub for newer Project Hub releases, toggle auto-update preference, or trigger a safe one-click hot update.",
+    description: "Check GitHub for newer Project Hub releases, toggle auto-update preference, trigger a safe one-click hot update, or reload the MCP server.",
     inputSchema: {
-      action: z.enum(["check", "install", "set_prefs"]),
+      action: z.enum(["check", "install", "set_prefs", "refresh_mcp"]),
       force: z.boolean().optional(),
       autoInstallUpdates: z.boolean().optional()
     },
@@ -2199,4 +2341,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.2.0 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.3.0 ready (globalDataDir=${globalDataDir})`);

@@ -5,7 +5,17 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 
-const app = new App({ name: "Project Hub", version: "1.2.0" }, {});
+const UI_VERSION = "1.3.0";
+const app = new App({ name: "Project Hub", version: UI_VERSION }, {});
+
+function compareUiSemver(a, b) {
+  const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || "").replace(/^v/i, "").split(".").map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1;
+  }
+  return 0;
+}
 
 const BUILTIN_MODEL_GROUPS = [
   {
@@ -77,6 +87,114 @@ const CRON_PRESETS = [
   { cron: "0 9 * * 1-5", label: "工作日 09:00 (0 9 * * 1-5)" },
   { cron: "0 9 * * 1", label: "每周一 09:00 (0 9 * * 1)" }
 ];
+
+const PROJECT_COLORS = [
+  { value: "#2563eb", label: "晴空蓝" },
+  { value: "#4f46e5", label: "靛青紫" },
+  { value: "#7c3aed", label: "星云紫" },
+  { value: "#0d9488", label: "碧玉青" },
+  { value: "#16a34a", label: "森系绿" },
+  { value: "#d97706", label: "琥珀橙" },
+  { value: "#e11d48", label: "绯红粉" },
+  { value: "#475569", label: "极简灰" }
+];
+
+const PROJECT_SVG_ICONS = [
+  {
+    key: "svg:folder",
+    label: "文件夹",
+    paths: '<path d="M2.5 5a1.5 1.5 0 0 1 1.5-1.5h3.2l1.4 1.5H12A1.5 1.5 0 0 1 13.5 6.5v5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5V5Z"/>'
+  },
+  {
+    key: "svg:rocket",
+    label: "火箭",
+    paths: '<path d="M9.8 2.2c2.2-.3 3.7 0 4 .3.3.3.6 1.8.3 4-.4 2.4-2 4.3-4.2 5.4l-2.3.5-2.6-2.6.5-2.3c1.1-2.2 3-3.8 4.3-5.3Z"/><path d="M5.4 8.2 3 9l-1 3 3-1 .8-2.4"/><circle cx="10.2" cy="5.8" r="1"/>'
+  },
+  {
+    key: "svg:code",
+    label: "代码",
+    paths: '<polyline points="5.5 4.5 2 8 5.5 11.5"/><polyline points="10.5 4.5 14 8 10.5 11.5"/><line x1="9" y1="3.5" x2="7" y2="12.5"/>'
+  },
+  {
+    key: "svg:cpu",
+    label: "内核/AI",
+    paths: '<rect x="4.5" y="4.5" width="7" height="7" rx="1.2"/><path d="M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14"/>'
+  },
+  {
+    key: "svg:book",
+    label: "论文/文档",
+    paths: '<path d="M3 3.5h4a2 2 0 0 1 2 2v8a1.5 1.5 0 0 0-1.5-1.5H3V3.5Z"/><path d="M13 3.5H9a2 2 0 0 0-2 2v8a1.5 1.5 0 0 1 1.5-1.5H13V3.5Z"/>'
+  },
+  {
+    key: "svg:flask",
+    label: "科研/实验",
+    paths: '<path d="M6 2.5h4M7 2.5v3.6L3.4 12a1.3 1.3 0 0 0 1.1 2h7a1.3 1.3 0 0 0 1.1-2L9 6.1V2.5"/><path d="M5.2 10h5.6"/>'
+  },
+  {
+    key: "svg:layers",
+    label: "架构",
+    paths: '<polygon points="8 2.2 14 5.5 8 8.8 2 5.5 8 2.2"/><polyline points="2 8.6 8 11.8 14 8.6"/><polyline points="2 11.4 8 14.4 14 11.4"/>'
+  },
+  {
+    key: "svg:terminal",
+    label: "终端",
+    paths: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><polyline points="5 6.5 7 8.3 5 10.1"/><line x1="8.5" y1="10.1" x2="11.5" y2="10.1"/>'
+  },
+  {
+    key: "svg:globe",
+    label: "Web/网络",
+    paths: '<circle cx="8" cy="8" r="5.8"/><ellipse cx="8" cy="8" rx="2.7" ry="5.8"/><line x1="2.4" y1="8" x2="13.6" y2="8"/>'
+  },
+  {
+    key: "svg:sparkles",
+    label: "智能灵感",
+    paths: '<path d="M8 2 9.4 6.2 13.6 7.6 9.4 9 8 13.2 6.6 9 2.4 7.6 6.6 6.2 8 2Z"/><path d="M12.5 2.5v2M11.5 3.5h2"/>'
+  },
+  {
+    key: "svg:database",
+    label: "数据",
+    paths: '<ellipse cx="8" cy="4.2" rx="4.8" ry="1.8"/><path d="M3.2 4.2v7.6c0 1 2.1 1.8 4.8 1.8s4.8-.8 4.8-1.8V4.2"/><path d="M3.2 8c0 1 2.1 1.8 4.8 1.8s4.8-.8 4.8-1.8"/>'
+  },
+  {
+    key: "svg:briefcase",
+    label: "工作区",
+    paths: '<rect x="2.2" y="5.2" width="11.6" height="8" rx="1.5"/><path d="M5.8 5.2V3.8A1.2 1.2 0 0 1 7 2.6h2a1.2 1.2 0 0 1 1.2 1.2v1.4"/><line x1="2.2" y1="8.8" x2="13.8" y2="8.8"/>'
+  }
+];
+
+const PROJECT_EMOJIS = [
+  "🚀", "⚡", "🧠", "📚", "🛠️", "🔬",
+  "🎨", "📊", "🌐", "🤖", "📝", "🎯",
+  "🔥", "💡", "🧩", "📦", "🎓", "🌊"
+];
+
+function renderProjectIconGlyph(icon, size = 16) {
+  const key = String(icon || "").trim();
+  const normalized = !key || key === "folder" ? "svg:folder" : key;
+  const svgObj = PROJECT_SVG_ICONS.find((x) => x.key === normalized);
+  if (svgObj) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgObj.paths}</svg>`;
+  }
+  return `<span style="font-size:${Math.round(size * 0.96)}px;line-height:1;">${esc(key)}</span>`;
+}
+
+function formatCompactTokens(n) {
+  const v = Number(n) || 0;
+  if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
+  return String(v);
+}
+
+function formatCurrency(val, symbol = "$") {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "";
+  const num = Number(val);
+  if (num >= 100) return `${symbol}${num.toFixed(1)}`;
+  if (num >= 1) return `${symbol}${num.toFixed(2)}`;
+  if (num >= 0.01) return `${symbol}${num.toFixed(3)}`;
+  if (num > 0) return `${symbol}${num.toFixed(4)}`;
+  return `${symbol}0.00`;
+}
 
 function renderModelPicker(
   selectId,
@@ -165,14 +283,30 @@ const state = {
   detectedNative: null,
   checkingUpdate: false,
   installingUpdate: false,
+  reloadingMcp: false,
   syncingLegacy: false,
-  // In-panel thread conversation viewer state
+  // Collapsible left sidebar, popovers & tasteful one-shot transition animations
+  railCollapsed: false,
+  railPrefsLoaded: false,
+  animHint: "", // "" | "tab" | "drill-in" | "drill-back"
+  showIconPicker: false,
+  showUsagePopover: false,
+  usageDetail: null,
+  usageLoading: false,
+  // In-panel thread conversation viewer & rich composer state
   activeThreadId: null,
   threadDetail: null,
   threadLoading: false,
   threadSending: false,
   threadDraft: "",
   threadPendingBubble: null,
+  threadAttachments: [],
+  composerCompletions: null,
+  acMode: null, // null | "@" | "/"
+  acQuery: "",
+  acAnchorIdx: -1,
+  acIndex: 0,
+  uploadingAttach: false,
   lastThreadSig: "",
   // Context browser state
   browseDir: null,
@@ -213,6 +347,8 @@ function isUserEditingOrFormOpen() {
   if (
     state.showNewRoutine ||
     state.showTabMenu ||
+    state.showIconPicker ||
+    state.showUsagePopover ||
     state.showNewThread ||
     state.showNewProject ||
     state.showNewTopic ||
@@ -401,17 +537,27 @@ function daysUntil(dateStr) {
 }
 
 async function callTool(name, args = {}) {
-  const res = await app.callServerTool({ name, arguments: args });
-  if (res?.isError) {
-    const errText = res.content?.[0]?.text || "Tool call failed";
-    throw new Error(errText);
-  }
-  if (res?.structuredContent) return res.structuredContent;
-  const txt = res?.content?.[0]?.text;
   try {
-    return txt ? JSON.parse(txt) : {};
-  } catch {
-    return { text: txt };
+    const res = await app.callServerTool({ name, arguments: args });
+    if (res?.isError) {
+      const errText = res.content?.[0]?.text || "Tool call failed";
+      if (/not found on mcp server/i.test(errText)) {
+        throw new Error("MCP 服务端尚未重载至最新版本，请点击顶部「立即热重载 MCP」或在 Antigravity 设置中重启 project-hub_hub");
+      }
+      throw new Error(errText);
+    }
+    if (res?.structuredContent) return res.structuredContent;
+    const txt = res?.content?.[0]?.text;
+    try {
+      return txt ? JSON.parse(txt) : {};
+    } catch {
+      return { text: txt };
+    }
+  } catch (e) {
+    if (/not found on mcp server/i.test(String(e?.message || ""))) {
+      throw new Error("MCP 服务端尚未重载至最新版本，请点击顶部「立即热重载 MCP」或在 Antigravity 设置中重启 project-hub_hub");
+    }
+    throw e;
   }
 }
 
@@ -510,6 +656,10 @@ function applySnapshot(snap, { fromPoll = false } = {}) {
   state.lastSnapSig = sig;
   state.snapshot = snap;
   state.activeKey = snap.activeKey;
+  if (!state.railPrefsLoaded && snap.uiPrefs && typeof snap.uiPrefs.railCollapsed === "boolean") {
+    state.railCollapsed = snap.uiPrefs.railCollapsed;
+    state.railPrefsLoaded = true;
+  }
   if (snap.requestedTab) {
     state.activeTab = snap.requestedTab;
   }
@@ -577,8 +727,14 @@ async function openThreadDetail(threadId) {
   state.activeThreadId = threadId;
   state.threadLoading = true;
   state.threadPendingBubble = null;
+  state.threadAttachments = [];
+  state.acMode = null;
+  state.acQuery = "";
   state.lastThreadSig = "";
+  state.showUsagePopover = false;
+  state.animHint = "drill-in";
   render();
+  ensureComposerCompletions(state.activeKey);
   await refreshThreadDetail(threadId, { scrollToBottom: true });
 }
 
@@ -587,8 +743,234 @@ function closeThreadDetail() {
   state.threadDetail = null;
   state.threadLoading = false;
   state.threadPendingBubble = null;
+  state.threadAttachments = [];
+  state.acMode = null;
+  state.acQuery = "";
   state.lastThreadSig = "";
+  state.animHint = "drill-back";
   render();
+}
+
+async function ensureComposerCompletions(projectKey, force = false) {
+  if (!projectKey) return;
+  if (!force && state.composerCompletions?.projectKey === projectKey) return;
+  try {
+    const res = await callTool("app_get_composer_completions", { projectKey });
+    state.composerCompletions = {
+      projectKey,
+      mentions: res?.mentions || [],
+      slashCommands: res?.slashCommands || []
+    };
+    if (state.acMode) renderThreadAcMenu();
+  } catch {}
+}
+
+function getFilteredAcItems() {
+  const comp = state.composerCompletions;
+  if (!comp || !state.acMode) return [];
+  const q = state.acQuery.trim().toLowerCase();
+  if (state.acMode === "@") {
+    return (comp.mentions || [])
+      .filter((m) => !q || (m.label || "").toLowerCase().includes(q) || (m.rel || "").toLowerCase().includes(q))
+      .slice(0, 12);
+  }
+  if (state.acMode === "/") {
+    return (comp.slashCommands || [])
+      .filter((c) => !q || (c.cmd || "").toLowerCase().includes(q) || (c.description || "").toLowerCase().includes(q))
+      .slice(0, 12);
+  }
+  return [];
+}
+
+function renderThreadAttachBar() {
+  const el = document.getElementById("tv-attach-bar");
+  if (!el) return;
+  if (!state.threadAttachments.length) {
+    el.innerHTML = "";
+    el.style.display = "none";
+    return;
+  }
+  el.style.display = "flex";
+  el.innerHTML = state.threadAttachments
+    .map(
+      (a, idx) => `
+    <span class="tv-attach-chip" title="${esc(a.path)}">
+      <span>📎</span>
+      <span class="nm">${esc(a.label)}</span>
+      <span class="tv-attach-rm" data-act="remove-thread-attach" data-idx="${idx}" title="移除">×</span>
+    </span>`
+    )
+    .join("");
+}
+
+function renderThreadAcMenu() {
+  const rootEl = document.getElementById("tv-ac-root");
+  if (!rootEl) return;
+  if (!state.acMode) {
+    rootEl.innerHTML = "";
+    return;
+  }
+  const items = getFilteredAcItems();
+  if (state.acIndex >= items.length) state.acIndex = 0;
+  if (items.length === 0) {
+    rootEl.innerHTML = `
+      <div class="tv-ac-menu">
+        <div class="tiny" style="padding:6px 8px;">没有匹配的${state.acMode === "@" ? "文件 / 记忆 / 讨论串" : "快捷指令或技能"}</div>
+      </div>`;
+    return;
+  }
+  rootEl.innerHTML = `
+    <div class="tv-ac-menu">
+      ${items
+        .map((it, idx) => {
+          const icon =
+            state.acMode === "@"
+              ? it.kind === "memory"
+                ? "🧠"
+                : it.kind === "thread"
+                  ? "💬"
+                  : it.pinned
+                    ? "⭐"
+                    : it.kind === "dir"
+                      ? "📁"
+                      : "📄"
+              : it.kind === "native_only"
+                ? "🔒"
+                : it.kind === "skill"
+                  ? "✨"
+                  : "⚡";
+          return `
+          <button class="tv-ac-item ${idx === state.acIndex ? "active" : ""}" data-act="pick-ac-item" data-idx="${idx}">
+            <div class="tv-ac-main">
+              <span>${icon}</span>
+              <span class="tv-ac-label">${esc(it.label)}</span>
+              <span class="tv-ac-sub">${esc(state.acMode === "@" ? it.rel : it.description)}</span>
+            </div>
+            ${it.kind === "native_only" ? `<span class="badge soft-amber" style="font-size:10px;">原生专属</span>` : ""}
+          </button>`;
+        })
+        .join("")}
+    </div>`;
+}
+
+function detectComposerTrigger(textarea) {
+  if (!textarea) return;
+  const val = textarea.value;
+  const pos = textarea.selectionStart ?? val.length;
+  const before = val.slice(0, pos);
+  // Match trailing @query or /query preceded by start-of-string or whitespace
+  const m = before.match(/(^|[\s\n])([@/])([^\s\n]{0,40})$/);
+  if (m) {
+    state.acMode = m[2];
+    state.acQuery = m[3] || "";
+    state.acAnchorIdx = pos - m[3].length - 1;
+    state.acIndex = 0;
+    ensureComposerCompletions(state.activeKey);
+    renderThreadAcMenu();
+  } else if (state.acMode) {
+    state.acMode = null;
+    state.acQuery = "";
+    state.acAnchorIdx = -1;
+    renderThreadAcMenu();
+  }
+}
+
+function applyAcItem(idx) {
+  const items = getFilteredAcItems();
+  const item = items[idx];
+  const inp = document.getElementById("thread-followup-input");
+  if (!item || !inp) return;
+
+  if (state.acMode === "/" && item.kind === "native_only") {
+    state.acMode = null;
+    renderThreadAcMenu();
+    showToast(`${item.cmd} 为 Antigravity 原生聊天框专属指令，请切到左侧原生对话输入`);
+    return;
+  }
+
+  const val = inp.value;
+  const pos = inp.selectionStart ?? val.length;
+  const start = state.acAnchorIdx >= 0 ? state.acAnchorIdx : pos;
+  let insertText = "";
+
+  if (state.acMode === "@") {
+    if (item.kind === "thread" && item.conversationId) {
+      insertText = `[${item.label}](conversation://${item.conversationId}) `;
+    } else {
+      insertText = `@${item.label} `;
+      if (item.path && !state.threadAttachments.some((a) => a.path === item.path)) {
+        state.threadAttachments.push({ label: item.label, path: item.path });
+        renderThreadAttachBar();
+      }
+    }
+  } else {
+    insertText = `${item.template} `;
+  }
+
+  const nextVal = val.slice(0, start) + insertText + val.slice(pos);
+  inp.value = nextVal;
+  state.threadDraft = nextVal;
+  const nextPos = start + insertText.length;
+  inp.focus();
+  inp.setSelectionRange(nextPos, nextPos);
+  state.acMode = null;
+  state.acQuery = "";
+  state.acAnchorIdx = -1;
+  renderThreadAcMenu();
+}
+
+async function stageBrowserFiles(fileList) {
+  if (!fileList || !fileList.length || !state.activeKey) return;
+  state.uploadingAttach = true;
+  try {
+    for (const file of Array.from(fileList).slice(0, 5)) {
+      if (file.size > 8 * 1024 * 1024) {
+        showToast(`「${file.name}」超过 8MB 限制，已跳过`);
+        continue;
+      }
+      const dataUrl = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || ""));
+        fr.onerror = () => reject(new Error("读取文件失败"));
+        fr.readAsDataURL(file);
+      });
+      const res = await callTool("app_stage_thread_attachment", {
+        projectKey: state.activeKey,
+        filename: file.name || `image-${Date.now()}.png`,
+        base64Data: dataUrl
+      });
+      if (res?.attachment?.path) {
+        state.threadAttachments.push({
+          label: res.attachment.filename,
+          path: res.attachment.path,
+          bytes: res.attachment.bytes
+        });
+      }
+    }
+    renderThreadAttachBar();
+    showToast("已添加附件（发送追问时自动传给讨论串）");
+  } catch (e) {
+    showToast(`附件添加失败：${e.message}`);
+  } finally {
+    state.uploadingAttach = false;
+  }
+}
+
+async function refreshProjectUsage() {
+  if (!state.activeKey) return;
+  state.usageLoading = true;
+  render();
+  try {
+    const res = await callTool("app_get_project_usage", { projectKey: state.activeKey });
+    if (res?.usage) {
+      state.usageDetail = res.usage;
+    }
+  } catch (e) {
+    showToast(`加载项目用量失败：${e.message}`);
+  } finally {
+    state.usageLoading = false;
+    render();
+  }
 }
 
 async function refreshThreadDetail(threadId, { fromPoll = false, scrollToBottom = false } = {}) {
@@ -657,13 +1039,16 @@ function renderSidebar() {
   const snap = state.snapshot;
   const projects = snap?.projects || [];
   return `
-    <aside class="rail">
+    <aside class="rail ${state.railCollapsed ? "collapsed" : ""}" id="proj-rail">
       <div class="rail-header">
         <div class="rail-brand">
           <span class="dot ${snap?.daemon?.alive ? "green" : "gray"}"></span>
           <span>Project Hub</span>
         </div>
-        <button class="xs" data-act="toggle-new-proj" title="新建项目">＋</button>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button class="xs" data-act="toggle-new-proj" title="新建项目">＋</button>
+          <button class="xs ghost" data-act="toggle-rail" title="收起左侧项目栏">«</button>
+        </div>
       </div>
       <div class="rail-list">
         ${
@@ -675,7 +1060,7 @@ function renderSidebar() {
                 <button class="rail-item ${p.key === state.activeKey ? "active" : ""}" data-act="select-proj" data-key="${esc(p.key)}">
                   <div style="min-width:0;flex:1;">
                     <span class="rail-item-name">
-                      <span class="dot" style="background:${esc(p.color || "#2563eb")}"></span>
+                      <span class="rail-icon-badge" style="background:${esc(p.color || "#2563eb")}">${renderProjectIconGlyph(p.icon, 12)}</span>
                       <span>${esc(p.name)}</span>
                     </span>
                     <div class="rail-item-meta">${esc(p.defaultDir)}</div>
@@ -695,10 +1080,137 @@ function renderSidebar() {
       <div class="tiny" style="padding:4px 6px;border-top:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:4px;">
         <span>Daemon: ${snap?.daemon?.alive ? "在线" : "离线"}</span>
         <button class="xs ghost" data-act="open-update-card" title="检查更新或查看版本" style="padding:1px 5px;font-size:11px;">
-          ${snap?.pluginUpdate?.hasUpdate ? `⬆️ v${esc(snap.pluginUpdate.latestVersion)}` : `v${esc(snap?.pluginUpdate?.currentVersion || snap?.version || "1.2.0")}`}
+          ${snap?.pluginUpdate?.hasUpdate ? `⬆️ v${esc(snap.pluginUpdate.latestVersion)}` : `v${esc(snap?.pluginUpdate?.currentVersion || snap?.version || UI_VERSION)}`}
         </button>
       </div>
     </aside>
+  `;
+}
+
+function renderIconPickerPopover(cfg) {
+  const curIcon = cfg?.icon && cfg.icon !== "folder" ? cfg.icon : "svg:folder";
+  const curColor = cfg?.color || "#2563eb";
+  return `
+    <div class="icon-popover" id="icon-picker-popover">
+      <div class="tiny" style="font-weight:600;color:var(--fg-2);">项目配色</div>
+      <div class="swatch-row">
+        ${PROJECT_COLORS.map(
+          (c) => `
+          <button
+            class="swatch-btn ${curColor === c.value ? "active" : ""}"
+            style="background:${esc(c.value)};"
+            data-act="pick-proj-color"
+            data-color="${esc(c.value)}"
+            title="${esc(c.label)}"
+          ></button>`
+        ).join("")}
+      </div>
+      <div class="tiny" style="font-weight:600;color:var(--fg-2);">简约图标</div>
+      <div class="icon-grid">
+        ${PROJECT_SVG_ICONS.map(
+          (ic) => `
+          <button
+            class="icon-opt ${curIcon === ic.key ? "active" : ""}"
+            data-act="pick-proj-icon"
+            data-icon="${esc(ic.key)}"
+            title="${esc(ic.label)}"
+          >${renderProjectIconGlyph(ic.key, 15)}</button>`
+        ).join("")}
+      </div>
+      <div class="tiny" style="font-weight:600;color:var(--fg-2);">常用 Emoji</div>
+      <div class="icon-grid">
+        ${PROJECT_EMOJIS.map(
+          (em) => `
+          <button
+            class="icon-opt ${curIcon === em ? "active" : ""}"
+            data-act="pick-proj-icon"
+            data-icon="${esc(em)}"
+            title="${esc(em)}"
+          >${esc(em)}</button>`
+        ).join("")}
+      </div>
+      <div style="display:flex;gap:5px;margin-top:2px;">
+        <input type="text" id="custom-emoji-input" maxlength="8" placeholder="自定义 Emoji，如 🧪" style="flex:1;padding:4px 7px;font-size:12px;" />
+        <button class="xs primary" data-act="apply-custom-emoji">使用</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderUsagePopover(proj) {
+  const u = state.usageDetail?.projectKey === proj.config.key ? state.usageDetail : null;
+  if (state.usageLoading && !u) {
+    return `
+      <div class="usage-popover" id="usage-popover">
+        <div class="muted" style="text-align:center;padding:16px 8px;">正在汇总项目与讨论串用量…</div>
+      </div>`;
+  }
+  const totals = u?.totals || { totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, displayCost: null };
+  const hasCost = Boolean(u?.usageMonitorInstalled && totals.displayCost !== null);
+  const sym = u?.currencySymbol || "$";
+  const items = u?.items || [];
+
+  return `
+    <div class="usage-popover" id="usage-popover">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span style="font-weight:700;font-size:13px;">项目用量与消耗明细</span>
+        <button class="xs ghost" data-act="refresh-usage" title="重新统计">↻</button>
+      </div>
+      <div class="usage-total-box">
+        <div class="usage-total-top">
+          <div>
+            <div class="tiny">项目累计 Token</div>
+            <div class="usage-big-num">${esc(formatCompactTokens(totals.totalTokens))}</div>
+          </div>
+          ${
+            hasCost
+              ? `
+            <div style="text-align:right;">
+              <div class="tiny">等效价格消耗</div>
+              <div class="usage-big-cost">${esc(formatCurrency(totals.displayCost, sym))}</div>
+            </div>`
+              : ""
+          }
+        </div>
+        <div class="tiny">
+          输入 ${esc(formatCompactTokens(totals.inputTokens))} · 缓存 ${esc(formatCompactTokens(totals.cacheReadTokens))} · 输出 ${esc(formatCompactTokens(totals.outputTokens))}
+          ${hasCost ? ` · 费率来自 usage-monitor` : ""}
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <span class="tiny" style="font-weight:600;color:var(--fg-2);">消耗最高的讨论串</span>
+        <span class="tiny">占 ${esc(formatCompactTokens(totals.totalTokens))} 的比例</span>
+      </div>
+
+      ${
+        items.length === 0
+          ? `<div class="tiny" style="text-align:center;padding:10px 0;">暂无已记录的 Token 用量</div>`
+          : `<div style="display:flex;flex-direction:column;gap:3px;">
+              ${items
+                .slice(0, 12)
+                .map(
+                  (it) => `
+                <div
+                  class="usage-row"
+                  ${it.threadId ? `data-act="open-thread" data-tid="${esc(it.threadId)}" title="点击在面板内查看该讨论串"` : `title="项目协调者主对话"`}
+                >
+                  <div class="usage-row-top">
+                    <span class="usage-row-title">${it.role === "coordinator" ? "🧭 " : ""}${esc(it.title)}</span>
+                    <span class="usage-row-nums">
+                      <span>${esc(formatCompactTokens(it.totalTokens))} · ${it.sharePct}%</span>
+                      ${hasCost && it.displayCost !== null ? `<strong style="color:var(--accent);">${esc(formatCurrency(it.displayCost, sym))}</strong>` : ""}
+                    </span>
+                  </div>
+                  <div class="usage-bar-track">
+                    <div class="usage-bar-fill" style="width:${Math.max(it.totalTokens > 0 ? 3 : 0, Math.min(100, it.sharePct))}%;"></div>
+                  </div>
+                </div>`
+                )
+                .join("")}
+            </div>`
+      }
+    </div>
   `;
 }
 
@@ -1061,19 +1573,45 @@ function renderThreadDetailView(proj) {
         ${renderThreadChatItems(detail || { thread: t, transcript: null }, proj)}
       </div>
 
-      <div class="tv-composer">
-        <textarea
-          id="thread-followup-input"
-          rows="2"
-          placeholder="${t.conversationId ? "直接向此讨论串追问或补充要求…（Ctrl+Enter 发送）" : "该讨论串尚未关联原生会话 ID，暂不可追问"}"
-          ${!t.conversationId || state.threadSending ? "disabled" : ""}
-        >${esc(state.threadDraft)}</textarea>
-        <button
-          class="primary"
-          data-act="send-thread-followup"
-          data-tid="${esc(t.id)}"
-          ${!t.conversationId || state.threadSending ? "disabled" : ""}
-        >${state.threadSending ? "发送中…" : "发送追问"}</button>
+      <div class="tv-composer-wrap" id="tv-composer-wrap">
+        <div id="tv-ac-root"></div>
+        <div class="tv-attach-bar" id="tv-attach-bar" style="display:${state.threadAttachments.length ? "flex" : "none"};">
+          ${state.threadAttachments
+            .map(
+              (a, idx) => `
+            <span class="tv-attach-chip" title="${esc(a.path)}">
+              <span>📎</span>
+              <span class="nm">${esc(a.label)}</span>
+              <span class="tv-attach-rm" data-act="remove-thread-attach" data-idx="${idx}" title="移除">×</span>
+            </span>`
+            )
+            .join("")}
+        </div>
+        <input type="file" id="tv-file-input" multiple style="display:none;" />
+        <div class="tv-composer">
+          <textarea
+            id="thread-followup-input"
+            rows="2"
+            placeholder="${t.conversationId ? "直接向此讨论串追问… 输入 @ 提及文件/记忆，/ 调用技能或快捷指令，支持拖拽/粘贴图片" : "该讨论串尚未关联原生会话 ID，暂不可追问"}"
+            ${!t.conversationId || state.threadSending ? "disabled" : ""}
+          >${esc(state.threadDraft)}</textarea>
+        </div>
+        <div class="tv-composer-tools">
+          <div class="tv-tool-btns">
+            <button class="xs ghost" data-act="pick-thread-file" title="添加本地文件或图片（也可直接粘贴截图或拖入）" ${!t.conversationId ? "disabled" : ""}>📎 附件</button>
+            <button class="xs ghost" data-act="insert-at-trigger" title="输入 @ 提及项目文件、专题记忆或讨论串" ${!t.conversationId ? "disabled" : ""}>@ 提及</button>
+            <button class="xs ghost" data-act="insert-slash-trigger" title="输入 / 使用快捷指令或已安装技能" ${!t.conversationId ? "disabled" : ""}>/ 指令</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="tiny">Ctrl+Enter 发送</span>
+            <button
+              class="xs primary"
+              data-act="send-thread-followup"
+              data-tid="${esc(t.id)}"
+              ${!t.conversationId || state.threadSending ? "disabled" : ""}
+            >${state.threadSending ? "发送中…" : "发送追问"}</button>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -1581,15 +2119,34 @@ function renderMemoryAndSettingsTab(proj) {
         </div>
       </div>
 
+      ${(() => {
+        const plat = state.snapshot?.daemon?.platform || "win32";
+        const isMac = plat === "darwin";
+        const isWin = plat === "win32";
+        const cardTitle = isMac
+          ? "macOS 顶部菜单栏状态图标与系统提醒"
+          : isWin
+            ? "Windows 任务栏托盘图标与提醒"
+            : "桌面系统通知与提醒";
+        const cardDesc = isMac
+          ? "原生状态图标常驻 macOS 顶部菜单栏，有待处理时橙色数字脉冲 + 系统横幅通知 + Glass 提示音，点击菜单可直切回 Antigravity。"
+          : isWin
+            ? "托盘图标常驻任务栏通知区，有待处理时橙色数字脉冲 + 任务栏闪烁 + Toast 通知。"
+            : "讨论串进入等待处理或异常状态时，自动通过系统通知提醒。";
+        const toggleIconLabel = isMac
+          ? prefs.visible ? "隐藏菜单栏图标" : "显示菜单栏图标"
+          : prefs.visible ? "隐藏托盘图标" : "显示托盘图标";
+        return `
       <div class="card">
-        <div class="card-title"><span>Windows 任务栏托盘图标与提醒</span></div>
-        <div class="tiny" style="margin-bottom:8px;">托盘图标常驻任务栏通知区，有待处理时橙色数字脉冲 + 任务栏闪烁 + Toast 通知。</div>
+        <div class="card-title"><span>${esc(cardTitle)}</span></div>
+        <div class="tiny" style="margin-bottom:8px;">${esc(cardDesc)}</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;">
-          <button class="xs" data-act="tray-cmd" data-cmd="${prefs.visible ? "hide" : "show"}">${prefs.visible ? "隐藏托盘图标" : "显示托盘图标"}</button>
+          ${isWin || isMac ? `<button class="xs" data-act="tray-cmd" data-cmd="${prefs.visible ? "hide" : "show"}">${esc(toggleIconLabel)}</button>` : ""}
           <button class="xs" data-act="tray-cmd" data-cmd="${prefs.muted ? "unmute" : "mute"}">${prefs.muted ? "恢复提示音" : "静音提示音"}</button>
           <button class="xs primary" data-act="tray-cmd" data-cmd="test_alert">发送测试提醒</button>
         </div>
-      </div>
+      </div>`;
+      })()}
 
       ${
         cfg.antigravityProjectId
@@ -1611,7 +2168,7 @@ function renderMemoryAndSettingsTab(proj) {
 
       ${(() => {
         const upd = state.snapshot?.pluginUpdate || {};
-        const curV = upd.currentVersion || state.snapshot?.version || "1.1.0";
+        const curV = upd.currentVersion || state.snapshot?.version || UI_VERSION;
         const latV = upd.latestVersion || curV;
         const hasUpd = Boolean(upd.hasUpdate);
         const busyUpd = Boolean(state.installingUpdate || upd.updating);
@@ -1831,6 +2388,9 @@ function render() {
 
   const activeCfg = proj?.config;
   const activeInitial = activeCfg?.name ? activeCfg.name.trim().slice(0, 1).toUpperCase() : "P";
+  const serverVersion = snap?.version || "";
+  const hasServerMismatch = Boolean(serverVersion && compareUiSemver(UI_VERSION, serverVersion) > 0);
+  const sidebarIconSvg = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.4"/><line x1="5.8" y1="2.5" x2="5.8" y2="13.5" stroke="currentColor" stroke-width="1.4"/></svg>`;
 
   root.innerHTML = `
     <div class="shell">
@@ -1838,7 +2398,20 @@ function render() {
       <div class="main">
         <div class="proj-banner">
           <div class="proj-banner-left">
-            <div class="proj-avatar" style="background:${esc(activeCfg?.color || "#2563eb")}">${esc(activeInitial)}</div>
+            <button
+              class="ghost rail-toggle-btn"
+              id="btn-toggle-rail"
+              data-act="toggle-rail"
+              title="${state.railCollapsed ? "展开左侧项目栏" : "收起左侧项目栏"}"
+            >${sidebarIconSvg}</button>
+            <div class="proj-avatar-wrap">
+              <div
+                class="proj-avatar"
+                style="background:${esc(activeCfg?.color || "#2563eb")}"
+                ${activeCfg ? `data-act="toggle-icon-picker" title="点击更换项目图标与配色"` : ""}
+              >${renderProjectIconGlyph(activeCfg?.icon, 16)}</div>
+              ${state.showIconPicker && activeCfg ? renderIconPickerPopover(activeCfg) : ""}
+            </div>
             <div class="proj-banner-info">
               <div class="proj-banner-title-row">
                 <span class="proj-banner-name">${esc(activeCfg ? activeCfg.name : "未选择项目")}</span>
@@ -1858,7 +2431,7 @@ function render() {
           <div class="proj-banner-right">
             ${
               projects.length > 0
-                ? `<select id="compact-proj-select" class="narrow-switcher" title="切换当前项目">
+                ? `<select id="compact-proj-select" class="narrow-switcher ${state.railCollapsed ? "force-show" : ""}" title="切换当前项目">
                     ${projects
                       .map(
                         (p) =>
@@ -1871,6 +2444,15 @@ function render() {
             <button class="xs" data-act="toggle-new-proj" title="新建或接入项目">＋ 项目</button>
           </div>
         </div>
+        ${
+          hasServerMismatch
+            ? `
+        <div class="mismatch-banner">
+          <span>⚠️ 前端界面已升级至 <strong>v${esc(UI_VERSION)}</strong>，但内存中的 MCP 服务端仍为 <code>v${esc(serverVersion)}</code>（新功能需重载服务端生效）。</span>
+          <button class="xs primary" data-act="reload-mcp" ${state.reloadingMcp ? "disabled" : ""}>${state.reloadingMcp ? "重载中…" : "立即热重载 MCP"}</button>
+        </div>`
+            : ""
+        }
 
         <div class="tabbar">
           <div class="tabs">
@@ -1924,6 +2506,22 @@ function render() {
                 : ""
             }
             ${
+              proj
+                ? (() => {
+                    const up = proj.usagePreview;
+                    const pillTxt =
+                      up && up.totalTokens > 0
+                        ? `📊 ${formatCompactTokens(up.totalTokens)}${up.usageMonitorInstalled && up.displayCost !== null ? ` · ${formatCurrency(up.displayCost, up.currencySymbol)}` : ""}`
+                        : "📊 用量";
+                    return `
+                <div class="usage-pill-wrap">
+                  <button class="usage-pill-btn" data-act="toggle-usage-popover" title="查看项目总体与各子讨论串 Token / 成本消耗">${esc(pillTxt)}</button>
+                  ${state.showUsagePopover ? renderUsagePopover(proj) : ""}
+                </div>`;
+                  })()
+                : ""
+            }
+            ${
               snap?.pluginUpdate?.hasUpdate
                 ? `<button class="xs primary" data-act="open-update-card" title="点击查看并一键热更新">⬆️ v${esc(snap.pluginUpdate.latestVersion)}</button>`
                 : ""
@@ -1937,6 +2535,18 @@ function render() {
       </div>
     </div>
   `;
+  // Apply one-shot entrance transition ONLY on explicit user navigation (never flickers on background polls)
+  if (state.animHint) {
+    const animClass =
+      state.animHint === "drill-in"
+        ? "anim-slide-in-right"
+        : state.animHint === "drill-back"
+          ? "anim-slide-in-left"
+          : "anim-view-in";
+    const targetEl = root.querySelector(".main > .thread-view, .main > .view-body");
+    if (targetEl) targetEl.classList.add(animClass);
+    state.animHint = "";
+  }
   renderToast();
 }
 
@@ -1959,6 +2569,11 @@ document.addEventListener("change", async (e) => {
     if (cronInput) cronInput.value = target.value;
     return;
   }
+  if (target.id === "tv-file-input" && target.files?.length) {
+    await stageBrowserFiles(target.files);
+    target.value = "";
+    return;
+  }
   if (target.id === "compact-proj-select" && target.value) {
     state.activeKey = target.value;
     state.browseDir = null;
@@ -1966,6 +2581,10 @@ document.addEventListener("change", async (e) => {
     state.activeThreadId = null;
     state.threadDetail = null;
     state.threadDraft = "";
+    state.usageDetail = null;
+    state.composerCompletions = null;
+    state.showIconPicker = false;
+    state.showUsagePopover = false;
     await refreshSnapshot(target.value);
     return;
   }
@@ -2029,25 +2648,117 @@ document.addEventListener("input", (e) => {
     }
   } else if (e.target.id === "thread-followup-input") {
     state.threadDraft = e.target.value;
+    detectComposerTrigger(e.target);
+  }
+});
+
+// Support pasting screenshots/files directly into the in-panel thread composer
+document.addEventListener("paste", async (e) => {
+  if (e.target?.id !== "thread-followup-input") return;
+  const items = e.clipboardData?.items;
+  if (!items || !items.length) return;
+  const files = [];
+  for (const it of items) {
+    if (it.kind === "file") {
+      const f = it.getAsFile();
+      if (f) files.push(f);
+    }
+  }
+  if (files.length > 0) {
+    e.preventDefault();
+    await stageBrowserFiles(files);
+  }
+});
+
+// Support drag-and-drop files onto the in-panel thread composer
+document.addEventListener("dragover", (e) => {
+  const wrap = e.target?.closest?.("#tv-composer-wrap");
+  if (!wrap) return;
+  e.preventDefault();
+  wrap.classList.add("drag-over");
+});
+
+document.addEventListener("dragleave", (e) => {
+  const wrap = e.target?.closest?.("#tv-composer-wrap");
+  if (!wrap) return;
+  if (!wrap.contains(e.relatedTarget)) {
+    wrap.classList.remove("drag-over");
+  }
+});
+
+document.addEventListener("drop", async (e) => {
+  const wrap = e.target?.closest?.("#tv-composer-wrap");
+  if (!wrap) return;
+  e.preventDefault();
+  wrap.classList.remove("drag-over");
+  if (e.dataTransfer?.files?.length) {
+    await stageBrowserFiles(e.dataTransfer.files);
   }
 });
 
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-act]");
   if (!el) {
-    if (state.showTabMenu) {
-      state.showTabMenu = false;
-      render();
+    const insideIcon = Boolean(e.target.closest("#icon-picker-popover"));
+    const insideUsage = Boolean(e.target.closest("#usage-popover"));
+    const insideAc = Boolean(e.target.closest("#tv-ac-root"));
+    let needRender = false;
+    if (state.showTabMenu) { state.showTabMenu = false; needRender = true; }
+    if (state.showIconPicker && !insideIcon) { state.showIconPicker = false; needRender = true; }
+    if (state.showUsagePopover && !insideUsage) { state.showUsagePopover = false; needRender = true; }
+    if (state.acMode && !insideAc && e.target.id !== "thread-followup-input") {
+      state.acMode = null;
+      renderThreadAcMenu();
     }
+    if (needRender) render();
     return;
   }
   const act = el.dataset.act;
   if (act !== "toggle-tab-menu" && state.showTabMenu) {
     state.showTabMenu = false;
   }
+  if (
+    state.showIconPicker &&
+    act !== "toggle-icon-picker" &&
+    act !== "pick-proj-icon" &&
+    act !== "pick-proj-color" &&
+    act !== "apply-custom-emoji"
+  ) {
+    state.showIconPicker = false;
+  }
+  if (state.showUsagePopover && act !== "toggle-usage-popover" && act !== "refresh-usage") {
+    state.showUsagePopover = false;
+  }
 
   try {
-    if (act === "select-proj") {
+    if (act === "toggle-rail") {
+      state.railCollapsed = !state.railCollapsed;
+      state.railPrefsLoaded = true;
+      // Mutate live DOM classes directly so the 240ms CSS slide glide plays smoothly without full innerHTML snap
+      const railEl = document.getElementById("proj-rail");
+      if (railEl) railEl.classList.toggle("collapsed", state.railCollapsed);
+      const toggleBtn = document.getElementById("btn-toggle-rail");
+      if (toggleBtn) toggleBtn.title = state.railCollapsed ? "展开左侧项目栏" : "收起左侧项目栏";
+      const switcherEl = document.getElementById("compact-proj-select");
+      if (switcherEl) switcherEl.classList.toggle("force-show", state.railCollapsed);
+      callTool("app_set_ui_prefs", { railCollapsed: state.railCollapsed }).catch(() => {});
+    } else if (act === "reload-mcp") {
+      state.reloadingMcp = true;
+      render();
+      try {
+        const res = await callTool("app_updater_action", { action: "refresh_mcp" });
+        if (res?.ok) {
+          showToast("已触发 MCP 服务端热重载，请关掉并重开一次面板");
+        } else {
+          showToast("请在 Antigravity 的 MCP Servers 设置中重启 project-hub_hub，或重启客户端");
+        }
+      } catch {
+        showToast("当前旧版服务端暂不支持自重载，请在 MCP Servers 设置中重启 project-hub_hub");
+      } finally {
+        state.reloadingMcp = false;
+        render();
+      }
+    } else if (act === "select-proj") {
       state.activeKey = el.dataset.key;
       state.browseDir = null;
       state.editingTopic = null;
@@ -2055,12 +2766,20 @@ document.addEventListener("click", async (e) => {
       state.activeThreadId = null;
       state.threadDetail = null;
       state.threadDraft = "";
+      state.usageDetail = null;
+      state.composerCompletions = null;
+      state.showIconPicker = false;
+      state.showUsagePopover = false;
+      state.animHint = "tab";
       await refreshSnapshot(el.dataset.key);
     } else if (act === "switch-tab") {
       const nextTab = el.dataset.tab;
       if (nextTab === "threads" && state.activeThreadId) {
         state.activeThreadId = null;
         state.threadDetail = null;
+        state.animHint = "drill-back";
+      } else if (nextTab !== state.activeTab) {
+        state.animHint = "tab";
       }
       state.activeTab = nextTab;
       render();
@@ -2075,21 +2794,96 @@ document.addEventListener("click", async (e) => {
     } else if (act === "refresh-thread") {
       await refreshThreadDetail(el.dataset.tid || state.activeThreadId);
       showToast("已刷新对话记录");
+    } else if (act === "toggle-icon-picker") {
+      state.showIconPicker = !state.showIconPicker;
+      state.showUsagePopover = false;
+      render();
+    } else if (act === "pick-proj-icon") {
+      const nextIcon = el.dataset.icon;
+      const res = await callTool("app_update_project", {
+        projectKey: state.activeKey,
+        patch: { icon: nextIcon }
+      });
+      state.showIconPicker = false;
+      applySnapshot(res.snapshot);
+      showToast("已更新项目图标");
+    } else if (act === "pick-proj-color") {
+      const nextColor = el.dataset.color;
+      const res = await callTool("app_update_project", {
+        projectKey: state.activeKey,
+        patch: { color: nextColor }
+      });
+      applySnapshot(res.snapshot);
+    } else if (act === "apply-custom-emoji") {
+      const val = document.getElementById("custom-emoji-input")?.value.trim();
+      if (!val) {
+        showToast("请输入 Emoji 或符号");
+        return;
+      }
+      const res = await callTool("app_update_project", {
+        projectKey: state.activeKey,
+        patch: { icon: val }
+      });
+      state.showIconPicker = false;
+      applySnapshot(res.snapshot);
+      showToast(`已设置项目图标 ${val}`);
+    } else if (act === "toggle-usage-popover") {
+      state.showUsagePopover = !state.showUsagePopover;
+      state.showIconPicker = false;
+      render();
+      if (state.showUsagePopover) {
+        await refreshProjectUsage();
+      }
+    } else if (act === "refresh-usage") {
+      await refreshProjectUsage();
+      showToast("已刷新项目用量统计");
+    } else if (act === "pick-thread-file") {
+      document.getElementById("tv-file-input")?.click();
+    } else if (act === "insert-at-trigger" || act === "insert-slash-trigger") {
+      const inp = document.getElementById("thread-followup-input");
+      if (inp) {
+        const ch = act === "insert-at-trigger" ? "@" : "/";
+        const pos = inp.selectionStart ?? inp.value.length;
+        const needSpace = pos > 0 && !/[\s\n]/.test(inp.value[pos - 1]);
+        const ins = (needSpace ? " " : "") + ch;
+        inp.value = inp.value.slice(0, pos) + ins + inp.value.slice(pos);
+        state.threadDraft = inp.value;
+        const np = pos + ins.length;
+        inp.focus();
+        inp.setSelectionRange(np, np);
+        detectComposerTrigger(inp);
+      }
+    } else if (act === "pick-ac-item") {
+      applyAcItem(Number(el.dataset.idx));
+    } else if (act === "remove-thread-attach") {
+      const idx = Number(el.dataset.idx);
+      if (Number.isFinite(idx)) {
+        state.threadAttachments.splice(idx, 1);
+        renderThreadAttachBar();
+      }
     } else if (act === "send-thread-followup") {
       const tid = el.dataset.tid || state.activeThreadId;
       const inp = document.getElementById("thread-followup-input");
       const msg = (inp ? inp.value : state.threadDraft).trim();
-      if (!msg) {
-        showToast("请输入追问内容");
+      const attachmentsToSend = state.threadAttachments.map((a) => ({ label: a.label, path: a.path }));
+      if (!msg && attachmentsToSend.length === 0) {
+        showToast("请输入追问内容或添加附件");
         return;
       }
+      const finalMsg = msg || "请查看我附带的以下文件并结合当前讨论串继续处理。";
       state.threadSending = true;
+      state.acMode = null;
       state.threadPendingBubble = {
-        text: msg,
+        text:
+          finalMsg +
+          (attachmentsToSend.length > 0
+            ? `\n\n📎 附件：${attachmentsToSend.map((a) => a.label).join(", ")}`
+            : ""),
         sentAt: new Date().toISOString(),
         baseSig: state.threadDetail?.transcript?.signature || ""
       };
       state.threadDraft = "";
+      state.threadAttachments = [];
       if (inp) inp.value = "";
       render();
       scrollThreadChatToBottom();
@@ -2097,7 +2891,8 @@ document.addEventListener("click", async (e) => {
         const res = await callTool("app_send_thread_message", {
           projectKey: state.activeKey,
           threadId: tid,
-          message: msg
+          message: finalMsg,
+          attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined
         });
         if (res?.thread && state.threadDetail?.thread?.id === tid) {
           state.threadDetail.thread = res.thread;
@@ -2110,6 +2905,7 @@ document.addEventListener("click", async (e) => {
       } catch (sendErr) {
         state.threadPendingBubble = null;
         state.threadDraft = msg;
+        state.threadAttachments = attachmentsToSend;
         showToast(`发送追问失败：${sendErr.message}`);
       } finally {
         state.threadSending = false;
@@ -2263,6 +3059,7 @@ document.addEventListener("click", async (e) => {
       showToast("已更新置顶");
     } else if (act === "set-subtab") {
       state.settingsSubTab = el.dataset.sub;
+      state.animHint = "tab";
       render();
     } else if (act === "save-instructions") {
       const content = document.getElementById("ed-instructions")?.value ?? "";
@@ -2508,7 +3305,7 @@ document.addEventListener("click", async (e) => {
         showToast(
           res?.hasUpdate
             ? `发现新版本 v${res.latestVersion}（请先接入任意项目在设置页一键更新）`
-            : `当前已是最新版本 v${res?.currentVersion || "1.2.0"}`
+            : `当前已是最新版本 v${res?.currentVersion || UI_VERSION}`
         );
       }
     } else if (act === "check-update") {
@@ -2639,6 +3436,40 @@ document.addEventListener("click", async (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  // Autocomplete keyboard navigation inside thread composer
+  if (state.acMode && e.target.id === "thread-followup-input") {
+    const items = getFilteredAcItems();
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (items.length > 0) {
+        state.acIndex = (state.acIndex + 1) % items.length;
+        renderThreadAcMenu();
+      }
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (items.length > 0) {
+        state.acIndex = (state.acIndex - 1 + items.length) % items.length;
+        renderThreadAcMenu();
+      }
+      return;
+    }
+    if ((e.key === "Enter" && !e.ctrlKey && !e.metaKey) || e.key === "Tab") {
+      if (items.length > 0) {
+        e.preventDefault();
+        applyAcItem(state.acIndex);
+        return;
+      }
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      state.acMode = null;
+      renderThreadAcMenu();
+      return;
+    }
+  }
+
   if (e.key === "Enter" && !e.shiftKey) {
     if (e.target.id === "nl-mem-input") {
       e.preventDefault();
@@ -2646,17 +3477,29 @@ document.addEventListener("keydown", (e) => {
     } else if (e.target.id === "dash-comment-input") {
       e.preventDefault();
       document.querySelector('[data-act="send-dash-comment"]')?.click();
+    } else if (e.target.id === "custom-emoji-input") {
+      e.preventDefault();
+      document.querySelector('[data-act="apply-custom-emoji"]')?.click();
     }
   }
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && e.target.id === "thread-followup-input") {
     e.preventDefault();
     document.querySelector('[data-act="send-thread-followup"]')?.click();
   }
-  if (e.key === "Escape" && state.activeTab === "threads" && state.activeThreadId) {
-    const tag = document.activeElement?.tagName;
-    if (tag !== "TEXTAREA" && tag !== "INPUT" && tag !== "SELECT") {
-      closeThreadDetail();
-      refreshSnapshot();
+  if (e.key === "Escape") {
+    if (state.showIconPicker || state.showUsagePopover || state.showTabMenu) {
+      state.showIconPicker = false;
+      state.showUsagePopover = false;
+      state.showTabMenu = false;
+      render();
+      return;
+    }
+    if (state.activeTab === "threads" && state.activeThreadId) {
+      const tag = document.activeElement?.tagName;
+      if (tag !== "TEXTAREA" && tag !== "INPUT" && tag !== "SELECT") {
+        closeThreadDetail();
+        refreshSnapshot();
+      }
     }
   }
 });

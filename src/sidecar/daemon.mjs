@@ -30,6 +30,8 @@ import { nowIso, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../
 import {
   handleUpdaterAction,
   maybeRunBackgroundUpdateCycle,
+  readPersistedUpdateStatus,
+  refreshProjectHubMcpServer,
   registerHotRestartHandler
 } from "../core/updater.mjs";
 
@@ -38,6 +40,7 @@ const globalDataDir = resolveGlobalDataDir();
 const toastScript = path.join(__dirname, "toast.ps1");
 const flashScript = path.join(__dirname, "flash.ps1");
 const overlayScript = path.join(__dirname, "overlay.ps1");
+const macosMenubarScript = path.join(__dirname, "macos", "menubar.jxa");
 const overlayStatePath = path.join(globalDataDir, "overlay-state.json");
 const overlayPrefsPath = path.join(globalDataDir, "overlay-prefs.json");
 
@@ -174,34 +177,50 @@ let overlayChild = null;
 let lastOverlaySpawnAt = 0;
 
 function ensureOverlayRunning(force = false) {
-  if (process.platform !== "win32" || !fs.existsSync(overlayScript)) return;
+  const isWin = process.platform === "win32" && fs.existsSync(overlayScript);
+  const isMac = process.platform === "darwin" && fs.existsSync(macosMenubarScript);
+  if (!isWin && !isMac) return;
+
   const prefs = loadOverlayPrefs();
   if (!prefs.visible && !force) return;
   if (overlayChild && !overlayChild.killed && overlayChild.exitCode === null) return;
   if (!force && Date.now() - lastOverlaySpawnAt < 10000) return;
   lastOverlaySpawnAt = Date.now();
 
-  const child = spawn(
-    powershellExe,
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-STA",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      overlayScript,
-      "-DataDir",
-      globalDataDir
-    ],
-    {
-      detached: false,
-      stdio: ["ignore", "ignore", "pipe"],
-      windowsHide: true
-    }
-  );
+  let child;
+  if (isWin) {
+    child = spawn(
+      powershellExe,
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        overlayScript,
+        "-DataDir",
+        globalDataDir
+      ],
+      {
+        detached: false,
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true
+      }
+    );
+  } else {
+    child = spawn(
+      "/usr/bin/osascript",
+      ["-l", "JavaScript", macosMenubarScript, globalDataDir, String(process.pid)],
+      {
+        detached: false,
+        stdio: ["ignore", "ignore", "pipe"]
+      }
+    );
+  }
+
   overlayChild = child;
-  console.log(`[hub-daemon] spawned overlay pid=${child.pid}`);
+  console.log(`[hub-daemon] spawned ${isWin ? "win32 tray" : "macos menubar"} pid=${child.pid}`);
   child.stderr?.on("data", (d) => console.error(`[overlay stderr] ${d.toString().trim()}`));
   child.on("error", (e) => console.error(`[hub-daemon] overlay spawn err: ${e.message}`));
   child.on("exit", (code) => {
@@ -337,6 +356,7 @@ function publishHeartbeat() {
   writeDaemonStatus(
     {
       pid: process.pid,
+      platform: process.platform,
       startedAt,
       globalDataDir,
       agentapiFound: agentApi.found,
@@ -352,7 +372,7 @@ function publishHeartbeat() {
   );
 }
 
-console.log(`[hub-daemon] started pid=${process.pid} dataDir=${globalDataDir}`);
+console.log(`[hub-daemon] started pid=${process.pid} platform=${process.platform} dataDir=${globalDataDir}`);
 console.log(`[hub-daemon] agentapiFound=${agentApi.found} path=${agentApi.path}`);
 registerHotRestartHandler(() => {
   console.log("[hub-daemon] exiting cleanly for hot restart after plugin update...");
@@ -361,6 +381,17 @@ registerHotRestartHandler(() => {
   }
   process.exit(0);
 });
+
+// Safety net for Issue #1: if a hot-update just completed within the last 2 min and MCP server wasn't refreshed yet, refresh it now
+try {
+  const persistedUpd = readPersistedUpdateStatus(globalDataDir);
+  const lr = persistedUpd?.lastUpdateResult;
+  if (lr?.ok && !lr?.mcpServerRefreshed && Date.now() - (lr.finishedAtMs || 0) < 120_000) {
+    refreshProjectHubMcpServer()
+      .then((r) => console.log(`[hub-daemon] post-update MCP refresh result:`, JSON.stringify(r)))
+      .catch(() => {});
+  }
+} catch {}
 const prunedInit = pruneRuntimeStorage(globalDataDir);
 if (prunedInit.removed > 0) {
   console.log(`[hub-daemon] startup pruned ${prunedInit.removed} stale runtime file(s)`);
@@ -565,6 +596,10 @@ async function handleEvent(filePath) {
       ensureOverlayRunning(true);
     } else if (act === "hide") {
       saveOverlayPrefs({ visible: false });
+      if (overlayChild && !overlayChild.killed) {
+        try { overlayChild.kill(); } catch {}
+        overlayChild = null;
+      }
     } else if (act === "mute") {
       saveOverlayPrefs({ muted: true });
     } else if (act === "unmute") {

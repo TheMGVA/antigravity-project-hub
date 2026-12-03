@@ -1,0 +1,301 @@
+// Zero-dependency native macOS Menu Bar Status Icon for Project Hub
+// Launched by hub-daemon via: /usr/bin/osascript -l JavaScript menubar.jxa <dataDir> [parentPid]
+
+ObjC.import("Cocoa");
+ObjC.import("Foundation");
+ObjC.import("stdlib");
+
+function run(argv) {
+  var dataDir = argv && argv.length > 0 ? String(argv[0]) : "";
+  var parentPid = argv && argv.length > 1 ? parseInt(String(argv[1]), 10) : 0;
+  if (!dataDir) {
+    var home = ObjC.unwrap($.NSHomeDirectory());
+    dataDir = home + "/.gemini/antigravity/project-hub-data";
+  }
+
+  var statePath = dataDir + "/overlay-state.json";
+  var prefsPath = dataDir + "/overlay-prefs.json";
+
+  var app = $.NSApplication.sharedApplication;
+  // Menu bar accessory only — never clutters the Dock
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+
+  var statusBar = $.NSStatusBar.systemStatusBar;
+  var statusItem = statusBar.statusItemWithLength($.NSVariableStatusItemLength);
+  var button = statusItem.button;
+
+  var lastMenuSig = "";
+  var lastIconKey = "";
+  var lastFlashSeq = -1;
+  var pulsePhase = false;
+
+  function readJsonFile(filePath) {
+    try {
+      var str = $.NSString.stringWithContentsOfFileEncodingError(filePath, $.NSUTF8StringEncoding, null);
+      if (!str || str.isNil()) return null;
+      return JSON.parse(ObjC.unwrap(str));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function writeJsonFile(filePath, obj) {
+    try {
+      var text = JSON.stringify(obj, null, 2);
+      var ns = $.NSString.stringWithString(text);
+      ns.writeToFileAtomicallyEncodingError(filePath, true, $.NSUTF8StringEncoding, null);
+    } catch (e) {}
+  }
+
+  function isParentAlive() {
+    if (!parentPid || parentPid <= 1) return true;
+    try {
+      var task = $.NSTask.alloc.init;
+      task.launchPath = "/bin/kill";
+      task.arguments = ["-0", String(parentPid)];
+      task.standardOutput = $.NSPipe.pipe;
+      task.standardError = $.NSPipe.pipe;
+      task.launch;
+      task.waitUntilExit;
+      return task.terminationStatus === 0;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function makeCircleBadgeImage(rgb, glyphText) {
+    var size = $.NSMakeSize(18, 18);
+    var img = $.NSImage.alloc.initWithSize(size);
+    img.lockFocus;
+    try {
+      var rect = $.NSMakeRect(1, 1, 16, 16);
+      var color = $.NSColor.colorWithSRGBRedGreenBlueAlpha(rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0, 1.0);
+      color.setFill;
+      var circle = $.NSBezierPath.bezierPathWithOvalInRect(rect);
+      circle.fill;
+
+      var label = String(glyphText || "P");
+      var fontSize = label.length > 1 ? 9.5 : 11.0;
+      var font = $.NSFont.boldSystemFontOfSize(fontSize);
+      var pStyle = $.NSMutableParagraphStyle.alloc.init;
+      pStyle.setAlignment($.NSTextAlignmentCenter);
+
+      var attrs = $.NSMutableDictionary.dictionary;
+      attrs.setObjectForKey(font, $.NSFontAttributeName);
+      attrs.setObjectForKey($.NSColor.whiteColor, $.NSForegroundColorAttributeName);
+      attrs.setObjectForKey(pStyle, $.NSParagraphStyleAttributeName);
+      var nsText = $.NSString.stringWithString(label);
+      var textY = label.length > 1 ? 2.5 : 1.5;
+      nsText.drawInRectWithAttributes($.NSMakeRect(0, textY, 18, 14), attrs);
+    } finally {
+      img.unlockFocus;
+    }
+    img.setTemplate(false);
+    return img;
+  }
+
+  function activateAntigravity() {
+    try {
+      var ws = $.NSWorkspace.sharedWorkspace;
+      var apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.google.antigravity");
+      if (apps && apps.count > 0) {
+        apps.objectAtIndex(0).activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+        return;
+      }
+      var allApps = ws.runningApplications;
+      for (var i = 0; i < allApps.count; i++) {
+        var ra = allApps.objectAtIndex(i);
+        var nm = ra.localizedName ? ObjC.unwrap(ra.localizedName) : "";
+        if (/antigravity/i.test(nm)) {
+          ra.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+          return;
+        }
+      }
+      var task = $.NSTask.alloc.init;
+      task.launchPath = "/usr/bin/open";
+      task.arguments = ["-a", "Antigravity"];
+      task.launch;
+    } catch (e) {}
+  }
+
+  function playAlertSound(muted) {
+    if (muted) return;
+    try {
+      var snd = $.NSSound.soundNamed("Glass");
+      if (snd && !snd.isNil()) {
+        snd.play;
+      }
+    } catch (e) {}
+  }
+
+  function rebuildMenu(st, prefs, delegateObj) {
+    var waiting = Number(st.waitingCount || 0);
+    var working = Number(st.workingCount || 0);
+    var ready = Number(st.readyCount || 0);
+    var muted = Boolean(prefs && prefs.muted);
+    var tip = String(st.tooltipText || "Project Hub 运行正常");
+
+    var menuSig = [waiting, working, ready, muted ? 1 : 0, tip].join("|");
+    if (menuSig === lastMenuSig) return;
+    lastMenuSig = menuSig;
+
+    var menu = $.NSMenu.alloc.init;
+    menu.autoenablesItems = false;
+
+    var headerTitle =
+      waiting > 0
+        ? "Project Hub · 待处理 " + waiting + (working > 0 ? " / 运行中 " + working : "")
+        : working > 0
+          ? "Project Hub · 运行中 " + working + (ready > 0 ? " / 待查收 " + ready : "")
+          : ready > 0
+            ? "Project Hub · 待查收 " + ready
+            : "Project Hub · 全部空闲";
+
+    var headerItem = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(headerTitle, "", "");
+    headerItem.enabled = false;
+    menu.addItem(headerItem);
+    menu.addItem($.NSMenuItem.separatorItem);
+
+    var lines = tip.split(/\r?\n/).filter(function (l) {
+      return l.trim().length > 0;
+    });
+    for (var i = 0; i < Math.min(lines.length, 10); i++) {
+      var line = lines[i];
+      if (line.length > 64) line = line.slice(0, 61) + "...";
+      var infoItem = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(line, "", "");
+      infoItem.enabled = false;
+      menu.addItem(infoItem);
+    }
+
+    menu.addItem($.NSMenuItem.separatorItem);
+
+    var openItem = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent("打开 Antigravity", "openAntigravity:", "");
+    openItem.target = delegateObj;
+    openItem.enabled = true;
+    menu.addItem(openItem);
+
+    var muteTitle = muted ? "开启提示音" : "静音提示音";
+    var muteItem = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(muteTitle, "toggleMute:", "");
+    muteItem.target = delegateObj;
+    muteItem.enabled = true;
+    menu.addItem(muteItem);
+
+    var hideItem = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent("隐藏菜单栏图标", "hideMenubar:", "");
+    hideItem.target = delegateObj;
+    hideItem.enabled = true;
+    menu.addItem(hideItem);
+
+    statusItem.menu = menu;
+  }
+
+  var tickCount = 0;
+
+  ObjC.registerSubclass({
+    name: "ProjectHubMenubarDelegate",
+    superclass: "NSObject",
+    methods: {
+      "tick:": {
+        types: ["void", ["id"]],
+        implementation: function () {
+          tickCount += 1;
+          if (tickCount % 5 === 0 && !isParentAlive()) {
+            app.terminate(null);
+            return;
+          }
+
+          var prefs = readJsonFile(prefsPath) || { visible: true, muted: false };
+          if (prefs.visible === false) {
+            app.terminate(null);
+            return;
+          }
+
+          var st = readJsonFile(statePath) || {
+            waitingCount: 0,
+            workingCount: 0,
+            readyCount: 0,
+            tooltipText: "Project Hub 运行正常",
+            flashSeq: 0,
+            testAlertUntilMs: 0
+          };
+
+          var waiting = Number(st.waitingCount || 0);
+          var working = Number(st.workingCount || 0);
+          var ready = Number(st.readyCount || 0);
+          var flashSeq = Number(st.flashSeq || 0);
+          var testActive = Number(st.testAlertUntilMs || 0) > Date.now();
+          lastFlashSeq = flashSeq;
+
+          pulsePhase = !pulsePhase;
+
+          var rgb = [113, 113, 122]; // idle gray
+          var glyph = "P";
+          var titleSuffix = "";
+
+          if (waiting > 0) {
+            rgb = pulsePhase ? [234, 88, 12] : [217, 119, 6]; // pulsing amber/orange
+            glyph = waiting > 9 ? "9+" : String(waiting);
+            titleSuffix = " 待处理";
+          } else if (testActive) {
+            rgb = pulsePhase ? [234, 88, 12] : [245, 158, 11];
+            glyph = "!";
+            titleSuffix = " 提醒";
+          } else if (working > 0) {
+            rgb = [37, 99, 235]; // running blue
+            glyph = working > 9 ? "9+" : String(working);
+          } else if (ready > 0) {
+            rgb = [22, 163, 74]; // ready green
+            glyph = ready > 9 ? "9+" : String(ready);
+          }
+
+          var iconKey = rgb.join(",") + "|" + glyph + "|" + titleSuffix;
+          if (iconKey !== lastIconKey) {
+            lastIconKey = iconKey;
+            button.image = makeCircleBadgeImage(rgb, glyph);
+            button.title = titleSuffix;
+            button.imagePosition = titleSuffix ? $.NSImageLeft : $.NSImageOnly;
+          }
+
+          rebuildMenu(st, prefs, this);
+        }
+      },
+      "openAntigravity:": {
+        types: ["void", ["id"]],
+        implementation: function () {
+          activateAntigravity();
+        }
+      },
+      "toggleMute:": {
+        types: ["void", ["id"]],
+        implementation: function () {
+          var prefs = readJsonFile(prefsPath) || { visible: true, muted: false };
+          prefs.muted = !Boolean(prefs.muted);
+          writeJsonFile(prefsPath, prefs);
+          lastMenuSig = "";
+        }
+      },
+      "hideMenubar:": {
+        types: ["void", ["id"]],
+        implementation: function () {
+          var prefs = readJsonFile(prefsPath) || { visible: true, muted: false };
+          prefs.visible = false;
+          writeJsonFile(prefsPath, prefs);
+          app.terminate(null);
+        }
+      }
+    }
+  });
+
+  var delegate = $.ProjectHubMenubarDelegate.alloc.init;
+  // Immediate initial render before timer fires
+  delegate.tick(null);
+
+  $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(
+    1.1,
+    delegate,
+    "tick:",
+    null,
+    true
+  );
+
+  app.run;
+}

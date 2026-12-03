@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { readThreadTranscript } from "../src/core/transcript.mjs";
+import { computeProjectUsageSummary } from "../src/core/usage.mjs";
+import { stageThreadAttachment } from "../src/core/composer.mjs";
 import { readDaemonStatus } from "../src/core/queue.mjs";
 import { deleteConversation, getConversation } from "../src/core/conversation_client.mjs";
 import { unregisterProject } from "../src/core/registry.mjs";
@@ -205,12 +207,34 @@ async function callMcp(name, args = {}) {
 try {
   await client.connect(transport);
 
-  // Verify 59 tools including the 2 new thread viewer tools
+  // Verify 63 tools including thread viewer, usage, composer & UI prefs tools
   const { tools } = await client.listTools();
   const names = new Set(tools.map((t) => t.name));
-  assert.equal(tools.length, 59, `Expected 59 MCP tools, got ${tools.length}`);
+  assert.equal(tools.length, 63, `Expected 63 MCP tools, got ${tools.length}`);
   assert.ok(names.has("app_get_thread_transcript"), "Missing app_get_thread_transcript");
   assert.ok(names.has("app_send_thread_message"), "Missing app_send_thread_message");
+  assert.ok(names.has("app_set_ui_prefs"), "Missing app_set_ui_prefs");
+  assert.ok(names.has("app_get_project_usage"), "Missing app_get_project_usage");
+  assert.ok(names.has("app_get_composer_completions"), "Missing app_get_composer_completions");
+  assert.ok(names.has("app_stage_thread_attachment"), "Missing app_stage_thread_attachment");
+
+  // Verify usage graceful fallback when usage-monitor is NOT installed (tokens computed, cost hidden cleanly!)
+  const fakeNoUmUsage = computeProjectUsageSummary(
+    { key: "sim", name: "Sim", defaultDir: tmpProjDir, coordinatorConversationId: null },
+    { umDataDir: path.join(tmpProjDir, "nonexistent-um-data"), umPluginDir: path.join(tmpProjDir, "nonexistent-um-plugin") }
+  );
+  assert.equal(fakeNoUmUsage.usageMonitorInstalled, false);
+  assert.equal(fakeNoUmUsage.totals.costUsd, null);
+  assert.equal(fakeNoUmUsage.totals.displayCost, null);
+  console.log("  PASS: usage-monitor absent graceful degradation verified (costUsd=null, no crash)");
+
+  // Verify UI prefs persistence (collapsible sidebar)
+  const prefRes = await callMcp("app_set_ui_prefs", { railCollapsed: true });
+  assert.equal(prefRes.uiPrefs?.railCollapsed, true);
+  const snapWithCollapsed = await callMcp("app_snapshot", {});
+  assert.equal(snapWithCollapsed.uiPrefs?.railCollapsed, true);
+  assert.ok(snapWithCollapsed.daemon?.platform, "Expected daemon.platform in snapshot");
+  await callMcp("app_set_ui_prefs", { railCollapsed: false });
 
   // Init temp project
   await callMcp("hub_project_init", {
@@ -285,6 +309,29 @@ try {
     turn2.transcript.items.map((i) => `${i.kind}${i.viaPanelFollowup ? "(panel)" : ""}:${(i.text || i.summary || "").slice(0, 32)}`)
   );
   assert.equal(hasFollowupBubble, true, "Expected panel follow-up bubble to render in transcript timeline");
+  // Verify composer completions (@ mentions & / commands) + attachment staging + project usage endpoint
+  const compRes = await callMcp("app_get_composer_completions", { projectKey: projKey });
+  assert.ok(Array.isArray(compRes.slashCommands) && compRes.slashCommands.some((c) => c.cmd === "/plan"));
+  const stageRes = await callMcp("app_stage_thread_attachment", {
+    projectKey: projKey,
+    filename: "note.txt",
+    base64Data: Buffer.from("hello attachment").toString("base64")
+  });
+  assert.equal(stageRes.ok, true);
+  assert.equal(fs.existsSync(stageRes.attachment.path), true);
+
+  const usageRes = await callMcp("app_get_project_usage", { projectKey: projKey });
+  assert.equal(usageRes.ok, true);
+  assert.ok(usageRes.usage.totals.totalTokens > 0, "Expected non-zero project tokens after Turn 2");
+  console.log(
+    `  PASS: Project usage computed (${usageRes.usage.totals.totalTokens} tokens, usageMonitor=${usageRes.usage.usageMonitorInstalled}, cost=${usageRes.usage.totals.displayCost})`
+  );
+
+  // Verify custom project icon & color persistence
+  const iconRes = await callMcp("app_update_project", { projectKey: projKey, patch: { icon: "🚀", color: "#7c3aed" } });
+  assert.equal(iconRes.snapshot.activeProject.config.icon, "🚀");
+  assert.equal(iconRes.snapshot.activeProject.config.color, "#7c3aed");
+
   console.log("  PASS: Live E2E panel thread viewer + auto-unarchive + daemon follow-up -> Turn 2 PINE-99!");
 } finally {
   try { await client.close(); } catch {}

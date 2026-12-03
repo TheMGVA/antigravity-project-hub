@@ -26,6 +26,7 @@ let updateMemo = {
   releaseUrl: "",
   releaseNotes: "",
   downloadUrl: "",
+  source: "",
   error: null
 };
 
@@ -235,6 +236,167 @@ async function fetchBufferWithTimeout(url, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
   }
 }
 
+export async function refreshProjectHubMcpServer({
+  serverName = "project-hub_hub",
+  timeoutMs = 6000
+} = {}) {
+  const lsAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || "").trim();
+  const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || "").trim();
+  if (!lsAddr || !csrf) {
+    return { ok: false, skipped: true, reason: "missing_ls_env" };
+  }
+  const url = `http://${lsAddr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-codeium-csrf-token": csrf
+      },
+      body: JSON.stringify({ serverName }),
+      signal: ctrl.signal
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      return { ok: false, status: res.status, error: txt.slice(0, 200) || `HTTP ${res.status}` };
+    }
+    return { ok: true, status: res.status, serverName };
+  } catch (e) {
+    return { ok: false, error: e?.message || "RefreshMcpServers failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseVersionFromReleaseLocation(locationHeader, repo) {
+  const loc = String(locationHeader || "").trim();
+  if (!loc) return null;
+  const m = loc.match(/\/releases\/tag\/v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)/i);
+  if (!m) return null;
+  const ver = m[1];
+  if (!parseSemverTuple(ver)) return null;
+  const tagName = loc.match(/\/releases\/tag\/([^/?#]+)/i)?.[1] || `v${ver}`;
+  return {
+    version: ver,
+    tagName,
+    releaseUrl: `https://github.com/${repo}/releases/tag/${tagName}`,
+    downloadUrl: `https://github.com/${repo}/releases/download/${tagName}/project-hub-${tagName}.zip`
+  };
+}
+
+export async function fetchLatestReleaseTagByRedirect(repo = getTargetRepo(), timeoutMs = HTTP_TIMEOUT_MS) {
+  const latestUrl = `https://github.com/${repo}/releases/latest`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const res = await fetch(latestUrl, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "User-Agent": "antigravity-project-hub-updater" },
+      cache: "no-store",
+      signal: ctrl.signal
+    });
+    const loc = res.headers.get("location") || res.url || "";
+    const parsed = parseVersionFromReleaseLocation(loc, repo);
+    if (parsed) return parsed;
+    throw new Error(`No release tag redirect (HTTP ${res.status})`);
+  } catch (fetchErr) {
+    // OS proxy & native CA fallback (Windows HttpWebRequest / POSIX curl)
+    if (process.platform === "win32") {
+      const ps = [
+        "$ErrorActionPreference = 'Stop'",
+        "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
+        `$req = [System.Net.HttpWebRequest]::Create(${JSON.stringify(latestUrl)})`,
+        "$req.Method = 'HEAD'",
+        "$req.AllowAutoRedirect = $false",
+        "$req.UserAgent = 'antigravity-project-hub-updater'",
+        `$req.Timeout = ${Math.max(timeoutMs, 7000)}`,
+        "$resp = $req.GetResponse()",
+        "try { Write-Output $resp.Headers['Location'] } finally { $resp.Close() }"
+      ].join("; ");
+      const { stdout } = await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", ps],
+        { timeout: Math.max(timeoutMs + 3000, 12000) }
+      );
+      const parsed = parseVersionFromReleaseLocation(stdout, repo);
+      if (parsed) return parsed;
+      throw fetchErr;
+    }
+    try {
+      const { stdout } = await execFileAsync(
+        "curl",
+        ["-fsSI", "--max-time", String(Math.ceil(timeoutMs / 1000)), "-A", "antigravity-project-hub-updater", latestUrl],
+        { timeout: timeoutMs + 3000 }
+      );
+      const locLine = stdout
+        .split(/\r?\n/)
+        .find((l) => /^location:/i.test(l.trim()));
+      const locVal = locLine ? locLine.replace(/^location:\s*/i, "").trim() : "";
+      const parsed = parseVersionFromReleaseLocation(locVal, repo);
+      if (parsed) return parsed;
+      throw fetchErr;
+    } catch {
+      throw fetchErr;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function probeLatestVersionViaGit(rootDir = DEFAULT_PLUGIN_ROOT, { fetchMain = false } = {}) {
+  if (!rootDir || !fs.existsSync(path.join(rootDir, ".git"))) return null;
+  let bestVersion = "";
+  let bestTag = "";
+
+  // 1. Lightweight read-only ls-remote on v* tags (zero API rate-limit, zero CDN cache, ~200ms)
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["ls-remote", "--tags", "--refs", "origin", "v*"],
+      { cwd: rootDir, timeout: 8000 }
+    );
+    for (const line of stdout.split(/\r?\n/)) {
+      const m = line.match(/refs\/tags\/(v?([0-9]+\.[0-9]+(?:\.[0-9]+)?))$/i);
+      if (!m) continue;
+      const tag = m[1];
+      const ver = m[2];
+      if (!parseSemverTuple(ver)) continue;
+      if (!bestVersion || compareSemver(ver, bestVersion) > 0) {
+        bestVersion = ver;
+        bestTag = tag;
+      }
+    }
+  } catch {}
+
+  // 2. On explicit manual force-check, also inspect origin/main:plugin.json via git fetch
+  if (fetchMain) {
+    try {
+      await execFileAsync("git", ["fetch", "--quiet", "origin", "main"], { cwd: rootDir, timeout: 12000 });
+      const { stdout } = await execFileAsync("git", ["show", "origin/main:plugin.json"], { cwd: rootDir, timeout: 5000 });
+      const remoteManifest = JSON.parse(stdout);
+      const mainVer = String(remoteManifest?.version || "").trim();
+      if (parseSemverTuple(mainVer) && (!bestVersion || compareSemver(mainVer, bestVersion) > 0)) {
+        bestVersion = mainVer;
+        bestTag = `v${mainVer}`;
+      }
+    } catch {}
+  }
+
+  if (!bestVersion) return null;
+  const repo = getTargetRepo();
+  return {
+    version: bestVersion,
+    tagName: bestTag || `v${bestVersion}`,
+    releaseUrl: `https://github.com/${repo}/releases/tag/${bestTag || `v${bestVersion}`}`,
+    downloadUrl: `https://github.com/${repo}/releases/download/${bestTag || `v${bestVersion}`}/project-hub-${bestTag || `v${bestVersion}`}.zip`
+  };
+}
+
 export function getUpdateSnapshot(globalDataDir, rootDir = DEFAULT_PLUGIN_ROOT) {
   const repo = getTargetRepo();
   const currentVersion = getInstalledPluginVersion(rootDir);
@@ -288,46 +450,90 @@ export async function checkPluginUpdate({ force = false, globalDataDir, rootDir 
   const releaseApiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
   const defaultReleasePage = `https://github.com/${repo}/releases/latest`;
 
-  const [rawSettled, relSettled] = await Promise.allSettled([
-    fetchJsonWithTimeout(rawManifestUrl),
-    fetchJsonWithTimeout(releaseApiUrl, { Accept: "application/vnd.github+json" })
+  // Run 4 independent probes concurrently:
+  // 1) github.com/<repo>/releases/latest 302 Location redirect (zero API rate-limit, zero Fastly CDN cache!)
+  // 2) git ls-remote / origin/main:plugin.json when installed via git clone (zero rate-limit, instant!)
+  // 3) GitHub Releases REST API (provides releaseNotes + exact asset URL when not rate-limited)
+  // 4) raw.githubusercontent.com/main/plugin.json (final fallback)
+  const [redirectSettled, gitSettled, relSettled, rawSettled] = await Promise.allSettled([
+    fetchLatestReleaseTagByRedirect(repo),
+    probeLatestVersionViaGit(rootDir, { fetchMain: Boolean(force) }),
+    fetchJsonWithTimeout(releaseApiUrl, { Accept: "application/vnd.github+json" }),
+    fetchJsonWithTimeout(rawManifestUrl)
   ]);
 
   let bestVersion = "";
+  let bestSource = "";
   let releaseUrl = defaultReleasePage;
   let releaseNotes = "";
   let downloadUrl = "";
   let lastErr = null;
 
+  const considerCandidate = ({ version, source, url, notes, dlUrl }) => {
+    const clean = String(version || "").trim().replace(/^v/i, "");
+    if (!parseSemverTuple(clean)) return;
+    const cmp = bestVersion ? compareSemver(clean, bestVersion) : 1;
+    if (cmp > 0) {
+      bestVersion = clean;
+      bestSource = source;
+      if (url) releaseUrl = url;
+      if (dlUrl) downloadUrl = dlUrl;
+      releaseNotes = notes || "";
+    } else if (cmp === 0) {
+      // Enrich equal-version result with releaseNotes or explicit API asset URL if available
+      if (notes && !releaseNotes) releaseNotes = notes;
+      if (dlUrl && source === "release_api") downloadUrl = dlUrl;
+      if (url && releaseUrl === defaultReleasePage) releaseUrl = url;
+    }
+  };
+
   if (relSettled.status === "fulfilled" && relSettled.value) {
     const rel = relSettled.value;
     const tagVer = String(rel.tag_name || "").trim().replace(/^v/i, "");
-    if (parseSemverTuple(tagVer)) {
-      bestVersion = tagVer;
-    }
-    if (typeof rel.html_url === "string" && rel.html_url.startsWith("https://")) {
-      releaseUrl = rel.html_url;
-    }
-    if (typeof rel.body === "string" && rel.body.trim()) {
-      releaseNotes = rel.body.trim().slice(0, 500);
-    }
     const zipAsset = (Array.isArray(rel.assets) ? rel.assets : []).find(
       (a) => typeof a?.browser_download_url === "string" && /\.zip$/i.test(a.name || "")
     );
-    if (zipAsset?.browser_download_url) {
-      downloadUrl = zipAsset.browser_download_url;
-    }
+    considerCandidate({
+      version: tagVer,
+      source: "release_api",
+      url: typeof rel.html_url === "string" && rel.html_url.startsWith("https://") ? rel.html_url : "",
+      notes: typeof rel.body === "string" ? rel.body.trim().slice(0, 500) : "",
+      dlUrl: zipAsset?.browser_download_url || ""
+    });
   } else if (relSettled.status === "rejected") {
     lastErr = relSettled.reason?.message || "GitHub Release 查询失败";
   }
 
+  if (redirectSettled.status === "fulfilled" && redirectSettled.value) {
+    const red = redirectSettled.value;
+    considerCandidate({
+      version: red.version,
+      source: "release_redirect",
+      url: red.releaseUrl,
+      dlUrl: red.downloadUrl
+    });
+  } else if (redirectSettled.status === "rejected" && !bestVersion) {
+    lastErr = redirectSettled.reason?.message || lastErr;
+  }
+
+  if (gitSettled.status === "fulfilled" && gitSettled.value) {
+    const g = gitSettled.value;
+    considerCandidate({
+      version: g.version,
+      source: "git_remote",
+      url: g.releaseUrl,
+      dlUrl: g.downloadUrl
+    });
+  }
+
   if (rawSettled.status === "fulfilled" && rawSettled.value) {
     const rawVer = String(rawSettled.value?.version || "").trim();
-    if (parseSemverTuple(rawVer)) {
-      if (!bestVersion || compareSemver(rawVer, bestVersion) > 0) {
-        bestVersion = rawVer;
-      }
-    }
+    considerCandidate({
+      version: rawVer,
+      source: "raw_manifest",
+      url: defaultReleasePage,
+      dlUrl: rawVer ? `https://github.com/${repo}/releases/download/v${rawVer}/project-hub-v${rawVer}.zip` : ""
+    });
   } else if (rawSettled.status === "rejected" && !bestVersion) {
     lastErr = rawSettled.reason?.message || lastErr || "无法连接 GitHub 检查更新";
   }
@@ -339,7 +545,8 @@ export async function checkPluginUpdate({ force = false, globalDataDir, rootDir 
       latestVersion: bestVersion,
       releaseUrl,
       releaseNotes,
-      downloadUrl,
+      downloadUrl: downloadUrl || `https://github.com/${repo}/releases/download/v${bestVersion}/project-hub-v${bestVersion}.zip`,
+      source: bestSource,
       error: null
     };
   } else {
@@ -539,11 +746,13 @@ export async function performPluginUpdate({
             };
           }
           updateMemo.latestVersion = gitRes.version;
+          const mcpRefresh = await refreshProjectHubMcpServer();
           lastUpdateResult = {
             ok: true,
             fromVersion: previousVersion,
             toVersion: gitRes.version,
             channel: "git",
+            mcpServerRefreshed: Boolean(mcpRefresh?.ok),
             finishedAtMs: Date.now()
           };
           const snap = getUpdateSnapshot(globalDataDir, targetRoot);
@@ -554,9 +763,12 @@ export async function performPluginUpdate({
             updated: true,
             channel: "git",
             restarting: true,
+            mcpServerRefreshed: Boolean(mcpRefresh?.ok),
             previousVersion,
             currentVersion: gitRes.version,
-            message: `已通过 Git 更新至 v${gitRes.version}，守护进程正在热重启（关掉再重开面板即可加载新界面）`
+            message: mcpRefresh?.ok
+              ? `已通过 Git 更新至 v${gitRes.version}！MCP 服务端与后台守护进程均已自动热重载，关掉再重开面板即可使用全部新功能。`
+              : `已通过 Git 更新至 v${gitRes.version}！守护进程正在热重启，关掉再重开面板即可加载新界面（若提示新工具缺失，请在 MCP Servers 设置中重启 project-hub_hub）。`
           };
         }
       }
@@ -642,11 +854,13 @@ export async function performPluginUpdate({
         const installedNow = getInstalledPluginVersion(targetRoot);
         updateMemo.latestVersion = installedNow;
         updateMemo.error = null;
+        const mcpRefresh = isLiveRoot ? await refreshProjectHubMcpServer() : { ok: false, skipped: true };
         lastUpdateResult = {
           ok: true,
           fromVersion: previousVersion,
           toVersion: installedNow,
           channel: "zip",
+          mcpServerRefreshed: Boolean(mcpRefresh?.ok),
           finishedAtMs: Date.now()
         };
 
@@ -662,9 +876,12 @@ export async function performPluginUpdate({
           updated: true,
           channel: "zip",
           restarting: isLiveRoot,
+          mcpServerRefreshed: Boolean(mcpRefresh?.ok),
           previousVersion,
           currentVersion: installedNow,
-          message: `已安全更新至 v${installedNow}！守护进程与 Hooks 已热重载，重开面板即可加载新界面（若含新 MCP 工具，重启 Antigravity 生效）。`
+          message: mcpRefresh?.ok
+            ? `已安全更新至 v${installedNow}！MCP 服务端、守护进程与 Hooks 均已自动热重载，关掉再重开面板即可使用全部新功能。`
+            : `已安全更新至 v${installedNow}！守护进程与 Hooks 已热重载，重开面板即可加载新界面（如提示新增工具不可用，请在 MCP Servers 设置中重启 project-hub_hub）。`
         };
       } finally {
         try {
@@ -721,6 +938,10 @@ export async function maybeRunBackgroundUpdateCycle({ globalDataDir, rootDir = D
 
 export async function handleUpdaterAction(data = {}, { globalDataDir, rootDir = DEFAULT_PLUGIN_ROOT } = {}) {
   const action = String(data?.action || "check").trim();
+  if (action === "refresh_mcp") {
+    const res = await refreshProjectHubMcpServer();
+    return { ...res, ...readPersistedUpdateStatus(globalDataDir, rootDir) };
+  }
   if (action === "set_prefs") {
     const prefs = saveUpdaterPrefs({ autoInstallUpdates: Boolean(data?.autoInstallUpdates) }, globalDataDir);
     const snap = { ...readPersistedUpdateStatus(globalDataDir, rootDir), ...prefs };

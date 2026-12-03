@@ -5,10 +5,14 @@ import path from "node:path";
 import {
   checkPluginUpdate,
   compareSemver,
+  fetchLatestReleaseTagByRedirect,
   getInstalledPluginVersion,
   handleUpdaterAction,
-  performPluginUpdate
+  performPluginUpdate,
+  probeLatestVersionViaGit,
+  refreshProjectHubMcpServer
 } from "../src/core/updater.mjs";
+import vm from "node:vm";
 import {
   scanExistingProjectDocs,
   syncExistingProjectConversations
@@ -117,7 +121,37 @@ try {
     console.log("✅ Test 5 PASS: Existing project doc scanning verified (set TEST_NATIVE_PROJECT_ID for live import check)");
   }
 
-  console.log("\nALL 5/5 v1.1.0 UPGRADE + HOT-UPDATER TESTS PASSED!");
+  // 6. Issue #2: Zero-rate-limit /releases/latest 302 redirect probe + Git ls-remote probe
+  const redir = await fetchLatestReleaseTagByRedirect("TheMGVA/antigravity-project-hub");
+  assert.ok(redir?.version && compareSemver(redir.version, "1.2.0") >= 0, `Expected redirect version >= 1.2.0, got ${JSON.stringify(redir)}`);
+  assert.match(redir.downloadUrl, /\/releases\/download\/v[0-9.]+\/project-hub-v[0-9.]+\.zip$/);
+  console.log(`✅ Test 6 PASS: Zero-rate-limit /releases/latest 302 redirect probe -> v${redir.version}`);
+
+  const gitProbe = await probeLatestVersionViaGit(process.cwd(), { fetchMain: false });
+  if (gitProbe) {
+    assert.ok(compareSemver(gitProbe.version, "1.2.0") >= 0, `Expected git probe >= 1.2.0, got ${gitProbe.version}`);
+    console.log(`✅ Test 7 PASS: Zero-rate-limit git ls-remote tag probe -> v${gitProbe.version}`);
+  } else {
+    console.log("⚠️ Test 7 SKIP: git executable not on default PATH in this shell");
+  }
+
+  // 7. Issue #1: Live MCP Server auto-reload RPC (when running inside Antigravity)
+  const mcpRes = await refreshProjectHubMcpServer();
+  if (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN) {
+    assert.equal(mcpRes.ok, true, `Expected RefreshMcpServers ok=true, got ${JSON.stringify(mcpRes)}`);
+    console.log(`✅ Test 8 PASS: Live RefreshMcpServers RPC succeeded (HTTP ${mcpRes.status})`);
+  } else {
+    assert.equal(mcpRes.skipped, true);
+    console.log("✅ Test 8 PASS: RefreshMcpServers cleanly skips when LS env vars absent");
+  }
+
+  // 8. Issue #3: macOS JXA menubar helper exists & parses cleanly as valid JS
+  const jxaPath = path.resolve("src", "sidecar", "macos", "menubar.jxa");
+  assert.equal(fs.existsSync(jxaPath), true, "Expected macOS JXA menubar script");
+  new vm.Script(fs.readFileSync(jxaPath, "utf8"), { filename: "menubar.jxa" });
+  console.log("✅ Test 9 PASS: macOS native NSStatusBar JXA helper syntax verified");
+
+  console.log("\nALL 9/9 UPGRADE + HOT-UPDATER + CROSS-PLATFORM TESTS PASSED!");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }
