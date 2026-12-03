@@ -145,11 +145,15 @@ try {
     console.log("✅ Test 8 PASS: RefreshMcpServers cleanly skips when LS env vars absent");
   }
 
-  // 8. Issue #3: macOS JXA menubar helper exists & parses cleanly as valid JS
+  // 8. Issue #3 & #5: macOS JXA menubar helper exists, parses cleanly, avoids broken NSTextAlignmentCenter, and uses HIG template icon + attributedTitle
   const jxaPath = path.resolve("src", "sidecar", "macos", "menubar.jxa");
   assert.equal(fs.existsSync(jxaPath), true, "Expected macOS JXA menubar script");
-  new vm.Script(fs.readFileSync(jxaPath, "utf8"), { filename: "menubar.jxa" });
-  console.log("✅ Test 9 PASS: macOS native NSStatusBar JXA helper syntax verified");
+  const jxaSrc = fs.readFileSync(jxaPath, "utf8");
+  new vm.Script(jxaSrc, { filename: "menubar.jxa" });
+  assert.equal(jxaSrc.includes("NSTextAlignmentCenter"), false, "menubar.jxa must NOT use JXA-broken NSTextAlignmentCenter");
+  assert.equal(jxaSrc.includes("setTemplate(true)"), true, "menubar.jxa must use macOS HIG monochrome template icon");
+  assert.equal(jxaSrc.includes("attributedTitle"), true, "menubar.jxa must use attributedTitle for colored dot + tabular count");
+  console.log("✅ Test 9 PASS: macOS HIG native NSStatusBar JXA helper syntax & Issue #5 regression checks verified");
 
   console.log("\nALL 9/9 UPGRADE + HOT-UPDATER + CROSS-PLATFORM TESTS PASSED!");
 } finally {

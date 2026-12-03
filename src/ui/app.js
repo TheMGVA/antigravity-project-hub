@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 
-const UI_VERSION = "1.3.0";
+const UI_VERSION = "1.3.1";
 const app = new App({ name: "Project Hub", version: UI_VERSION }, {});
 
 function compareUiSemver(a, b) {
@@ -103,62 +103,62 @@ const PROJECT_SVG_ICONS = [
   {
     key: "svg:folder",
     label: "文件夹",
-    paths: '<path d="M2.5 5a1.5 1.5 0 0 1 1.5-1.5h3.2l1.4 1.5H12A1.5 1.5 0 0 1 13.5 6.5v5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5V5Z"/>'
+    paths: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'
   },
   {
     key: "svg:rocket",
     label: "火箭",
-    paths: '<path d="M9.8 2.2c2.2-.3 3.7 0 4 .3.3.3.6 1.8.3 4-.4 2.4-2 4.3-4.2 5.4l-2.3.5-2.6-2.6.5-2.3c1.1-2.2 3-3.8 4.3-5.3Z"/><path d="M5.4 8.2 3 9l-1 3 3-1 .8-2.4"/><circle cx="10.2" cy="5.8" r="1"/>'
+    paths: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>'
   },
   {
     key: "svg:code",
     label: "代码",
-    paths: '<polyline points="5.5 4.5 2 8 5.5 11.5"/><polyline points="10.5 4.5 14 8 10.5 11.5"/><line x1="9" y1="3.5" x2="7" y2="12.5"/>'
+    paths: '<path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/>'
   },
   {
     key: "svg:cpu",
     label: "内核/AI",
-    paths: '<rect x="4.5" y="4.5" width="7" height="7" rx="1.2"/><path d="M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14"/>'
+    paths: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>'
   },
   {
     key: "svg:book",
     label: "论文/文档",
-    paths: '<path d="M3 3.5h4a2 2 0 0 1 2 2v8a1.5 1.5 0 0 0-1.5-1.5H3V3.5Z"/><path d="M13 3.5H9a2 2 0 0 0-2 2v8a1.5 1.5 0 0 1 1.5-1.5H13V3.5Z"/>'
+    paths: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>'
   },
   {
     key: "svg:flask",
     label: "科研/实验",
-    paths: '<path d="M6 2.5h4M7 2.5v3.6L3.4 12a1.3 1.3 0 0 0 1.1 2h7a1.3 1.3 0 0 0 1.1-2L9 6.1V2.5"/><path d="M5.2 10h5.6"/>'
+    paths: '<path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/>'
   },
   {
     key: "svg:layers",
     label: "架构",
-    paths: '<polygon points="8 2.2 14 5.5 8 8.8 2 5.5 8 2.2"/><polyline points="2 8.6 8 11.8 14 8.6"/><polyline points="2 11.4 8 14.4 14 11.4"/>'
+    paths: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>'
   },
   {
     key: "svg:terminal",
     label: "终端",
-    paths: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><polyline points="5 6.5 7 8.3 5 10.1"/><line x1="8.5" y1="10.1" x2="11.5" y2="10.1"/>'
+    paths: '<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>'
   },
   {
     key: "svg:globe",
     label: "Web/网络",
-    paths: '<circle cx="8" cy="8" r="5.8"/><ellipse cx="8" cy="8" rx="2.7" ry="5.8"/><line x1="2.4" y1="8" x2="13.6" y2="8"/>'
+    paths: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>'
   },
   {
     key: "svg:sparkles",
     label: "智能灵感",
-    paths: '<path d="M8 2 9.4 6.2 13.6 7.6 9.4 9 8 13.2 6.6 9 2.4 7.6 6.6 6.2 8 2Z"/><path d="M12.5 2.5v2M11.5 3.5h2"/>'
+    paths: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/>'
   },
   {
     key: "svg:database",
     label: "数据",
-    paths: '<ellipse cx="8" cy="4.2" rx="4.8" ry="1.8"/><path d="M3.2 4.2v7.6c0 1 2.1 1.8 4.8 1.8s4.8-.8 4.8-1.8V4.2"/><path d="M3.2 8c0 1 2.1 1.8 4.8 1.8s4.8-.8 4.8-1.8"/>'
+    paths: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/>'
   },
   {
     key: "svg:briefcase",
     label: "工作区",
-    paths: '<rect x="2.2" y="5.2" width="11.6" height="8" rx="1.5"/><path d="M5.8 5.2V3.8A1.2 1.2 0 0 1 7 2.6h2a1.2 1.2 0 0 1 1.2 1.2v1.4"/><line x1="2.2" y1="8.8" x2="13.8" y2="8.8"/>'
+    paths: '<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>'
   }
 ];
 
@@ -173,7 +173,7 @@ function renderProjectIconGlyph(icon, size = 16) {
   const normalized = !key || key === "folder" ? "svg:folder" : key;
   const svgObj = PROJECT_SVG_ICONS.find((x) => x.key === normalized);
   if (svgObj) {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgObj.paths}</svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgObj.paths}</svg>`;
   }
   return `<span style="font-size:${Math.round(size * 0.96)}px;line-height:1;">${esc(key)}</span>`;
 }
@@ -303,6 +303,7 @@ const state = {
   threadAttachments: [],
   composerCompletions: null,
   acMode: null, // null | "@" | "/"
+  acDirOnly: false,
   acQuery: "",
   acAnchorIdx: -1,
   acIndex: 0,
@@ -770,14 +771,17 @@ function getFilteredAcItems() {
   if (!comp || !state.acMode) return [];
   const q = state.acQuery.trim().toLowerCase();
   if (state.acMode === "@") {
-    return (comp.mentions || [])
+    const base = state.acDirOnly
+      ? (comp.mentions || []).filter((m) => m.kind === "dir")
+      : (comp.mentions || []);
+    return base
       .filter((m) => !q || (m.label || "").toLowerCase().includes(q) || (m.rel || "").toLowerCase().includes(q))
-      .slice(0, 12);
+      .slice(0, 14);
   }
   if (state.acMode === "/") {
     return (comp.slashCommands || [])
-      .filter((c) => !q || (c.cmd || "").toLowerCase().includes(q) || (c.description || "").toLowerCase().includes(q))
-      .slice(0, 12);
+      .filter((c) => !q || (c.cmd || "").toLowerCase().includes(q) || (c.description || "").toLowerCase().includes(q) || (c.category || "").toLowerCase().includes(q))
+      .slice(0, 14);
   }
   return [];
 }
@@ -795,7 +799,7 @@ function renderThreadAttachBar() {
     .map(
       (a, idx) => `
     <span class="tv-attach-chip" title="${esc(a.path)}">
-      <span>📎</span>
+      <span>${a.isDir ? "📁" : "📎"}</span>
       <span class="nm">${esc(a.label)}</span>
       <span class="tv-attach-rm" data-act="remove-thread-attach" data-idx="${idx}" title="移除">×</span>
     </span>`
@@ -813,32 +817,65 @@ function renderThreadAcMenu() {
   const items = getFilteredAcItems();
   if (state.acIndex >= items.length) state.acIndex = 0;
   if (items.length === 0) {
+    const emptyHint =
+      state.acMode === "@"
+        ? state.acDirOnly
+          ? "项目文件夹"
+          : "文件夹 / 文件 / 规则 / 记忆 / 讨论串 / MCP"
+        : "快捷指令或技能";
     rootEl.innerHTML = `
       <div class="tv-ac-menu">
-        <div class="tiny" style="padding:6px 8px;">没有匹配的${state.acMode === "@" ? "文件 / 记忆 / 讨论串" : "快捷指令或技能"}</div>
+        <div class="tiny" style="padding:6px 8px;">没有匹配的${emptyHint}</div>
       </div>`;
     return;
   }
   rootEl.innerHTML = `
     <div class="tv-ac-menu">
+      ${
+        state.acMode === "@" && state.acDirOnly
+          ? `<div class="tiny" style="padding:2px 8px 4px;font-weight:600;color:var(--fg-2);">选择要附加的项目文件夹（输入关键词可筛选）</div>`
+          : ""
+      }
       ${items
         .map((it, idx) => {
           const icon =
             state.acMode === "@"
               ? it.kind === "memory"
                 ? "🧠"
-                : it.kind === "thread"
-                  ? "💬"
-                  : it.pinned
-                    ? "⭐"
-                    : it.kind === "dir"
-                      ? "📁"
-                      : "📄"
+                : it.kind === "rule"
+                  ? "📜"
+                  : it.kind === "mcp"
+                    ? "🔌"
+                    : it.kind === "thread"
+                      ? "💬"
+                      : it.kind === "dir"
+                        ? "📁"
+                        : it.pinned
+                          ? "⭐"
+                          : "📄"
               : it.kind === "native_only"
                 ? "🔒"
                 : it.kind === "skill"
                   ? "✨"
                   : "⚡";
+          const tagHtml =
+            state.acMode === "@"
+              ? it.kind === "dir"
+                ? `<span class="badge soft-blue" style="font-size:10px;">文件夹</span>`
+                : it.kind === "rule"
+                  ? `<span class="badge soft-gray" style="font-size:10px;">规则</span>`
+                  : it.kind === "mcp"
+                    ? `<span class="badge soft-gray" style="font-size:10px;">MCP</span>`
+                    : it.kind === "memory"
+                      ? `<span class="badge soft-gray" style="font-size:10px;">记忆</span>`
+                      : it.kind === "thread"
+                        ? `<span class="badge soft-gray" style="font-size:10px;">讨论串</span>`
+                        : ""
+              : it.kind === "native_only"
+                ? `<span class="badge soft-amber" style="font-size:10px;">原生专属</span>`
+                : it.category
+                  ? `<span class="badge soft-gray" style="font-size:10px;">${esc(it.category)}</span>`
+                  : "";
           return `
           <button class="tv-ac-item ${idx === state.acIndex ? "active" : ""}" data-act="pick-ac-item" data-idx="${idx}">
             <div class="tv-ac-main">
@@ -846,7 +883,7 @@ function renderThreadAcMenu() {
               <span class="tv-ac-label">${esc(it.label)}</span>
               <span class="tv-ac-sub">${esc(state.acMode === "@" ? it.rel : it.description)}</span>
             </div>
-            ${it.kind === "native_only" ? `<span class="badge soft-amber" style="font-size:10px;">原生专属</span>` : ""}
+            ${tagHtml}
           </button>`;
         })
         .join("")}
@@ -861,6 +898,7 @@ function detectComposerTrigger(textarea) {
   // Match trailing @query or /query preceded by start-of-string or whitespace
   const m = before.match(/(^|[\s\n])([@/])([^\s\n]{0,40})$/);
   if (m) {
+    if (m[2] !== "@") state.acDirOnly = false;
     state.acMode = m[2];
     state.acQuery = m[3] || "";
     state.acAnchorIdx = pos - m[3].length - 1;
@@ -869,6 +907,7 @@ function detectComposerTrigger(textarea) {
     renderThreadAcMenu();
   } else if (state.acMode) {
     state.acMode = null;
+    state.acDirOnly = false;
     state.acQuery = "";
     state.acAnchorIdx = -1;
     renderThreadAcMenu();
@@ -883,6 +922,7 @@ function applyAcItem(idx) {
 
   if (state.acMode === "/" && item.kind === "native_only") {
     state.acMode = null;
+    state.acDirOnly = false;
     renderThreadAcMenu();
     showToast(`${item.cmd} 为 Antigravity 原生聊天框专属指令，请切到左侧原生对话输入`);
     return;
@@ -896,10 +936,16 @@ function applyAcItem(idx) {
   if (state.acMode === "@") {
     if (item.kind === "thread" && item.conversationId) {
       insertText = `[${item.label}](conversation://${item.conversationId}) `;
+    } else if (item.kind === "mcp") {
+      insertText = `@mcp:${item.label} `;
     } else {
       insertText = `@${item.label} `;
       if (item.path && !state.threadAttachments.some((a) => a.path === item.path)) {
-        state.threadAttachments.push({ label: item.label, path: item.path });
+        state.threadAttachments.push({
+          label: item.label,
+          path: item.path,
+          isDir: item.kind === "dir"
+        });
         renderThreadAttachBar();
       }
     }
@@ -914,6 +960,7 @@ function applyAcItem(idx) {
   inp.focus();
   inp.setSelectionRange(nextPos, nextPos);
   state.acMode = null;
+  state.acDirOnly = false;
   state.acQuery = "";
   state.acAnchorIdx = -1;
   renderThreadAcMenu();
@@ -1145,10 +1192,25 @@ function renderUsagePopover(proj) {
         <div class="muted" style="text-align:center;padding:16px 8px;">正在汇总项目与讨论串用量…</div>
       </div>`;
   }
-  const totals = u?.totals || { totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, displayCost: null };
+  const totals = u?.totals || {
+    totalTokens: 0,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    outputTokens: 0,
+    subagentCount: 0,
+    unpricedTokens: 0,
+    hasUnpricedTokens: false,
+    displayCost: null
+  };
   const hasCost = Boolean(u?.usageMonitorInstalled && totals.displayCost !== null);
   const sym = u?.currencySymbol || "$";
   const items = u?.items || [];
+  const subCount = Number(totals.subagentCount || 0);
+  const sourceNote = u?.sqliteBacked
+    ? "已与 usage-monitor SQLite 对账"
+    : hasCost
+      ? "费率来自 usage-monitor"
+      : "";
 
   return `
     <div class="usage-popover" id="usage-popover">
@@ -1159,7 +1221,7 @@ function renderUsagePopover(proj) {
       <div class="usage-total-box">
         <div class="usage-total-top">
           <div>
-            <div class="tiny">项目累计 Token</div>
+            <div class="tiny">项目累计 Token${subCount > 0 ? `（含 ${subCount} 个子代理）` : ""}</div>
             <div class="usage-big-num">${esc(formatCompactTokens(totals.totalTokens))}</div>
           </div>
           ${
@@ -1167,15 +1229,20 @@ function renderUsagePopover(proj) {
               ? `
             <div style="text-align:right;">
               <div class="tiny">等效价格消耗</div>
-              <div class="usage-big-cost">${esc(formatCurrency(totals.displayCost, sym))}</div>
+              <div class="usage-big-cost">${esc(formatCurrency(totals.displayCost, sym))}${totals.hasUnpricedTokens ? "+" : ""}</div>
             </div>`
               : ""
           }
         </div>
         <div class="tiny">
           输入 ${esc(formatCompactTokens(totals.inputTokens))} · 缓存 ${esc(formatCompactTokens(totals.cacheReadTokens))} · 输出 ${esc(formatCompactTokens(totals.outputTokens))}
-          ${hasCost ? ` · 费率来自 usage-monitor` : ""}
+          ${sourceNote ? ` · ${sourceNote}` : ""}
         </div>
+        ${
+          totals.hasUnpricedTokens
+            ? `<div class="tiny" style="color:var(--amber);margin-top:3px;">⚠️ 含 ${esc(formatCompactTokens(totals.unpricedTokens))} 未记录模型 ID 的历史步（未计入金额）</div>`
+            : ""
+        }
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;">
@@ -1189,24 +1256,31 @@ function renderUsagePopover(proj) {
           : `<div style="display:flex;flex-direction:column;gap:3px;">
               ${items
                 .slice(0, 12)
-                .map(
-                  (it) => `
+                .map((it) => {
+                  const rowSub = Number(it.subagentCount || 0);
+                  const rowCostHtml =
+                    hasCost && it.displayCost !== null
+                      ? it.hasUnpricedTokens && Number(it.displayCost) === 0
+                        ? `<span style="color:var(--amber);font-size:11px;" title="缺少模型标识，无法换算金额">未计费</span>`
+                        : `<strong style="color:var(--accent);" title="${it.hasUnpricedTokens ? "部分历史步缺少模型标识" : ""}">${esc(formatCurrency(it.displayCost, sym))}${it.hasUnpricedTokens ? "+" : ""}</strong>`
+                      : "";
+                  return `
                 <div
                   class="usage-row"
                   ${it.threadId ? `data-act="open-thread" data-tid="${esc(it.threadId)}" title="点击在面板内查看该讨论串"` : `title="项目协调者主对话"`}
                 >
                   <div class="usage-row-top">
-                    <span class="usage-row-title">${it.role === "coordinator" ? "🧭 " : ""}${esc(it.title)}</span>
+                    <span class="usage-row-title">${it.role === "coordinator" ? "🧭 " : ""}${esc(it.title)}${rowSub > 0 ? ` <span class="tiny" style="font-weight:500;">(含${rowSub}子代理)</span>` : ""}</span>
                     <span class="usage-row-nums">
                       <span>${esc(formatCompactTokens(it.totalTokens))} · ${it.sharePct}%</span>
-                      ${hasCost && it.displayCost !== null ? `<strong style="color:var(--accent);">${esc(formatCurrency(it.displayCost, sym))}</strong>` : ""}
+                      ${rowCostHtml}
                     </span>
                   </div>
                   <div class="usage-bar-track">
                     <div class="usage-bar-fill" style="width:${Math.max(it.totalTokens > 0 ? 3 : 0, Math.min(100, it.sharePct))}%;"></div>
                   </div>
-                </div>`
-                )
+                </div>`;
+                })
                 .join("")}
             </div>`
       }
@@ -1237,7 +1311,10 @@ function renderNewProjectForm() {
         <input type="text" id="np-name" value="${esc(det?.suggestedName || "")}" placeholder="项目名称，如：前端重构 / 论文写作" />
         ${renderModelPicker("np-model", "np-model-custom", "", "讨论串默认模型：继承当前")}
       </div>
-      <input type="text" id="np-dir" value="${esc(det?.defaultDir || "")}" placeholder="默认本地文件夹绝对路径，如：/path/to/my-project 或 E:\\MyProject" />
+      <div class="row">
+        <input type="text" id="np-dir" value="${esc(det?.defaultDir || "")}" placeholder="默认本地文件夹绝对路径，如：/path/to/my-project 或 E:\\MyProject" />
+        <button style="flex:0 0 auto;" data-act="browse-native-input" data-target="np-dir" data-title="选择项目默认本地文件夹">📂 选择</button>
+      </div>
       <input type="text" id="np-linked" value="${esc((det?.linkedDirs || []).join(", "))}" placeholder="可选：其他关联文件夹（英文逗号分隔）" />
       ${
         det?.conversationId
@@ -1580,7 +1657,7 @@ function renderThreadDetailView(proj) {
             .map(
               (a, idx) => `
             <span class="tv-attach-chip" title="${esc(a.path)}">
-              <span>📎</span>
+              <span>${a.isDir ? "📁" : "📎"}</span>
               <span class="nm">${esc(a.label)}</span>
               <span class="tv-attach-rm" data-act="remove-thread-attach" data-idx="${idx}" title="移除">×</span>
             </span>`
@@ -1592,15 +1669,16 @@ function renderThreadDetailView(proj) {
           <textarea
             id="thread-followup-input"
             rows="2"
-            placeholder="${t.conversationId ? "直接向此讨论串追问… 输入 @ 提及文件/记忆，/ 调用技能或快捷指令，支持拖拽/粘贴图片" : "该讨论串尚未关联原生会话 ID，暂不可追问"}"
+            placeholder="${t.conversationId ? "直接向此讨论串追问… 输入 @ 提及文件夹/文件/规则/MCP，/ 调用指令或技能，支持拖拽/粘贴图片" : "该讨论串尚未关联原生会话 ID，暂不可追问"}"
             ${!t.conversationId || state.threadSending ? "disabled" : ""}
           >${esc(state.threadDraft)}</textarea>
         </div>
         <div class="tv-composer-tools">
           <div class="tv-tool-btns">
-            <button class="xs ghost" data-act="pick-thread-file" title="添加本地文件或图片（也可直接粘贴截图或拖入）" ${!t.conversationId ? "disabled" : ""}>📎 附件</button>
-            <button class="xs ghost" data-act="insert-at-trigger" title="输入 @ 提及项目文件、专题记忆或讨论串" ${!t.conversationId ? "disabled" : ""}>@ 提及</button>
-            <button class="xs ghost" data-act="insert-slash-trigger" title="输入 / 使用快捷指令或已安装技能" ${!t.conversationId ? "disabled" : ""}>/ 指令</button>
+            <button class="xs ghost" data-act="pick-thread-file" title="从电脑任意位置添加本地文件或图片（也可直接粘贴截图或拖入）" ${!t.conversationId ? "disabled" : ""}>📎 文件</button>
+            <button class="xs ghost" data-act="pick-thread-folder" title="打开系统文件夹选择器，从电脑任意位置附加文件夹" ${!t.conversationId ? "disabled" : ""}>📁 文件夹</button>
+            <button class="xs ghost" data-act="insert-at-trigger" title="输入 @ 提及文件夹、文件、规则、记忆、讨论串或 MCP" ${!t.conversationId ? "disabled" : ""}>@ 提及</button>
+            <button class="xs ghost" data-act="insert-slash-trigger" title="输入 / 使用 Antigravity 指令、项目命令或已安装技能" ${!t.conversationId ? "disabled" : ""}>/ 指令</button>
           </div>
           <div style="display:flex;align-items:center;gap:6px;">
             <span class="tiny">Ctrl+Enter 发送</span>
@@ -2086,6 +2164,7 @@ function renderMemoryAndSettingsTab(proj) {
           .join("")}
         <div class="row" style="margin-top:10px;">
           <input type="text" id="add-linked-path" placeholder="添加新的本地文件夹绝对路径，如：/path/to/data 或 D:\\Data" />
+          <button class="xs" style="flex:0 0 auto;" data-act="browse-native-input" data-target="add-linked-path" data-title="选择要关联的本地文件夹">📂 选择</button>
           <button class="xs primary" style="flex:0 0 auto;" data-act="add-linked-dir">＋ 添加目录</button>
         </div>
       </div>
@@ -2839,9 +2918,43 @@ document.addEventListener("click", async (e) => {
       showToast("已刷新项目用量统计");
     } else if (act === "pick-thread-file") {
       document.getElementById("tv-file-input")?.click();
+    } else if (act === "pick-thread-folder") {
+      const res = await callTool("app_pick_local_folder", {
+        projectKey: state.activeKey || undefined,
+        title: "选择要附加给讨论串的文件夹"
+      });
+      if (res?.error) {
+        showToast(`打开文件夹选择器失败：${res.error}`);
+      } else if (!res?.cancelled && res?.path) {
+        if (!state.threadAttachments.some((a) => a.path === res.path)) {
+          state.threadAttachments.push({
+            label: res.label || res.path,
+            path: res.path,
+            isDir: true
+          });
+          renderThreadAttachBar();
+        }
+        showToast(`已附加文件夹「${res.label || res.path}」（发送追问时自动传给讨论串）`);
+      }
+    } else if (act === "browse-native-input") {
+      const targetId = el.dataset.target;
+      const inp = targetId ? document.getElementById(targetId) : null;
+      const curVal = inp?.value.trim() || "";
+      const res = await callTool("app_pick_local_folder", {
+        projectKey: state.activeKey || undefined,
+        title: el.dataset.title || "选择本地文件夹",
+        initialDir: curVal || undefined
+      });
+      if (res?.error) {
+        showToast(`打开文件夹选择器失败：${res.error}`);
+      } else if (!res?.cancelled && res?.path && inp) {
+        inp.value = res.path;
+        inp.focus();
+      }
     } else if (act === "insert-at-trigger" || act === "insert-slash-trigger") {
       const inp = document.getElementById("thread-followup-input");
       if (inp) {
+        state.acDirOnly = false;
         const ch = act === "insert-at-trigger" ? "@" : "/";
         const pos = inp.selectionStart ?? inp.value.length;
         const needSpace = pos > 0 && !/[\s\n]/.test(inp.value[pos - 1]);
@@ -2865,19 +2978,24 @@ document.addEventListener("click", async (e) => {
       const tid = el.dataset.tid || state.activeThreadId;
       const inp = document.getElementById("thread-followup-input");
       const msg = (inp ? inp.value : state.threadDraft).trim();
-      const attachmentsToSend = state.threadAttachments.map((a) => ({ label: a.label, path: a.path }));
+      const attachmentsToSend = state.threadAttachments.map((a) => ({
+        label: a.label,
+        path: a.path,
+        isDir: Boolean(a.isDir)
+      }));
       if (!msg && attachmentsToSend.length === 0) {
         showToast("请输入追问内容或添加附件");
         return;
       }
-      const finalMsg = msg || "请查看我附带的以下文件并结合当前讨论串继续处理。";
+      const finalMsg = msg || "请查看我附带的以下文件或目录并结合当前讨论串继续处理。";
       state.threadSending = true;
       state.acMode = null;
+      state.acDirOnly = false;
       state.threadPendingBubble = {
         text:
           finalMsg +
           (attachmentsToSend.length > 0
-            ? `\n\n📎 附件：${attachmentsToSend.map((a) => a.label).join(", ")}`
+            ? `\n\n${attachmentsToSend.map((a) => `${a.isDir ? "📁" : "📎"} ${a.label}`).join("  ")}`
             : ""),
         sentAt: new Date().toISOString(),
         baseSig: state.threadDetail?.transcript?.signature || ""

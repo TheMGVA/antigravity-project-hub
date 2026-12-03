@@ -71,6 +71,7 @@ import { handleUpdaterAction, readPersistedUpdateStatus } from "../core/updater.
 import { readThreadTranscript } from "../core/transcript.mjs";
 import { computeProjectUsageSummary } from "../core/usage.mjs";
 import { getThreadComposerCompletions, stageThreadAttachment } from "../core/composer.mjs";
+import { pickLocalFolder } from "../core/os_picker.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = fs.existsSync(path.join(__dirname, "app.html"))
@@ -98,7 +99,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.3.0"
+  version: "1.3.1"
 });
 
 function okJson(summaryText, structured) {
@@ -264,6 +265,9 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
         displayCost: u.totals.displayCost,
         currencySymbol: u.currencySymbol,
         usageMonitorInstalled: u.usageMonitorInstalled,
+        sqliteBacked: Boolean(u.sqliteBacked),
+        subagentCount: u.totals.subagentCount || 0,
+        hasUnpricedTokens: Boolean(u.totals.hasUnpricedTokens),
         conversationCount: u.totals.conversationCount
       };
     } catch {}
@@ -281,7 +285,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   }
 
   return {
-    version: "1.3.0",
+    version: "1.3.1",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -2134,7 +2138,8 @@ server.registerTool(
         .array(
           z.object({
             label: z.string().min(1).max(200),
-            path: z.string().min(1).max(1000)
+            path: z.string().min(1).max(1000),
+            isDir: z.boolean().optional()
           })
         )
         .max(10)
@@ -2170,12 +2175,24 @@ server.registerTool(
         unread: false
       });
 
-      const attachBlock =
-        Array.isArray(attachments) && attachments.length > 0
-          ? `\n\n[附加/提及文件（请用 read_file 查看）]\n${attachments
-              .map((a) => `- ${a.label}: ${a.path}`)
-              .join("\n")}`
-          : "";
+      const attachedDirs = Array.isArray(attachments) ? attachments.filter((a) => a.isDir) : [];
+      const attachedFiles = Array.isArray(attachments) ? attachments.filter((a) => !a.isDir) : [];
+      const attachParts = [];
+      if (attachedDirs.length > 0) {
+        attachParts.push(
+          `[引用文件夹（请用 list_dir / find_by_name 查看）]\n${attachedDirs
+            .map((a) => `- ${a.label}: ${a.path}`)
+            .join("\n")}`
+        );
+      }
+      if (attachedFiles.length > 0) {
+        attachParts.push(
+          `[附加/提及文件（请用 read_file 查看）]\n${attachedFiles
+            .map((a) => `- ${a.label}: ${a.path}`)
+            .join("\n")}`
+        );
+      }
+      const attachBlock = attachParts.length > 0 ? `\n\n${attachParts.join("\n\n")}` : "";
 
       const { id } = enqueueEvent(
         {
@@ -2278,6 +2295,38 @@ server.registerTool(
 );
 
 server.registerTool(
+  "app_pick_local_folder",
+  {
+    title: "App Pick Arbitrary Local Folder via OS Dialog",
+    description:
+      "Open the native OS folder picker (Windows Explorer IFileOpenDialog / macOS Finder choose folder / Linux zenity) so the user can select any directory on their computer to attach to a thread or link to a project.",
+    inputSchema: {
+      projectKey: z.string().optional(),
+      title: z.string().max(120).optional(),
+      initialDir: z.string().max(1000).optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, title, initialDir } = {}) => {
+    try {
+      let initPath = initialDir || "";
+      if (!initPath && projectKey) {
+        const proj = getProject(projectKey, globalDataDir);
+        if (proj?.defaultDir) initPath = proj.defaultDir;
+      }
+      const res = await pickLocalFolder({
+        title: title || "选择要附加的文件夹",
+        initialDir: initPath,
+        pluginRoot
+      });
+      return appOk(res);
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
   "app_set_ui_prefs",
   {
     title: "App Save UI Preferences",
@@ -2341,4 +2390,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.3.0 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.3.1 ready (globalDataDir=${globalDataDir})`);

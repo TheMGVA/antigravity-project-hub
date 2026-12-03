@@ -2473,8 +2473,8 @@ var require_utils = __commonJS({
         str[i] === token && ind++;
       return ind;
     }
-    function removeDotSegments(path13) {
-      let input2 = path13, output2 = [], nextSlash = -1, len = 0;
+    function removeDotSegments(path14) {
+      let input2 = path14, output2 = [], nextSlash = -1, len = 0;
       for (; len = input2.length; ) {
         if (len === 1) {
           if (input2 === ".")
@@ -2529,10 +2529,10 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path13) {
-      if (path13 === "" || path13[0] === "/")
-        return removeDotSegments(path13);
-      let segments = path13.split("/"), last = segments.length - 1, output2 = [], trailingDirectory = !1;
+    function removeDotSegmentsRelative(path14) {
+      if (path14 === "" || path14[0] === "/")
+        return removeDotSegments(path14);
+      let segments = path14.split("/"), last = segments.length - 1, output2 = [], trailingDirectory = !1;
       for (let i = 0; i <= last; i++) {
         let segment = segments[i];
         segment === "." || segment === ".." ? (segment === ".." && (output2.length !== 0 && output2[output2.length - 1] !== ".." ? output2.pop() : output2.push("..")), trailingDirectory = i === last) : output2.push(segment);
@@ -2777,8 +2777,8 @@ var require_schemes = __commonJS({
     }
     function wsSerialize(wsComponent) {
       if ((wsComponent.port === (wsIsSecure(wsComponent) ? 443 : 80) || wsComponent.port === "") && (wsComponent.port = void 0), typeof wsComponent.secure == "boolean" && (wsComponent.scheme = wsComponent.secure ? "wss" : "ws", wsComponent.secure = void 0), wsComponent.resourceName) {
-        let queryIndex = wsComponent.resourceName.indexOf("?"), path13 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path13 && path13 !== "/" ? path13 : void 0, wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1), wsComponent.resourceName = void 0;
+        let queryIndex = wsComponent.resourceName.indexOf("?"), path14 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path14 && path14 !== "/" ? path14 : void 0, wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1), wsComponent.resourceName = void 0;
       }
       return wsComponent.fragment = void 0, wsComponent;
     }
@@ -5415,11 +5415,11 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs14, exportName) {
+    function addFormats(ajv, list, fs15, exportName) {
       var _a3, _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 || (_b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`);
       for (let f of list)
-        ajv.addFormat(f, fs14[f]);
+        ajv.addFormat(f, fs15[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: !0 });
@@ -5429,8 +5429,8 @@ var require_dist = __commonJS({
 
 // src/server/index.mjs
 import crypto4 from "node:crypto";
-import fs13 from "node:fs";
-import path12 from "node:path";
+import fs14 from "node:fs";
+import path13 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -5682,7 +5682,7 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  let { data, path: path13, errorMaps, issueData } = params, fullPath = [...path13, ...issueData.path || []], fullIssue = {
+  let { data, path: path14, errorMaps, issueData } = params, fullPath = [...path14, ...issueData.path || []], fullIssue = {
     ...issueData,
     path: fullPath
   };
@@ -5771,8 +5771,8 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path13, key) {
-    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path13, this._key = key;
+  constructor(parent, value, path14, key) {
+    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path14, this._key = key;
   }
   get path() {
     return this._cachedPath.length || (Array.isArray(this._key) ? this._cachedPath.push(...this._path, ...this._key) : this._cachedPath.push(...this._path, this._key)), this._cachedPath;
@@ -8755,8 +8755,8 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path13) {
-  return path13 ? path13.reduce((acc, key) => acc?.[key], obj) : obj;
+function getElementAtPath(obj, path14) {
+  return path14 ? path14.reduce((acc, key) => acc?.[key], obj) : obj;
 }
 function promiseAllObject(promisesObj) {
   let keys = Object.keys(promisesObj), promises = keys.map((key) => promisesObj[key]);
@@ -8994,10 +8994,10 @@ function explicitlyAborted(x, startIndex = 0) {
       return !0;
   return !1;
 }
-function prefixIssues(path13, issues) {
+function prefixIssues(path14, issues) {
   return issues.map((iss) => {
     var _a3;
-    return (_a3 = iss).path ?? (_a3.path = []), iss.path.unshift(path13), iss;
+    return (_a3 = iss).path ?? (_a3.path = []), iss.path.unshift(path14), iss;
   });
 }
 function unwrapMessage(message) {
@@ -9330,16 +9330,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
   return { formErrors, fieldErrors };
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
-  let fieldErrors = { _errors: [] }, processError = (error63, path13 = []) => {
+  let fieldErrors = { _errors: [] }, processError = (error63, path14 = []) => {
     for (let issue2 of error63.issues)
       if (issue2.code === "invalid_union" && issue2.errors.length)
-        issue2.errors.map((issues) => processError({ issues }, [...path13, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path14, ...issue2.path]));
       else if (issue2.code === "invalid_key")
-        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path14, ...issue2.path]);
       else if (issue2.code === "invalid_element")
-        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path14, ...issue2.path]);
       else {
-        let fullpath = [...path13, ...issue2.path];
+        let fullpath = [...path14, ...issue2.path];
         if (fullpath.length === 0)
           fieldErrors._errors.push(mapper(issue2));
         else {
@@ -9365,17 +9365,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
   return processError(error62), fieldErrors;
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
-  let result = { errors: [] }, processError = (error63, path13 = []) => {
+  let result = { errors: [] }, processError = (error63, path14 = []) => {
     var _a3;
     for (let issue2 of error63.issues)
       if (issue2.code === "invalid_union" && issue2.errors.length)
-        issue2.errors.map((issues) => processError({ issues }, [...path13, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path14, ...issue2.path]));
       else if (issue2.code === "invalid_key")
-        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path14, ...issue2.path]);
       else if (issue2.code === "invalid_element")
-        processError({ issues: issue2.issues }, [...path13, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path14, ...issue2.path]);
       else {
-        let fullpath = [...path13, ...issue2.path];
+        let fullpath = [...path14, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -9395,8 +9395,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
   return processError(error62), result;
 }
 function toDotPath(_path) {
-  let segs = [], path13 = _path.map((seg) => typeof seg == "object" ? seg.key : seg);
-  for (let seg of path13)
+  let segs = [], path14 = _path.map((seg) => typeof seg == "object" ? seg.key : seg);
+  for (let seg of path14)
     typeof seg == "number" ? segs.push(`[${seg}]`) : typeof seg == "symbol" ? segs.push(`[${JSON.stringify(String(seg))}]`) : /[^\w$]/.test(seg) ? segs.push(`[${JSON.stringify(seg)}]`) : (segs.length && segs.push("."), segs.push(seg));
   return segs.join("");
 }
@@ -21176,8 +21176,8 @@ function normalizeObjectSchema(schema) {
       return schema;
   }
 }
-function getDotPath(path13) {
-  return path13.length === 0 ? "object root" : path13.reduce((acc, seg, index) => index === 0 ? String(seg) : typeof seg == "number" ? `${acc}[${seg}]` : `${acc}.${seg}`, "");
+function getDotPath(path14) {
+  return path14.length === 0 ? "object root" : path14.reduce((acc, seg, index) => index === 0 ? String(seg) : typeof seg == "number" ? `${acc}[${seg}]` : `${acc}.${seg}`, "");
 }
 function getParseErrorMessage(error62) {
   if (error62 && typeof error62 == "object") {
@@ -23126,12 +23126,12 @@ function decodeJSONPointerSegment(segment) {
 function resolveRef(ref, ctx) {
   if (!ref.startsWith("#"))
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
-  let path13 = ref.slice(1).split("/").filter(Boolean);
-  if (path13.length === 0)
+  let path14 = ref.slice(1).split("/").filter(Boolean);
+  if (path14.length === 0)
     return ctx.rootSchema;
   let defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path13[0] === defsKey) {
-    let key = path13[1] === void 0 ? void 0 : decodeJSONPointerSegment(path13[1]);
+  if (path14[0] === defsKey) {
+    let key = path14[1] === void 0 ? void 0 : decodeJSONPointerSegment(path14[1]);
     if (!key || !ctx.defs[key])
       throw new Error(`Reference not found: ${ref}`);
     return ctx.defs[key];
@@ -30348,6 +30348,7 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
 import fs11 from "node:fs";
 import os5 from "node:os";
 import path10 from "node:path";
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 var DEFAULT_BRAIN_ROOT2 = path10.join(os5.homedir(), ".gemini", "antigravity", "brain"), DEFAULT_UM_DATA_DIR = path10.join(
   os5.homedir(),
   ".gemini",
@@ -30356,7 +30357,7 @@ var DEFAULT_BRAIN_ROOT2 = path10.join(os5.homedir(), ".gemini", "antigravity", "
   "usage-monitor",
   "panel",
   "data"
-), DEFAULT_UM_PLUGIN_DIR = path10.join(os5.homedir(), ".gemini", "config", "plugins", "usage-monitor"), transcriptStatsCache = /* @__PURE__ */ new Map();
+), DEFAULT_UM_PLUGIN_DIR = path10.join(os5.homedir(), ".gemini", "config", "plugins", "usage-monitor"), TSL_FLAG_IMAGE_GEN = 2, UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, transcriptStatsCache = /* @__PURE__ */ new Map(), sqliteGraphCache = /* @__PURE__ */ new Map();
 function readJsonQuiet(filePath) {
   try {
     return fs11.existsSync(filePath) ? JSON.parse(fs11.readFileSync(filePath, "utf8")) : null;
@@ -30364,14 +30365,25 @@ function readJsonQuiet(filePath) {
     return null;
   }
 }
+function getFileSig(filePath) {
+  try {
+    if (!filePath || !fs11.existsSync(filePath)) return "";
+    let st = fs11.statSync(filePath);
+    return `${Math.trunc(st.mtimeMs)}:${st.size}`;
+  } catch {
+    return "";
+  }
+}
 function loadOptionalUsageMonitorPricing({
   umDataDir = DEFAULT_UM_DATA_DIR,
   umPluginDir = DEFAULT_UM_PLUGIN_DIR
 } = {}) {
-  let remoteCache = readJsonQuiet(path10.join(umDataDir, "remote_pricing_cache.json")), catalog = readJsonQuiet(path10.join(umPluginDir, "pricing-catalog.json")), pricing = remoteCache?.pricing && typeof remoteCache.pricing == "object" ? { ...catalog?.pricing || {}, ...remoteCache.pricing } : catalog?.pricing && typeof catalog.pricing == "object" ? catalog.pricing : null;
+  let remoteCache = readJsonQuiet(path10.join(umDataDir, "remote_pricing_cache.json")), catalog = readJsonQuiet(path10.join(umPluginDir, "pricing-catalog.json")), pricing = remoteCache?.pricing && typeof remoteCache.pricing == "object" ? { ...catalog?.pricing || {}, ...remoteCache.pricing } : catalog?.pricing && typeof catalog.pricing == "object" ? catalog.pricing : null, sqlitePath = path10.join(umDataDir, "trajectory_store.sqlite"), sqliteAvailable = fs11.existsSync(sqlitePath);
   if (!pricing || Object.keys(pricing).length === 0)
     return {
       available: !1,
+      sqliteAvailable: !1,
+      sqlitePath: "",
       pricing: null,
       placeholders: {},
       currency: "USD",
@@ -30384,6 +30396,8 @@ function loadOptionalUsageMonitorPricing({
   }, settings = readJsonQuiet(path10.join(umDataDir, "settings.json")), fxCache = readJsonQuiet(path10.join(umDataDir, "fx_rates_cache.json")), currency = "USD", fxRate = 1, currencySymbol = "$", prefCur = String(settings?.displayCurrency || "USD").toUpperCase(), symbols = { USD: "$", CNY: "\xA5", EUR: "\u20AC", GBP: "\xA3", JPY: "\xA5", HKD: "HK$", TWD: "NT$" };
   return prefCur !== "USD" && prefCur !== "AUTO" && fxCache?.rates?.[prefCur] > 0 && (currency = prefCur, fxRate = Number(fxCache.rates[prefCur]), currencySymbol = symbols[prefCur] || `${prefCur} `), {
     available: !0,
+    sqliteAvailable,
+    sqlitePath,
     pricing,
     placeholders,
     currency,
@@ -30392,97 +30406,214 @@ function loadOptionalUsageMonitorPricing({
     catalogVersion: remoteCache?.catalogVersion || catalog?.catalogVersion || ""
   };
 }
-function resolveModelRate(modelId, createdAtIso, umInfo) {
-  if (!umInfo?.available || !umInfo.pricing || !modelId) return null;
-  let key = String(modelId).trim();
-  umInfo.placeholders?.[key]?.modelId && (key = umInfo.placeholders[key].modelId);
-  let entry = umInfo.pricing[key] || umInfo.pricing[key.toLowerCase()];
-  if (!entry) {
-    let lower = key.toLowerCase(), matchedKey = Object.keys(umInfo.pricing).find((k) => lower.startsWith(k.toLowerCase()));
-    matchedKey && (entry = umInfo.pricing[matchedKey]);
+function resolveModelRate(modelCandidates, timestampMs, umInfo) {
+  if (!umInfo?.available || !umInfo.pricing) return null;
+  let list = Array.isArray(modelCandidates) ? modelCandidates : [modelCandidates], entry = null;
+  for (let rawModel of list) {
+    let key = String(rawModel || "").trim();
+    if (!key) continue;
+    if (umInfo.placeholders?.[key]?.modelId && (key = umInfo.placeholders[key].modelId), entry = umInfo.pricing[key] || umInfo.pricing[key.toLowerCase()], entry) break;
+    let lower = key.toLowerCase(), bestKey = "";
+    for (let k of Object.keys(umInfo.pricing)) {
+      let kl = k.toLowerCase();
+      lower.startsWith(kl) && kl.length > bestKey.length && (bestKey = k);
+    }
+    if (bestKey) {
+      entry = umInfo.pricing[bestKey];
+      break;
+    }
   }
   if (!entry) return null;
-  if (Array.isArray(entry.phases) && entry.phases.length > 0 && createdAtIso) {
-    let ts = new Date(createdAtIso).getTime();
-    if (!Number.isNaN(ts))
-      for (let ph of entry.phases) {
-        let fromOk = !ph.from || ts >= new Date(ph.from).getTime(), untilOk = !ph.until || ts < new Date(ph.until).getTime();
-        if (fromOk && untilOk)
-          return {
-            input: Number(ph.input ?? entry.input) || 0,
-            cache: Number(ph.cache ?? entry.cache) || 0,
-            output: Number(ph.output ?? entry.output) || 0
-          };
-      }
-  }
+  if (Array.isArray(entry.phases) && entry.phases.length > 0 && Number.isFinite(timestampMs) && timestampMs > 0)
+    for (let ph of entry.phases) {
+      let fromOk = !ph.from || timestampMs >= new Date(ph.from).getTime(), untilOk = !ph.until || timestampMs < new Date(ph.until).getTime();
+      if (fromOk && untilOk)
+        return {
+          input: Number(ph.input ?? entry.input) || 0,
+          cache: Number(ph.cache ?? entry.cache) || 0,
+          output: Number(ph.output ?? entry.output) || 0,
+          imageOutput: typeof ph.imageOutput == "number" && ph.imageOutput > 0 ? ph.imageOutput : typeof entry.imageOutput == "number" && entry.imageOutput > 0 ? entry.imageOutput : null
+        };
+    }
   return {
     input: Number(entry.input) || 0,
     cache: Number(entry.cache) || 0,
-    output: Number(entry.output) || 0
+    output: Number(entry.output) || 0,
+    imageOutput: typeof entry.imageOutput == "number" && entry.imageOutput > 0 ? entry.imageOutput : null
   };
 }
-function computeConversationUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAIN_ROOT2 } = {}) {
-  let cid = String(conversationId || "").trim();
-  if (!cid || !/^[a-zA-Z0-9_-]{6,128}$/.test(cid))
-    return {
-      conversationId: cid,
-      inputTokens: 0,
-      cacheReadTokens: 0,
-      outputTokens: 0,
-      totalTokens: 0,
-      turns: 0,
-      lastModel: null,
-      costUsd: umInfo?.available ? 0 : null
-    };
-  let tPath = path10.join(brainRoot, cid, ".system_generated", "logs", "transcript.jsonl");
-  if (!fs11.existsSync(tPath))
-    return {
-      conversationId: cid,
-      inputTokens: 0,
-      cacheReadTokens: 0,
-      outputTokens: 0,
-      totalTokens: 0,
-      turns: 0,
-      lastModel: null,
-      costUsd: umInfo?.available ? 0 : null
-    };
-  let stat;
-  try {
-    stat = fs11.statSync(tPath);
-  } catch {
-    return {
-      conversationId: cid,
-      inputTokens: 0,
-      cacheReadTokens: 0,
-      outputTokens: 0,
-      totalTokens: 0,
-      turns: 0,
-      lastModel: null,
-      costUsd: umInfo?.available ? 0 : null
-    };
+function calcStepUsd({ inputTokens, cacheReadTokens, outputTokens, isImageGen = !1 }, rate) {
+  if (!rate) return null;
+  let outRate = isImageGen && rate.imageOutput ? rate.imageOutput : rate.output;
+  return (inputTokens * rate.input + cacheReadTokens * rate.cache + outputTokens * outRate) / 1e6;
+}
+function loadSqliteLineageGraph(sqlitePath) {
+  if (!sqlitePath || !fs11.existsSync(sqlitePath)) return null;
+  let sig = `${getFileSig(sqlitePath)}|${getFileSig(`${sqlitePath}-wal`)}`, cached2 = sqliteGraphCache.get(sqlitePath);
+  if (cached2 && cached2.sig === sig)
+    return cached2.graph;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let db = null;
+    try {
+      db = new DatabaseSync2(sqlitePath, { readOnly: !0 }), db.exec("PRAGMA busy_timeout = 3000;");
+      let rows = db.prepare("SELECT cascade_id, lower_id, step_count, meta_json FROM conversations").all(), childrenByParent = /* @__PURE__ */ new Map(), exactIdByLower = /* @__PURE__ */ new Map(), stepCountByLower = /* @__PURE__ */ new Map(), addEdge = (parentId, childId) => {
+        let p = String(parentId || "").trim().toLowerCase(), c = String(childId || "").trim().toLowerCase();
+        if (!p || !c || p === c) return;
+        let set2 = childrenByParent.get(p);
+        set2 || (set2 = /* @__PURE__ */ new Set(), childrenByParent.set(p, set2)), set2.add(c);
+      };
+      for (let r of rows) {
+        let cid = String(r.cascade_id || "").trim(), lower = String(r.lower_id || cid).toLowerCase();
+        if (!lower) continue;
+        exactIdByLower.set(lower, cid), stepCountByLower.set(lower, Number(r.step_count || 0));
+        let meta3 = null;
+        try {
+          meta3 = JSON.parse(r.meta_json);
+        } catch {
+          continue;
+        }
+        if (meta3?.parentConversationId && addEdge(meta3.parentConversationId, lower), meta3?.rootConversationId && addEdge(meta3.rootConversationId, lower), Array.isArray(meta3?.subagentRefs))
+          for (let ref of meta3.subagentRefs) {
+            let refId = typeof ref == "string" ? ref : ref?.cascadeId || ref?.conversationId || ref?.id;
+            refId && addEdge(lower, refId);
+          }
+      }
+      let graph = { sqlitePath, sig, childrenByParent, exactIdByLower, stepCountByLower };
+      return sqliteGraphCache.set(sqlitePath, { sig, graph }), graph;
+    } catch (err) {
+      if (attempt === 0 && /SQLITE_BUSY|database is locked/i.test(String(err?.message || ""))) continue;
+      return null;
+    } finally {
+      try {
+        db?.close();
+      } catch {
+      }
+    }
   }
-  let cacheKey = `${cid}|${umInfo?.available ? umInfo.catalogVersion || "um" : "no-um"}`, sig = `${Math.trunc(stat.mtimeMs)}:${stat.size}`, cached2 = transcriptStatsCache.get(cacheKey);
+  return null;
+}
+function collectSqliteDescendants(rootCid, graph) {
+  let start = String(rootCid || "").trim().toLowerCase(), visited = /* @__PURE__ */ new Set([start]);
+  if (!graph) return [start];
+  let queue = [start];
+  for (; queue.length > 0 && visited.size < 400; ) {
+    let cur = queue.shift(), kids = graph.childrenByParent.get(cur);
+    if (kids)
+      for (let k of kids)
+        visited.has(k) || (visited.add(k), queue.push(k));
+  }
+  return Array.from(visited);
+}
+function readSqliteStepsForIds(sqlitePath, lowerIds, graph, umInfo) {
+  let byLower = /* @__PURE__ */ new Map();
+  if (!sqlitePath || !lowerIds.length) return byLower;
+  let exactIds = [];
+  for (let l of lowerIds) {
+    let ex = graph?.exactIdByLower?.get(l) || l;
+    exactIds.push(ex);
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let db = null;
+    try {
+      db = new DatabaseSync2(sqlitePath, { readOnly: !0 }), db.exec("PRAGMA busy_timeout = 3000;");
+      let placeholdersSql = exactIds.map(() => "?").join(","), rows = db.prepare(`SELECT cascade_id, accounting_json FROM steps WHERE cascade_id IN (${placeholdersSql}) ORDER BY cascade_id, pos ASC`).all(...exactIds);
+      for (let row of rows) {
+        let lower = String(row.cascade_id || "").toLowerCase(), rec = byLower.get(lower);
+        rec || (rec = {
+          inputTokens: 0,
+          cacheReadTokens: 0,
+          outputTokens: 0,
+          turns: 0,
+          lastModel: null,
+          maxStepIndex: -1,
+          costUsd: 0,
+          unpricedTokens: 0
+        }, byLower.set(lower, rec));
+        let t = null;
+        try {
+          t = JSON.parse(row.accounting_json);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(t)) continue;
+        let stepIdx = typeof t[0] == "number" ? t[0] : -1;
+        stepIdx > rec.maxStepIndex && (rec.maxStepIndex = stepIdx);
+        let createdAtMs = Number(t[1] || 0), isImageGen = !!(Number(t[2] || 0) & TSL_FLAG_IMAGE_GEN), modelKey = String(t[3] || "").trim(), responseModel = String(t[4] || "").trim(), inTok = Number(t[9] || 0), cacheTok = Number(t[10] || 0), outTok = Number(t[11] || 0), resolvedModel = modelKey && umInfo.placeholders?.[modelKey]?.modelId || responseModel || modelKey || null;
+        if (resolvedModel && (rec.lastModel = resolvedModel), rec.inputTokens += inTok, rec.cacheReadTokens += cacheTok, rec.outputTokens += outTok, rec.turns += 1, umInfo?.available) {
+          let rate = resolveModelRate([modelKey, responseModel, rec.lastModel], createdAtMs, umInfo), usd = calcStepUsd(
+            { inputTokens: inTok, cacheReadTokens: cacheTok, outputTokens: outTok, isImageGen },
+            rate
+          );
+          usd !== null ? rec.costUsd += usd : inTok + cacheTok + outTok > 0 && (rec.unpricedTokens += inTok + cacheTok + outTok);
+        }
+      }
+      return byLower;
+    } catch (err) {
+      if (attempt === 0 && /SQLITE_BUSY|database is locked/i.test(String(err?.message || ""))) continue;
+      return byLower;
+    } finally {
+      try {
+        db?.close();
+      } catch {
+      }
+    }
+  }
+  return byLower;
+}
+function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAIN_ROOT2, afterStepIndex = -1 } = {}) {
+  let cid = String(conversationId || "").trim(), empty = {
+    conversationId: cid,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    turns: 0,
+    lastModel: null,
+    costUsd: umInfo?.available ? 0 : null,
+    unpricedTokens: 0,
+    childConversationIds: []
+  };
+  if (!cid || !/^[a-zA-Z0-9_-]{6,128}$/.test(cid)) return empty;
+  let tPath = path10.join(brainRoot, cid, ".system_generated", "logs", "transcript.jsonl"), sig = getFileSig(tPath);
+  if (!sig) return empty;
+  let cacheKey = `${cid}|${afterStepIndex}|${umInfo?.available ? umInfo.catalogVersion || "um" : "no-um"}|${brainRoot}`, cached2 = transcriptStatsCache.get(cacheKey);
   if (cached2 && cached2.sig === sig)
     return cached2.stats;
-  let inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, anyPriced = !1;
+  let inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, candidateChildUuids = /* @__PURE__ */ new Set();
   try {
-    let raw = fs11.readFileSync(tPath, "utf8");
+    let raw = fs11.readFileSync(tPath, "utf8"), selfLower = cid.toLowerCase();
     for (let line of raw.split(/\r?\n/)) {
-      if (!line || !line.includes('"PLANNER_RESPONSE"')) continue;
+      if (!line) continue;
+      if (afterStepIndex < 0 && (line.includes("invoke_subagent") || line.includes("conversationId") || line.includes('"swarm"') || line.includes("conversation_id"))) {
+        let matches = line.match(UUID_RE);
+        if (matches)
+          for (let m of matches) {
+            let ml = m.toLowerCase();
+            ml !== selfLower && candidateChildUuids.add(ml);
+          }
+      }
+      if (!line.includes('"PLANNER_RESPONSE"') && !line.includes('"CHECKPOINT"')) continue;
       let obj;
       try {
         obj = JSON.parse(line);
       } catch {
         continue;
       }
-      if (obj.type !== "PLANNER_RESPONSE") continue;
+      if (obj.type !== "PLANNER_RESPONSE" && obj.type !== "CHECKPOINT") continue;
+      let stepIdx = typeof obj.step_index == "number" ? obj.step_index : -1;
+      if (afterStepIndex >= 0 && stepIdx <= afterStepIndex) continue;
       let inTok = typeof obj.input_tokens == "number" ? obj.input_tokens : 0, cacheTok = typeof obj.cache_read_tokens == "number" ? obj.cache_read_tokens : 0, outTok = typeof obj.output_tokens == "number" ? obj.output_tokens : 0;
-      if (obj.model && (lastModel = obj.model), inputTokens += inTok, cacheReadTokens += cacheTok, outputTokens += outTok, turns += 1, umInfo?.available) {
-        let rate = resolveModelRate(obj.model || lastModel, obj.created_at, umInfo);
-        rate && (anyPriced = !0, costUsd += (inTok * rate.input + cacheTok * rate.cache + outTok * rate.output) / 1e6);
+      if (obj.model && (lastModel = obj.model), inputTokens += inTok, cacheReadTokens += cacheTok, outputTokens += outTok, (inTok + cacheTok + outTok > 0 || obj.type === "PLANNER_RESPONSE") && (turns += 1), umInfo?.available && inTok + cacheTok + outTok > 0) {
+        let tsMs = obj.created_at ? new Date(obj.created_at).getTime() : 0, rate = resolveModelRate([obj.model, lastModel], tsMs, umInfo), usd = calcStepUsd({ inputTokens: inTok, cacheReadTokens: cacheTok, outputTokens: outTok }, rate);
+        usd !== null ? costUsd += usd : unpricedTokens += inTok + cacheTok + outTok;
       }
     }
   } catch {
+  }
+  let childConversationIds = [];
+  for (let childId of candidateChildUuids) {
+    let childTranscript = path10.join(brainRoot, childId, ".system_generated", "logs", "transcript.jsonl");
+    fs11.existsSync(childTranscript) && childConversationIds.push(childId);
   }
   let stats = {
     conversationId: cid,
@@ -30492,14 +30623,69 @@ function computeConversationUsage(conversationId, umInfo, { brainRoot = DEFAULT_
     totalTokens: inputTokens + cacheReadTokens + outputTokens,
     turns,
     lastModel,
-    costUsd: umInfo?.available ? anyPriced || turns === 0 ? costUsd : 0 : null
+    costUsd: umInfo?.available ? costUsd : null,
+    unpricedTokens,
+    childConversationIds
   };
-  return transcriptStatsCache.size > 400 && transcriptStatsCache.clear(), transcriptStatsCache.set(cacheKey, { sig, stats }), stats;
+  return transcriptStatsCache.size > 600 && transcriptStatsCache.clear(), transcriptStatsCache.set(cacheKey, { sig, stats }), stats;
+}
+function computeConversationUsage(conversationId, umInfo, opts = {}) {
+  let brainRoot = opts.brainRoot || DEFAULT_BRAIN_ROOT2, cid = String(conversationId || "").trim();
+  if (!cid || !/^[a-zA-Z0-9_-]{6,128}$/.test(cid))
+    return {
+      conversationId: cid,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      turns: 0,
+      subagentCount: 0,
+      lastModel: null,
+      costUsd: umInfo?.available ? 0 : null,
+      unpricedTokens: 0,
+      hasUnpricedTokens: !1,
+      source: "empty"
+    };
+  let graph = umInfo?.sqliteAvailable ? loadSqliteLineageGraph(umInfo.sqlitePath) : null, lowerRoot = cid.toLowerCase(), visited = new Set(graph ? collectSqliteDescendants(lowerRoot, graph) : [lowerRoot]), queue = Array.from(visited);
+  for (; queue.length > 0 && visited.size < 300; ) {
+    let cur = queue.shift(), parsed = parseTranscriptUsage(cur, umInfo, { brainRoot, afterStepIndex: -1 });
+    for (let childId of parsed.childConversationIds)
+      visited.has(childId) || (visited.add(childId), queue.push(childId));
+  }
+  let allIds = Array.from(visited), sqliteByLower = graph ? readSqliteStepsForIds(umInfo.sqlitePath, allIds, graph, umInfo) : /* @__PURE__ */ new Map(), inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, usedSqlite = !1;
+  for (let idLower of allIds) {
+    let sq = sqliteByLower.get(idLower);
+    if (sq && sq.turns > 0) {
+      usedSqlite = !0, inputTokens += sq.inputTokens, cacheReadTokens += sq.cacheReadTokens, outputTokens += sq.outputTokens, turns += sq.turns, (idLower === lowerRoot && sq.lastModel || !lastModel && sq.lastModel) && (lastModel = sq.lastModel), umInfo?.available && (costUsd += sq.costUsd, unpricedTokens += sq.unpricedTokens);
+      let delta = parseTranscriptUsage(idLower, umInfo, {
+        brainRoot,
+        afterStepIndex: sq.maxStepIndex
+      });
+      delta.totalTokens > 0 && (inputTokens += delta.inputTokens, cacheReadTokens += delta.cacheReadTokens, outputTokens += delta.outputTokens, turns += delta.turns, idLower === lowerRoot && delta.lastModel && (lastModel = delta.lastModel), umInfo?.available && typeof delta.costUsd == "number" && (costUsd += delta.costUsd, unpricedTokens += delta.unpricedTokens));
+    } else {
+      let tr = parseTranscriptUsage(idLower, umInfo, { brainRoot, afterStepIndex: -1 });
+      inputTokens += tr.inputTokens, cacheReadTokens += tr.cacheReadTokens, outputTokens += tr.outputTokens, turns += tr.turns, (idLower === lowerRoot && tr.lastModel || !lastModel && tr.lastModel) && (lastModel = tr.lastModel), umInfo?.available && typeof tr.costUsd == "number" && (costUsd += tr.costUsd, unpricedTokens += tr.unpricedTokens);
+    }
+  }
+  return {
+    conversationId: cid,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    totalTokens: inputTokens + cacheReadTokens + outputTokens,
+    turns,
+    subagentCount: Math.max(0, allIds.length - 1),
+    lastModel,
+    costUsd: umInfo?.available ? costUsd : null,
+    unpricedTokens: umInfo?.available ? unpricedTokens : 0,
+    hasUnpricedTokens: !!(umInfo?.available && unpricedTokens > 0),
+    source: usedSqlite ? "usage_monitor_sqlite" : "transcript"
+  };
 }
 function computeProjectUsageSummary(proj, opts = {}) {
   let umInfo = loadOptionalUsageMonitorPricing(opts), threads = listThreads(proj.defaultDir, { includeResolved: !0 }), entries = [], seenCids = /* @__PURE__ */ new Set();
   if (proj.coordinatorConversationId) {
-    seenCids.add(proj.coordinatorConversationId);
+    seenCids.add(proj.coordinatorConversationId.toLowerCase());
     let st = computeConversationUsage(proj.coordinatorConversationId, umInfo, opts);
     entries.push({
       id: "coordinator",
@@ -30513,15 +30699,16 @@ function computeProjectUsageSummary(proj, opts = {}) {
     });
   }
   for (let th of threads) {
-    if (th.conversationId && seenCids.has(th.conversationId)) continue;
-    th.conversationId && seenCids.add(th.conversationId);
-    let live = th.conversationId ? computeConversationUsage(th.conversationId, umInfo, opts) : null, fallbackIn = Number(th.tokenUsage?.inputTokens) || 0, fallbackCache = Number(th.tokenUsage?.cacheReadTokens) || 0, fallbackOut = Number(th.tokenUsage?.outputTokens) || 0, useLive = live && live.totalTokens > 0, inputTokens = useLive ? live.inputTokens : fallbackIn, cacheReadTokens = useLive ? live.cacheReadTokens : fallbackCache, outputTokens = useLive ? live.outputTokens : fallbackOut, totalTokens2 = inputTokens + cacheReadTokens + outputTokens, costUsd = null;
+    let cidLower = th.conversationId ? th.conversationId.toLowerCase() : "";
+    if (cidLower && seenCids.has(cidLower)) continue;
+    cidLower && seenCids.add(cidLower);
+    let live = th.conversationId ? computeConversationUsage(th.conversationId, umInfo, opts) : null, fallbackIn = Number(th.tokenUsage?.inputTokens) || 0, fallbackCache = Number(th.tokenUsage?.cacheReadTokens) || 0, fallbackOut = Number(th.tokenUsage?.outputTokens) || 0, useLive = live && live.totalTokens > 0, inputTokens = useLive ? live.inputTokens : fallbackIn, cacheReadTokens = useLive ? live.cacheReadTokens : fallbackCache, outputTokens = useLive ? live.outputTokens : fallbackOut, totalTokens2 = inputTokens + cacheReadTokens + outputTokens, costUsd = null, unpricedTokens = 0;
     if (umInfo.available)
       if (useLive && typeof live.costUsd == "number")
-        costUsd = live.costUsd;
+        costUsd = live.costUsd, unpricedTokens = live.unpricedTokens || 0;
       else if (totalTokens2 > 0) {
-        let rate = resolveModelRate(th.model, th.updatedAt, umInfo);
-        costUsd = rate ? (inputTokens * rate.input + cacheReadTokens * rate.cache + outputTokens * rate.output) / 1e6 : 0;
+        let tsMs = th.updatedAt ? new Date(th.updatedAt).getTime() : Date.now(), rate = resolveModelRate([th.model], tsMs, umInfo), usd = calcStepUsd({ inputTokens, cacheReadTokens, outputTokens }, rate);
+        usd !== null ? costUsd = usd : (costUsd = 0, unpricedTokens = totalTokens2);
       } else
         costUsd = 0;
     entries.push({
@@ -30533,16 +30720,20 @@ function computeProjectUsageSummary(proj, opts = {}) {
       status: th.status,
       model: useLive && live.lastModel || th.model || "inherit",
       turns: useLive ? live.turns : 0,
+      subagentCount: useLive ? live.subagentCount : 0,
       inputTokens,
       cacheReadTokens,
       outputTokens,
       totalTokens: totalTokens2,
-      costUsd
+      costUsd,
+      unpricedTokens,
+      hasUnpricedTokens: !!(umInfo.available && unpricedTokens > 0),
+      source: useLive ? live.source : "thread_db"
     });
   }
-  let totalInputTokens = 0, totalCacheReadTokens = 0, totalOutputTokens = 0, totalTokens = 0, totalCostUsd = 0;
+  let totalInputTokens = 0, totalCacheReadTokens = 0, totalOutputTokens = 0, totalTokens = 0, totalCostUsd = 0, totalSubagents = 0, totalUnpricedTokens = 0;
   for (let e of entries)
-    totalInputTokens += e.inputTokens, totalCacheReadTokens += e.cacheReadTokens, totalOutputTokens += e.outputTokens, totalTokens += e.totalTokens, umInfo.available && typeof e.costUsd == "number" && (totalCostUsd += e.costUsd);
+    totalInputTokens += e.inputTokens, totalCacheReadTokens += e.cacheReadTokens, totalOutputTokens += e.outputTokens, totalTokens += e.totalTokens, totalSubagents += e.subagentCount || 0, umInfo.available && typeof e.costUsd == "number" && (totalCostUsd += e.costUsd, totalUnpricedTokens += e.unpricedTokens || 0);
   let items = entries.map((e) => ({
     ...e,
     sharePct: totalTokens > 0 ? Math.round(e.totalTokens / totalTokens * 1e3) / 10 : 0,
@@ -30552,6 +30743,7 @@ function computeProjectUsageSummary(proj, opts = {}) {
     projectKey: proj.key,
     projectName: proj.name,
     usageMonitorInstalled: umInfo.available,
+    sqliteBacked: !!umInfo.sqliteAvailable,
     currency: umInfo.currency,
     currencySymbol: umInfo.currencySymbol,
     fxRate: umInfo.fxRate,
@@ -30560,8 +30752,11 @@ function computeProjectUsageSummary(proj, opts = {}) {
       cacheReadTokens: totalCacheReadTokens,
       outputTokens: totalOutputTokens,
       totalTokens,
+      subagentCount: totalSubagents,
       costUsd: umInfo.available ? Math.round(totalCostUsd * 1e4) / 1e4 : null,
       displayCost: umInfo.available ? Math.round(totalCostUsd * umInfo.fxRate * 1e4) / 1e4 : null,
+      unpricedTokens: totalUnpricedTokens,
+      hasUnpricedTokens: !!(umInfo.available && totalUnpricedTokens > 0),
       conversationCount: items.length
     },
     items
@@ -30579,45 +30774,112 @@ var IGNORE_DIRS = /* @__PURE__ */ new Set([
   "dist",
   "build",
   ".next",
+  ".nuxt",
   ".cache",
   "__pycache__",
   ".venv",
   "venv",
   "target",
-  "release"
+  "release",
+  "out",
+  ".idea",
+  ".vscode"
 ]), MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
-function collectProjectFiles(rootDir, maxFiles = 140, maxDepth = 4) {
-  let results = [];
-  if (!rootDir || !fs12.existsSync(rootDir)) return results;
+function collectProjectEntries(rootDir, { maxFiles = 120, maxDirs = 60, maxDepth = 4 } = {}) {
+  let files = [], dirs = [];
+  if (!rootDir || !fs12.existsSync(rootDir)) return { files, dirs };
   let walk = (dir, depth) => {
-    if (depth > maxDepth || results.length >= maxFiles) return;
+    if (depth > maxDepth || files.length >= maxFiles && dirs.length >= maxDirs) return;
     let entries;
     try {
       entries = fs12.readdirSync(dir, { withFileTypes: !0 });
     } catch {
       return;
     }
+    entries.sort((a, b) => a.isDirectory() !== b.isDirectory() ? a.isDirectory() ? -1 : 1 : a.name.localeCompare(b.name));
     for (let ent of entries) {
-      if (results.length >= maxFiles) break;
-      if (ent.name.startsWith(".") && ent.name !== ".env.example") continue;
+      if (files.length >= maxFiles && dirs.length >= maxDirs) break;
+      if (ent.name.startsWith(".") && ent.name !== ".env.example" && ent.name !== ".gemini") continue;
       let full = path11.join(dir, ent.name);
       if (ent.isDirectory()) {
         if (IGNORE_DIRS.has(ent.name)) continue;
-        walk(full, depth + 1);
-      } else if (ent.isFile()) {
         let rel = path11.relative(rootDir, full).replace(/\\/g, "/");
-        results.push({ name: ent.name, rel, path: full });
+        dirs.length < maxDirs && depth < 3 && ent.name !== ".gemini" && dirs.push({ name: `${ent.name}/`, rel: `${rel}/`, path: full }), walk(full, depth + 1);
+      } else if (ent.isFile()) {
+        if (files.length >= maxFiles || dir.endsWith(".gemini") || dir.includes(`${path11.sep}.gemini${path11.sep}`)) continue;
+        let rel = path11.relative(rootDir, full).replace(/\\/g, "/");
+        files.push({ name: ent.name, rel, path: full });
       }
     }
   };
-  return walk(rootDir, 0), results;
+  return walk(rootDir, 0), { files, dirs };
 }
-function readSkillHeader(skillMdPath) {
+function discoverRuleFiles(proj) {
+  let rules = [], seen = /* @__PURE__ */ new Set(), addRule = (filePath, label, rel) => {
+    if (!(!filePath || seen.has(filePath) || !fs12.existsSync(filePath))) {
+      try {
+        if (!fs12.statSync(filePath).isFile()) return;
+      } catch {
+        return;
+      }
+      seen.add(filePath), rules.push({ kind: "rule", label, rel, path: filePath });
+    }
+  };
+  addRule(
+    path11.join(proj.defaultDir, ".project-hub", "instructions.md"),
+    "instructions.md",
+    "\u9879\u76EE\u6307\u4EE4\u89C4\u8303"
+  );
+  let roots = proj.linkedDirs?.length ? proj.linkedDirs : [{ path: proj.defaultDir, label: path11.basename(proj.defaultDir), isDefault: !0 }];
+  for (let dirObj of roots) {
+    let base = dirObj.path, prefix = dirObj.isDefault ? "" : `${dirObj.label}/`;
+    addRule(path11.join(base, "AGENTS.md"), `${prefix}AGENTS.md`, "\u9879\u76EE Agent \u89C4\u5219"), addRule(path11.join(base, "GEMINI.md"), `${prefix}GEMINI.md`, "\u9879\u76EE Gemini \u89C4\u5219");
+    let rulesDir = path11.join(base, ".gemini", "rules");
+    if (fs12.existsSync(rulesDir))
+      try {
+        for (let ent of fs12.readdirSync(rulesDir, { withFileTypes: !0 }))
+          ent.isFile() && /\.(md|txt)$/i.test(ent.name) && addRule(path11.join(rulesDir, ent.name), ent.name, `${prefix}.gemini/rules/${ent.name}`);
+      } catch {
+      }
+  }
+  let globalRulesDir = path11.join(os6.homedir(), ".gemini", "config", "rules");
+  if (fs12.existsSync(globalRulesDir))
+    try {
+      for (let ent of fs12.readdirSync(globalRulesDir, { withFileTypes: !0 }))
+        ent.isFile() && /\.(md|txt)$/i.test(ent.name) && addRule(path11.join(globalRulesDir, ent.name), ent.name, `\u5168\u5C40\u89C4\u5219 \xB7 ${ent.name}`);
+    } catch {
+    }
+  return rules.slice(0, 20);
+}
+function discoverMcpServers() {
+  let servers = [], seen = /* @__PURE__ */ new Set(), addFromConfig = (cfgPath, sourceLabel) => {
+    let map2 = readJsonSafe(cfgPath, null)?.mcpServers;
+    if (!(!map2 || typeof map2 != "object"))
+      for (let [name, cfg] of Object.entries(map2))
+        !name || cfg?.disabled === !0 || seen.has(name) || (seen.add(name), servers.push({
+          kind: "mcp",
+          label: name,
+          rel: `MCP \u670D\u52A1\u5668 \xB7 ${sourceLabel}`,
+          serverName: name
+        }));
+  };
+  addFromConfig(path11.join(os6.homedir(), ".gemini", "config", "mcp_config.json"), "\u7528\u6237\u914D\u7F6E");
+  let pluginsDir = path11.join(os6.homedir(), ".gemini", "config", "plugins");
+  if (fs12.existsSync(pluginsDir))
+    try {
+      for (let ent of fs12.readdirSync(pluginsDir, { withFileTypes: !0 }))
+        ent.isDirectory() && addFromConfig(path11.join(pluginsDir, ent.name, "mcp_config.json"), `\u63D2\u4EF6 ${ent.name}`);
+    } catch {
+    }
+  return servers.slice(0, 25);
+}
+function readSkillHeader(skillMdPath, sourceTag) {
   try {
-    let raw = fs12.readFileSync(skillMdPath, "utf8").slice(0, 1200), nameMatch = raw.match(/^name:\s*(.+)$/m), descMatch = raw.match(/^description:\s*(?:>-?\s*\n\s*)?(.+)$/m), folderName = path11.basename(path11.dirname(skillMdPath));
+    let raw = fs12.readFileSync(skillMdPath, "utf8").slice(0, 1400), nameMatch = raw.match(/^name:\s*(.+)$/m), descMatch = raw.match(/^description:\s*(?:>-?\s*\n\s*)?(.+)$/m), folderName = path11.basename(path11.dirname(skillMdPath));
     return {
       name: nameMatch ? nameMatch[1].trim().replace(/^["']|["']$/g, "") : folderName,
       description: (descMatch ? descMatch[1].trim().replace(/^["']|["']$/g, "") : "\u6280\u80FD\u6307\u4EE4").slice(0, 90),
+      sourceTag,
       path: skillMdPath
     };
   } catch {
@@ -30625,41 +30887,111 @@ function readSkillHeader(skillMdPath) {
   }
 }
 function discoverInstalledSkills(projectDefaultDir) {
-  let seen = /* @__PURE__ */ new Set(), skills = [], addFromSkillsDir = (skillsDir) => {
+  let seen = /* @__PURE__ */ new Set(), skills = [], addFromSkillsDir = (skillsDir, sourceTag) => {
     if (!(!skillsDir || !fs12.existsSync(skillsDir)))
       try {
         for (let ent of fs12.readdirSync(skillsDir, { withFileTypes: !0 })) {
           if (!ent.isDirectory()) continue;
           let md = path11.join(skillsDir, ent.name, "SKILL.md");
           if (!fs12.existsSync(md)) continue;
-          let info = readSkillHeader(md);
+          let info = readSkillHeader(md, sourceTag);
           !info || seen.has(info.name) || (seen.add(info.name), skills.push(info));
         }
       } catch {
       }
   };
-  projectDefaultDir && addFromSkillsDir(path11.join(projectDefaultDir, ".gemini", "skills")), addFromSkillsDir(path11.join(os6.homedir(), ".gemini", "config", "skills"));
+  projectDefaultDir && addFromSkillsDir(path11.join(projectDefaultDir, ".gemini", "skills"), "\u5DE5\u4F5C\u533A\u6280\u80FD"), addFromSkillsDir(path11.join(os6.homedir(), ".gemini", "config", "skills"), "\u7528\u6237\u6280\u80FD");
   let pluginsDir = path11.join(os6.homedir(), ".gemini", "config", "plugins");
   if (fs12.existsSync(pluginsDir))
     try {
       for (let ent of fs12.readdirSync(pluginsDir, { withFileTypes: !0 }))
-        ent.isDirectory() && addFromSkillsDir(path11.join(pluginsDir, ent.name, "skills"));
+        ent.isDirectory() && addFromSkillsDir(path11.join(pluginsDir, ent.name, "skills"), `\u63D2\u4EF6 ${ent.name}`);
     } catch {
     }
-  return skills.slice(0, 30);
+  let builtinSkillsDir = path11.join(os6.homedir(), ".gemini", "antigravity", "builtin", "skills");
+  if (fs12.existsSync(builtinSkillsDir))
+    try {
+      for (let ent of fs12.readdirSync(builtinSkillsDir, { withFileTypes: !0 })) {
+        if (!ent.isDirectory() || ent.name === "swarm_monitor" || ent.name === "swarm_pane") continue;
+        let md = path11.join(builtinSkillsDir, ent.name, "SKILL.md");
+        if (!fs12.existsSync(md)) continue;
+        let info = readSkillHeader(md, "\u5185\u7F6E\u6280\u80FD");
+        !info || seen.has(info.name) || (seen.add(info.name), skills.push(info));
+      }
+    } catch {
+    }
+  return skills.slice(0, 40);
 }
 var BUILTIN_PANEL_COMMANDS = [
   {
     cmd: "/plan",
     label: "/plan",
     kind: "prompt",
+    category: "Antigravity",
     description: "\u5148\u7ED9\u51FA\u5206\u6B65\u5B9E\u65BD\u65B9\u6848\u5F85\u786E\u8BA4\uFF0C\u6682\u4E0D\u76F4\u63A5\u6539\u52A8\u4EE3\u7801",
-    template: "\u8BF7\u5148\u5206\u6790\u9700\u6C42\u5E76\u8F93\u51FA\u6E05\u6670\u7684\u5206\u6B65\u5B9E\u65BD\u65B9\u6848\uFF08\u542B\u4FEE\u6539\u6587\u4EF6\u4E0E\u98CE\u9669\u70B9\uFF09\uFF0C\u7B49\u6211\u786E\u8BA4\u540E\u518D\u52A8\u624B\u4FEE\u6539\u4EE3\u7801\uFF1A"
+    template: "\u8BF7\u5148\u5206\u6790\u9700\u6C42\u5E76\u8F93\u51FA\u6E05\u6670\u7684\u5206\u6B65\u5B9E\u65BD\u65B9\u6848\uFF08\u542B\u6D89\u53CA\u6587\u4EF6\u3001\u6838\u5FC3\u8BBE\u8BA1\u4E0E\u98CE\u9669\u70B9\uFF09\uFF0C\u7B49\u6211\u786E\u8BA4\u540E\u518D\u52A8\u624B\u4FEE\u6539\u4EE3\u7801\uFF1A"
+  },
+  {
+    cmd: "/grill-me",
+    label: "/grill-me",
+    kind: "prompt",
+    category: "Antigravity",
+    description: "\u5148\u5C31\u5173\u952E\u8BBE\u8BA1\u51B3\u7B56\u4E0E\u8FB9\u754C\u6761\u4EF6\u5411\u6211\u8FFD\u95EE\u5BF9\u9F50\uFF0C\u518D\u6267\u884C",
+    template: "\u5728\u5F00\u59CB\u5B9E\u73B0\u4E4B\u524D\uFF0C\u8BF7\u50CF\u8D44\u6DF1\u67B6\u6784\u5E08\u4E00\u6837\u9010\u9879\u5411\u6211\u8FFD\u95EE\u5173\u952E\u8BBE\u8BA1\u51B3\u7B56\u3001\u8FB9\u754C\u6761\u4EF6\u4E0E\u53D6\u820D\u70B9\uFF0C\u7B49\u6211\u4EEC\u5168\u90E8\u5BF9\u9F50\u540E\u518D\u52A8\u624B\uFF1A"
+  },
+  {
+    cmd: "/boost",
+    label: "/boost",
+    kind: "prompt",
+    category: "Antigravity",
+    description: "\u542F\u7528\u6DF1\u5EA6\u601D\u8003\u3001\u591A\u89C6\u89D2\u65B9\u6848\u6743\u8861\u4E0E\u4E25\u683C\u9A8C\u8BC1\u6A21\u5F0F",
+    template: "\u8BF7\u542F\u7528\u6DF1\u5EA6\u601D\u8003\u4E0E\u4E25\u683C\u9A8C\u8BC1\u6A21\u5F0F\u5904\u7406\u4EE5\u4E0B\u590D\u6742\u4EFB\u52A1\uFF1A\u5148\u591A\u89D2\u5EA6\u8BC4\u4F30\u6280\u672F\u65B9\u6848\u4E0E\u6F5C\u5728\u98CE\u9669\uFF0C\u5B9E\u73B0\u540E\u52A1\u5FC5\u6267\u884C\u5B8C\u6574\u9A8C\u8BC1\u4E0E\u8FB9\u754C\u81EA\u67E5\uFF1A"
+  },
+  {
+    cmd: "/goal",
+    label: "/goal",
+    kind: "prompt",
+    category: "Antigravity",
+    description: "\u76EE\u6807\u95ED\u73AF\u6A21\u5F0F\uFF1A\u6301\u7EED\u63A8\u8FDB\u5E76\u5F7B\u5E95\u9A8C\u8BC1\uFF0C\u76F4\u81F3\u76EE\u6807\u5B8C\u5168\u8FBE\u6210",
+    template: "\u8BF7\u4EE5\u7AEF\u5230\u7AEF\u76EE\u6807\u95ED\u73AF\u6A21\u5F0F\u5F7B\u5E95\u5B8C\u6210\u4EE5\u4E0B\u4EFB\u52A1\uFF08\u4E0D\u8981\u534A\u9014\u505C\u6B62\uFF0C\u9047\u5230\u62A5\u9519\u81EA\u884C\u6392\u67E5\u4FEE\u590D\uFF0C\u76F4\u81F3\u5168\u90E8\u9A8C\u6536\u6807\u51C6\u901A\u8FC7\uFF09\uFF1A"
+  },
+  {
+    cmd: "/learn",
+    label: "/learn",
+    kind: "prompt",
+    category: "Antigravity",
+    description: "\u603B\u7ED3\u672C\u8F6E\u7EA0\u504F\u7ECF\u9A8C\u4E0E\u6700\u4F73\u5B9E\u8DF5\uFF0C\u5E76\u6C89\u6DC0\u5230\u9879\u76EE\u8BB0\u5FC6\u6216\u89C4\u5219\u4E2D",
+    template: "\u8BF7\u603B\u7ED3\u521A\u624D\u6211\u4EEC\u89E3\u51B3\u590D\u6742\u95EE\u9898/\u7EA0\u504F\u7684\u5173\u952E\u7ECF\u9A8C\u4E0E\u907F\u5751\u89C4\u8303\uFF0C\u5E76\u901A\u8FC7 hub_memory_write \u6C89\u6DC0\u5230\u672C\u9879\u76EE\u7684 memory/topics/ \u4E13\u9898\u8BB0\u5FC6\u4E0E MEMORY.md \u7D22\u5F15\u4E2D\uFF1A"
+  },
+  {
+    cmd: "/browser",
+    label: "/browser",
+    kind: "prompt",
+    category: "Antigravity",
+    description: "\u59D4\u6D3E\u6D4F\u89C8\u5668\u5B50\u4EE3\u7406\u8BBF\u95EE\u7F51\u9875\u6216\u4EA4\u4E92\u5F0F\u9A8C\u8BC1\u524D\u7AEF\u9875\u9762",
+    template: "\u8BF7\u4F7F\u7528\u5185\u7F6E\u6D4F\u89C8\u5668\u5B50\u4EE3\u7406\uFF08browser subagent\uFF09\u6253\u5F00\u5E76\u5B9E\u9645\u64CD\u4F5C/\u9A8C\u8BC1\u4EE5\u4E0B\u7F51\u9875\u6216\u672C\u5730\u524D\u7AEF\u754C\u9762\uFF1A"
+  },
+  {
+    cmd: "/teamwork",
+    label: "/teamwork",
+    kind: "prompt",
+    category: "Antigravity",
+    description: "\u62C6\u5206\u5E76\u884C\u5B50\u4EFB\u52A1\u5E76\u8C03\u7528\u591A\u4E2A\u5B50\u4EE3\u7406\u534F\u540C\u5B8C\u6210",
+    template: "\u8BF7\u5C06\u4EE5\u4E0B\u4EFB\u52A1\u5408\u7406\u62C6\u5206\u4E3A\u591A\u4E2A\u72EC\u7ACB\u7684\u5E76\u884C\u5B50\u4EFB\u52A1\uFF0C\u59D4\u6D3E\u5B50\u4EE3\u7406\u534F\u540C\u5B8C\u6210\u5E76\u6700\u7EC8\u6C47\u603B\u6821\u9A8C\uFF1A"
+  },
+  {
+    cmd: "/schedule",
+    label: "/schedule",
+    kind: "prompt",
+    category: "Antigravity",
+    description: "\u4E3A\u5F53\u524D\u4EFB\u52A1\u8BBE\u8BA1\u5B9A\u65F6\u5DE1\u67E5\u4F8B\u7A0B\u6216\u5468\u671F\u63D0\u9192",
+    template: "\u8BF7\u4E3A\u4EE5\u4E0B\u9700\u6C42\u8BBE\u8BA1\u5B9A\u65F6\u6267\u884C\u65B9\u6848\uFF08\u53EF\u901A\u8FC7 Project Hub \u7684 hub_routine_upsert \u6216 schedule \u5DE5\u5177\u914D\u7F6E\uFF09\uFF1A"
   },
   {
     cmd: "/summary",
     label: "/summary",
     kind: "prompt",
+    category: "Project Hub",
     description: "\u603B\u7ED3\u5F53\u524D\u8BA8\u8BBA\u4E32\u5168\u90E8\u7ED3\u8BBA\u5E76\u9644 [HUB_SUMMARY] \u6C47\u62A5\u534F\u8C03\u8005",
     template: "\u8BF7\u603B\u7ED3\u672C\u8BA8\u8BBA\u4E32\u76EE\u524D\u7684\u6240\u6709\u8FDB\u5C55\u3001\u4FEE\u6539\u6587\u4EF6\u3001\u6D4B\u8BD5\u7ED3\u679C\u4E0E\u9057\u7559\u9879\uFF0C\u5E76\u5728\u672B\u5C3E\u9644\u4E0A\u4E00\u884C [HUB_SUMMARY: ...] \u4EE5\u4FBF\u6C47\u62A5\u7ED9\u9879\u76EE\u534F\u8C03\u8005\u3002"
   },
@@ -30667,6 +30999,7 @@ var BUILTIN_PANEL_COMMANDS = [
     cmd: "/memory",
     label: "/memory",
     kind: "prompt",
+    category: "Project Hub",
     description: "\u5C06\u672C\u8BA8\u8BBA\u4E32\u7684\u5173\u952E\u67B6\u6784\u51B3\u7B56\u6C89\u6DC0\u5230\u9879\u76EE\u53CC\u5C42\u5171\u4EAB\u8BB0\u5FC6",
     template: "\u8BF7\u8C03\u7528 hub_memory_write \u5C06\u672C\u8BA8\u8BBA\u4E32\u7684\u5173\u952E\u7ED3\u8BBA\u4E0E\u8E29\u5751\u660E\u7EC6\u5199\u5165 memory/topics/ \u4E13\u9898\u6587\u4EF6\uFF0C\u5E76\u5728 MEMORY.md \u7559\u4E00\u884C\u7CBE\u70BC\u7D22\u5F15\u3002"
   },
@@ -30674,46 +31007,65 @@ var BUILTIN_PANEL_COMMANDS = [
     cmd: "/review",
     label: "/review",
     kind: "prompt",
-    description: "\u81EA\u67E5\u672C\u8F6E\u4FEE\u6539\u7684\u8FB9\u754C\u60C5\u51B5\u3001\u56DE\u5F52\u98CE\u9669\u4E0E\u5355\u6D4B\u8986\u76D6",
+    category: "Project Hub",
+    description: "\u4E25\u683C\u4EE3\u7801\u5BA1\u67E5\u672C\u8F6E\u6539\u52A8\u7684\u8FB9\u754C\u60C5\u51B5\u3001\u56DE\u5F52\u98CE\u9669\u4E0E\u6D4B\u8BD5\u8986\u76D6",
     template: "\u8BF7\u4E25\u683C\u4EE3\u7801\u5BA1\u67E5\u672C\u8BA8\u8BBA\u4E32\u4E2D\u6D89\u53CA\u7684\u6240\u6709\u6539\u52A8\uFF0C\u91CD\u70B9\u68C0\u67E5\u8FB9\u754C\u6761\u4EF6\u3001\u9519\u8BEF\u5904\u7406\u3001\u5E76\u53D1\u5B89\u5168\u4E0E\u5355\u5143\u6D4B\u8BD5\u8986\u76D6\uFF0C\u5E76\u6C47\u62A5\u53D1\u73B0\u7684\u95EE\u9898\u3002"
   },
   {
     cmd: "/compact",
     label: "/compact",
     kind: "native_only",
-    description: "\u539F\u751F\u754C\u9762\u4E13\u5C5E\u6307\u4EE4\uFF08\u9700\u5728 Antigravity \u539F\u751F\u804A\u5929\u6846\u8F93\u5165\uFF09",
+    category: "\u539F\u751F\u4E13\u5C5E",
+    description: "\u538B\u7F29\u4E0A\u4E0B\u6587\u7A97\u53E3\uFF08\u9700\u5728 Antigravity \u539F\u751F\u804A\u5929\u6846\u8F93\u5165\uFF09",
     template: ""
   },
   {
     cmd: "/swarm",
     label: "/swarm",
     kind: "native_only",
-    description: "\u539F\u751F\u754C\u9762\u4E13\u5C5E\u6307\u4EE4\uFF08\u9700\u5728 Antigravity \u539F\u751F\u804A\u5929\u6846\u8F93\u5165\uFF09",
+    category: "\u539F\u751F\u4E13\u5C5E",
+    description: "\u542F\u52A8\u539F\u751F Swarm \u534F\u4F5C\u9762\u677F\uFF08\u9700\u5728 Antigravity \u539F\u751F\u804A\u5929\u6846\u8F93\u5165\uFF09",
     template: ""
   }
 ];
 function getThreadComposerCompletions(proj) {
-  let pinned = readPinnedFiles(proj.defaultDir) || [], files = [], seenPaths = /* @__PURE__ */ new Set();
+  let pinned = readPinnedFiles(proj.defaultDir) || [], pinnedMentions = [], rootFolders = [], subFolders = [], files = [], seenPaths = /* @__PURE__ */ new Set();
   for (let p of pinned)
-    !p?.path || seenPaths.has(p.path) || (seenPaths.add(p.path), files.push({
+    !p?.path || seenPaths.has(p.path) || (seenPaths.add(p.path), pinnedMentions.push({
       kind: p.isDir ? "dir" : "file",
       pinned: !0,
-      label: p.label || path11.basename(p.path),
-      rel: p.label || path11.basename(p.path),
+      label: p.isDir ? `${String(p.label || path11.basename(p.path)).replace(/\/+$/, "")}/` : p.label || path11.basename(p.path),
+      rel: p.isDir ? `\u7F6E\u9876\u6587\u4EF6\u5939 \xB7 ${p.path}` : p.label || path11.basename(p.path),
       path: p.path
     }));
-  for (let dirObj of proj.linkedDirs || [{ path: proj.defaultDir, label: path11.basename(proj.defaultDir) }]) {
-    let dirFiles = collectProjectFiles(dirObj.path, 120, 4);
-    for (let f of dirFiles)
-      if (!seenPaths.has(f.path) && (seenPaths.add(f.path), files.push({
+  let dirRoots = proj.linkedDirs?.length ? proj.linkedDirs : [{ path: proj.defaultDir, label: path11.basename(proj.defaultDir), isDefault: !0 }];
+  for (let dirObj of dirRoots) {
+    if (!dirObj?.path || !fs12.existsSync(dirObj.path)) continue;
+    let baseLabel = dirObj.label || path11.basename(dirObj.path) || dirObj.path;
+    seenPaths.has(dirObj.path) || (seenPaths.add(dirObj.path), rootFolders.push({
+      kind: "dir",
+      pinned: !1,
+      label: `${baseLabel}/`,
+      rel: dirObj.isDefault ? `\u9879\u76EE\u6839\u76EE\u5F55 \xB7 ${dirObj.path}` : `\u5173\u8054\u76EE\u5F55 \xB7 ${dirObj.path}`,
+      path: dirObj.path
+    }));
+    let collected = collectProjectEntries(dirObj.path, { maxFiles: 120, maxDirs: 60, maxDepth: 4 });
+    for (let d of collected.dirs)
+      seenPaths.has(d.path) || subFolders.length >= 70 || (seenPaths.add(d.path), subFolders.push({
+        kind: "dir",
+        pinned: !1,
+        label: dirObj.isDefault ? d.rel : `${baseLabel}/${d.rel}`,
+        rel: `\u6587\u4EF6\u5939 \xB7 ${d.path}`,
+        path: d.path
+      }));
+    for (let f of collected.files)
+      seenPaths.has(f.path) || files.length >= 160 || (seenPaths.add(f.path), files.push({
         kind: "file",
         pinned: !1,
         label: f.name,
-        rel: dirObj.isDefault ? f.rel : `${dirObj.label}/${f.rel}`,
+        rel: dirObj.isDefault ? f.rel : `${baseLabel}/${f.rel}`,
         path: f.path
-      }), files.length >= 160))
-        break;
-    if (files.length >= 160) break;
+      }));
   }
   let mem = getMemoryStatus(proj.defaultDir), topics = [
     {
@@ -30728,21 +31080,32 @@ function getThreadComposerCompletions(proj) {
       rel: t.preview || "\u4E13\u9898\u8BB0\u5FC6",
       path: path11.join(proj.defaultDir, ".project-hub", "memory", "topics", t.filename)
     }))
-  ], threads = listThreads(proj.defaultDir, { includeResolved: !0 }).filter((t) => t.conversationId).slice(0, 30).map((t) => ({
+  ], rules = discoverRuleFiles(proj), threads = [];
+  proj.coordinatorConversationId && threads.push({
     kind: "thread",
-    label: t.title,
-    rel: t.statusSummary || t.status,
-    conversationId: t.conversationId,
-    threadId: t.id
-  })), skills = discoverInstalledSkills(proj.defaultDir).map((s) => ({
+    label: "\u9879\u76EE\u534F\u8C03\u8005 (Coordinator)",
+    rel: "\u4E3B\u63A7\u5BF9\u8BDD",
+    conversationId: proj.coordinatorConversationId
+  });
+  for (let t of listThreads(proj.defaultDir, { includeResolved: !0 }))
+    if (t.conversationId && (threads.push({
+      kind: "thread",
+      label: t.title,
+      rel: t.statusSummary || t.status,
+      conversationId: t.conversationId,
+      threadId: t.id
+    }), threads.length >= 30))
+      break;
+  let mcpServers = discoverMcpServers(), builtinCmdNames = new Set(BUILTIN_PANEL_COMMANDS.map((c) => c.cmd.toLowerCase())), skills = discoverInstalledSkills(proj.defaultDir).filter((s) => !builtinCmdNames.has(`/${s.name}`.toLowerCase())).map((s) => ({
     cmd: `/${s.name}`,
     label: `/${s.name}`,
     kind: "skill",
-    description: `\u6280\u80FD \xB7 ${s.description}`,
+    category: s.sourceTag || "\u6280\u80FD",
+    description: `${s.sourceTag || "\u6280\u80FD"} \xB7 ${s.description}`,
     template: `\u8BF7\u5148\u4F7F\u7528 read_file \u9605\u8BFB\u6280\u80FD\u6587\u6863 \`${s.path}\` \u5E76\u4E25\u683C\u9075\u5FAA\u5176\u6307\u5F15\u5B8C\u6210\u4EE5\u4E0B\u4EFB\u52A1\uFF1A`
   }));
   return {
-    mentions: [...files, ...topics, ...threads],
+    mentions: [...pinnedMentions, ...rootFolders, ...subFolders, ...topics, ...rules, ...threads, ...files, ...mcpServers],
     slashCommands: [...BUILTIN_PANEL_COMMANDS, ...skills]
   };
 }
@@ -30766,8 +31129,113 @@ function stageThreadAttachment(defaultDir, { filename, base64Data }) {
   };
 }
 
+// src/core/os_picker.mjs
+import fs13 from "node:fs";
+import path12 from "node:path";
+import { execFile as execFile2 } from "node:child_process";
+var PICKER_TIMEOUT_MS = 18e4;
+function runExecFile(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    execFile2(
+      cmd,
+      args,
+      {
+        encoding: "utf8",
+        timeout: PICKER_TIMEOUT_MS,
+        windowsHide: !0,
+        ...opts
+      },
+      (err, stdout, stderr) => {
+        resolve({
+          ok: !err,
+          code: err ? err.code : 0,
+          stdout: String(stdout || "").trim(),
+          stderr: String(stderr || "").trim(),
+          error: err ? err.message : null
+        });
+      }
+    );
+  });
+}
+function normalizePickedPath(rawPath) {
+  let cleaned = String(rawPath || "").replace(/\r?\n/g, "").trim();
+  return cleaned ? cleaned.length > 1 && !/^[A-Za-z]:[\\/]$/.test(cleaned) ? cleaned.replace(/[\\/]+$/, "") : cleaned : "";
+}
+async function pickLocalFolder({ title = "\u9009\u62E9\u8981\u9644\u52A0\u7684\u6587\u4EF6\u5939", initialDir = "", pluginRoot: pluginRoot2 = "" } = {}) {
+  let safeTitle = String(title || "\u9009\u62E9\u6587\u4EF6\u5939").slice(0, 100), validInit = initialDir && fs13.existsSync(initialDir) ? initialDir : "";
+  if (process.platform === "win32") {
+    let psExe = path12.join(
+      process.env.SystemRoot || "C:\\Windows",
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe"
+    ), scriptPath = [
+      pluginRoot2 ? path12.join(pluginRoot2, "src", "sidecar", "pick_folder.ps1") : "",
+      path12.resolve("src", "sidecar", "pick_folder.ps1")
+    ].filter(Boolean).find((p) => fs13.existsSync(p));
+    if (!scriptPath)
+      return { ok: !1, cancelled: !1, error: "\u672A\u627E\u5230 Windows \u6587\u4EF6\u5939\u9009\u62E9\u5668\u811A\u672C pick_folder.ps1" };
+    let args = [
+      "-NoProfile",
+      "-NonInteractive",
+      "-STA",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      scriptPath,
+      "-Title",
+      safeTitle
+    ];
+    validInit && args.push("-InitialDir", validInit);
+    let res2 = await runExecFile(psExe, args), picked2 = normalizePickedPath(res2.stdout);
+    return picked2 ? {
+      ok: !0,
+      cancelled: !1,
+      path: picked2,
+      label: `${path12.basename(picked2) || picked2}/`
+    } : { ok: !0, cancelled: !0, path: "", label: "" };
+  }
+  if (process.platform === "darwin") {
+    let appleScript = [
+      "on run argv",
+      "  set pTitle to item 1 of argv",
+      "  set initPath to item 2 of argv",
+      "  try",
+      '    if initPath is not "" then',
+      "      set chosen to choose folder with prompt pTitle default location (POSIX file initPath)",
+      "    else",
+      "      set chosen to choose folder with prompt pTitle",
+      "    end if",
+      "    return POSIX path of chosen",
+      "  on error number -128",
+      '    return ""',
+      "  end try",
+      "end run"
+    ].join(`
+`), res2 = await runExecFile("/usr/bin/osascript", ["-e", appleScript, "--", safeTitle, validInit]), picked2 = normalizePickedPath(res2.stdout);
+    return picked2 ? {
+      ok: !0,
+      cancelled: !1,
+      path: picked2,
+      label: `${path12.basename(picked2) || picked2}/`
+    } : { ok: !0, cancelled: !0, path: "", label: "" };
+  }
+  let zenArgs = ["--file-selection", "--directory", `--title=${safeTitle}`];
+  validInit && zenArgs.push(`--filename=${validInit.replace(/\/?$/, "/")}`);
+  let res = await runExecFile("zenity", zenArgs);
+  !res.ok && /ENOENT/i.test(String(res.error || "")) && (res = await runExecFile("kdialog", ["--getexistingdirectory", validInit || ".", "--title", safeTitle]));
+  let picked = normalizePickedPath(res.stdout);
+  return picked ? {
+    ok: !0,
+    cancelled: !1,
+    path: picked,
+    label: `${path12.basename(picked) || picked}/`
+  } : { ok: !0, cancelled: !0, path: "", label: "" };
+}
+
 // src/server/index.mjs
-var __dirname2 = path12.dirname(fileURLToPath2(import.meta.url)), pluginRoot = fs13.existsSync(path12.join(__dirname2, "app.html")) ? path12.resolve(__dirname2, "..") : path12.resolve(__dirname2, "..", ".."), globalDataDir = resolveGlobalDataDir(), uiPrefsPath = path12.join(globalDataDir, "ui-prefs.json");
+var __dirname2 = path13.dirname(fileURLToPath2(import.meta.url)), pluginRoot = fs14.existsSync(path13.join(__dirname2, "app.html")) ? path13.resolve(__dirname2, "..") : path13.resolve(__dirname2, "..", ".."), globalDataDir = resolveGlobalDataDir(), uiPrefsPath = path13.join(globalDataDir, "ui-prefs.json");
 function loadUiPrefs() {
   return {
     railCollapsed: !!readJsonSafe(uiPrefsPath, null)?.railCollapsed
@@ -30779,7 +31247,7 @@ function saveUiPrefs(patch = {}) {
 }
 var APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.3.0"
+  version: "1.3.1"
 });
 function okJson(summaryText, structured) {
   return {
@@ -30807,7 +31275,7 @@ function errText(message) {
   };
 }
 async function detectCurrentNativeSession() {
-  let sess = readJsonSafe(path12.join(globalDataDir, "last-active-session.json"), null);
+  let sess = readJsonSafe(path13.join(globalDataDir, "last-active-session.json"), null);
   if (!sess?.conversationId) return null;
   let antigravityProjectId = null, convTitle = "";
   if (isConversationApiAvailable(globalDataDir))
@@ -30823,7 +31291,7 @@ async function detectCurrentNativeSession() {
     convTitle,
     defaultDir,
     linkedDirs,
-    suggestedName: defaultDir ? path12.basename(defaultDir) : convTitle || "\u65B0\u534F\u8C03\u8005\u9879\u76EE",
+    suggestedName: defaultDir ? path13.basename(defaultDir) : convTitle || "\u65B0\u534F\u8C03\u8005\u9879\u76EE",
     updatedAt: sess.updatedAt
   };
 }
@@ -30902,6 +31370,9 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
         displayCost: u.totals.displayCost,
         currencySymbol: u.currencySymbol,
         usageMonitorInstalled: u.usageMonitorInstalled,
+        sqliteBacked: !!u.sqliteBacked,
+        subagentCount: u.totals.subagentCount || 0,
+        hasUnpricedTokens: !!u.totals.hasUnpricedTokens,
         conversationCount: u.totals.conversationCount
       };
     } catch {
@@ -30919,7 +31390,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }
   return {
-    version: "1.3.0",
+    version: "1.3.1",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -30950,7 +31421,7 @@ ${instr.content.trim()}` : "",
     mem.index.content.trim() ? `---
 ### \u9879\u76EE\u5171\u4EAB\u8BB0\u5FC6 (MEMORY.md)
 ${mem.index.content.trim()}` : "",
-    mem.topics.length > 0 ? `### \u53EF\u6309\u9700\u8BFB\u53D6\u7684\u4E13\u9898\u8BB0\u5FC6 (${path12.join(proj.defaultDir, ".project-hub", "memory", "topics")})
+    mem.topics.length > 0 ? `### \u53EF\u6309\u9700\u8BFB\u53D6\u7684\u4E13\u9898\u8BB0\u5FC6 (${path13.join(proj.defaultDir, ".project-hub", "memory", "topics")})
 ` + mem.topics.map((t) => `- ${t.filename}: ${t.preview}`).join(`
 `) : "",
     `---
@@ -31016,7 +31487,7 @@ server.registerResource(
     }
   },
   async () => {
-    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path12.join(pluginRoot, "dist", "app.html"), html = fs13.existsSync(htmlPath) ? fs13.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${htmlPath}</p></body></html>`;
+    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path13.join(pluginRoot, "dist", "app.html"), html = fs14.existsSync(htmlPath) ? fs14.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${htmlPath}</p></body></html>`;
     return {
       contents: [
         {
@@ -31102,9 +31573,9 @@ server.registerTool(
     }
   },
   async ({ timeoutMs = 5e3 }) => {
-    let { id } = enqueueEvent({ type: "ping_daemon" }, globalDataDir), q = getQueuePaths(globalDataDir), donePath = path12.join(q.done, `${id}.json`), failPath = path12.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
+    let { id } = enqueueEvent({ type: "ping_daemon" }, globalDataDir), q = getQueuePaths(globalDataDir), donePath = path13.join(q.done, `${id}.json`), failPath = path13.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
     for (; Date.now() < deadline; ) {
-      if (fs13.existsSync(donePath)) {
+      if (fs14.existsSync(donePath)) {
         let res = readJsonSafe(donePath, {});
         return okJson(`hub-daemon responded to ping ${id}.`, {
           ok: !0,
@@ -31113,7 +31584,7 @@ server.registerTool(
           daemon: readDaemonStatus(globalDataDir)
         });
       }
-      if (fs13.existsSync(failPath)) {
+      if (fs14.existsSync(failPath)) {
         let res = readJsonSafe(failPath, {});
         return errText(`hub-daemon failed ping ${id}: ${JSON.stringify(res.result)}`);
       }
@@ -31146,7 +31617,7 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside a native Antigravity Project or pass defaultDir explicitly."
         );
       let res = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path12.basename(targetDir),
+        name: name || detected?.suggestedName || path13.basename(targetDir),
         defaultDir: targetDir,
         linkedDirs: detected?.linkedDirs || [],
         antigravityProjectId: detected?.antigravityProjectId || null,
@@ -31193,7 +31664,7 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside the existing Antigravity project or pass defaultDir explicitly."
         );
       let attached = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path12.basename(targetDir),
+        name: name || detected?.suggestedName || path13.basename(targetDir),
         defaultDir: targetDir,
         linkedDirs: detected?.linkedDirs || [],
         antigravityProjectId: detected?.antigravityProjectId || null,
@@ -31892,7 +32363,7 @@ server.registerTool(
   },
   async ({ action }) => {
     if (action === "status") {
-      let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path12.join(globalDataDir, "overlay-state.json"), null);
+      let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path13.join(globalDataDir, "overlay-state.json"), null);
       return okJson("Taskbar tray status", { overlayPrefs: daemon.status?.overlayPrefs, state });
     }
     let { id } = enqueueEvent({ type: "overlay_control", action }, globalDataDir);
@@ -32530,7 +33001,8 @@ server.registerTool(
       attachments: external_exports.array(
         external_exports.object({
           label: external_exports.string().min(1).max(200),
-          path: external_exports.string().min(1).max(1e3)
+          path: external_exports.string().min(1).max(1e3),
+          isDir: external_exports.boolean().optional()
         })
       ).max(10).optional()
     },
@@ -32554,10 +33026,20 @@ server.registerTool(
         statusSummary: "\u5DF2\u53D1\u9001\u8FFD\u95EE\uFF0C\u6B63\u5728\u5904\u7406\u2026",
         waitingReason: "",
         unread: !1
-      }), attachBlock = Array.isArray(attachments) && attachments.length > 0 ? `
+      }), attachedDirs = Array.isArray(attachments) ? attachments.filter((a) => a.isDir) : [], attachedFiles = Array.isArray(attachments) ? attachments.filter((a) => !a.isDir) : [], attachParts = [];
+      attachedDirs.length > 0 && attachParts.push(
+        `[\u5F15\u7528\u6587\u4EF6\u5939\uFF08\u8BF7\u7528 list_dir / find_by_name \u67E5\u770B\uFF09]
+${attachedDirs.map((a) => `- ${a.label}: ${a.path}`).join(`
+`)}`
+      ), attachedFiles.length > 0 && attachParts.push(
+        `[\u9644\u52A0/\u63D0\u53CA\u6587\u4EF6\uFF08\u8BF7\u7528 read_file \u67E5\u770B\uFF09]
+${attachedFiles.map((a) => `- ${a.label}: ${a.path}`).join(`
+`)}`
+      );
+      let attachBlock = attachParts.length > 0 ? `
 
-[\u9644\u52A0/\u63D0\u53CA\u6587\u4EF6\uFF08\u8BF7\u7528 read_file \u67E5\u770B\uFF09]
-${attachments.map((a) => `- ${a.label}: ${a.path}`).join(`
+${attachParts.join(`
+
 `)}` : "", { id } = enqueueEvent(
         {
           type: "send_thread_message",
@@ -32647,6 +33129,36 @@ server.registerTool(
   }
 );
 server.registerTool(
+  "app_pick_local_folder",
+  {
+    title: "App Pick Arbitrary Local Folder via OS Dialog",
+    description: "Open the native OS folder picker (Windows Explorer IFileOpenDialog / macOS Finder choose folder / Linux zenity) so the user can select any directory on their computer to attach to a thread or link to a project.",
+    inputSchema: {
+      projectKey: external_exports.string().optional(),
+      title: external_exports.string().max(120).optional(),
+      initialDir: external_exports.string().max(1e3).optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, title, initialDir } = {}) => {
+    try {
+      let initPath = initialDir || "";
+      if (!initPath && projectKey) {
+        let proj = getProject(projectKey, globalDataDir);
+        proj?.defaultDir && (initPath = proj.defaultDir);
+      }
+      let res = await pickLocalFolder({
+        title: title || "\u9009\u62E9\u8981\u9644\u52A0\u7684\u6587\u4EF6\u5939",
+        initialDir: initPath,
+        pluginRoot
+      });
+      return appOk(res);
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
   "app_set_ui_prefs",
   {
     title: "App Save UI Preferences",
@@ -32700,4 +33212,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.3.0 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.3.1 ready (globalDataDir=${globalDataDir})`);

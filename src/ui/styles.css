@@ -1220,12 +1220,14 @@ textarea { resize: vertical; line-height: 1.5; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 5px 6px;
 }
 .tv-tool-btns {
   display: flex;
   align-items: center;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 3px;
 }
 .tv-ac-menu {
   position: absolute;

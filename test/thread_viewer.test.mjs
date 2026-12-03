@@ -5,9 +5,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { DatabaseSync } from "node:sqlite";
 import { readThreadTranscript } from "../src/core/transcript.mjs";
 import { computeProjectUsageSummary } from "../src/core/usage.mjs";
-import { stageThreadAttachment } from "../src/core/composer.mjs";
+import { getThreadComposerCompletions, stageThreadAttachment } from "../src/core/composer.mjs";
 import { readDaemonStatus } from "../src/core/queue.mjs";
 import { deleteConversation, getConversation } from "../src/core/conversation_client.mjs";
 import { unregisterProject } from "../src/core/registry.mjs";
@@ -176,6 +177,165 @@ fs.rmSync(tmpBrain, { recursive: true, force: true });
 console.log("  PASS: transcript parser unit tests (clean prompt unwrap, full-line hydrate, tool grouping, panel followup, ask_question, error)");
 
 // ============================================================================
+// 1b. Pure Unit Tests for Issue #4 (Usage SQLite Lineage Rollup + CHECKPOINT
+//     + Missing-Model Warning + Fallback Subagent Recursion) & Upgraded @ / Composer
+// ============================================================================
+console.log("[1b/2] Running unit tests for Issue #4 usage alignment & upgraded @ / composer...");
+{
+  const uTmp = fs.mkdtempSync(path.join(os.tmpdir(), "ph-usage-issue4-"));
+  const uProjDir = path.join(uTmp, "proj");
+  const uBrain = path.join(uTmp, "brain");
+  const uUmData = path.join(uTmp, "um-data");
+  const uUmPlugin = path.join(uTmp, "um-plugin");
+  fs.mkdirSync(path.join(uProjDir, ".project-hub", "memory", "topics"), { recursive: true });
+  fs.mkdirSync(path.join(uProjDir, "src", "core"), { recursive: true });
+  fs.writeFileSync(path.join(uProjDir, "AGENTS.md"), "# Project Rules\n", "utf8");
+  fs.writeFileSync(path.join(uProjDir, "src", "core", "engine.mjs"), "export const x = 1;\n", "utf8");
+  fs.mkdirSync(uUmData, { recursive: true });
+  fs.mkdirSync(uUmPlugin, { recursive: true });
+
+  // Synthetic pricing catalog matching usage-monitor schema (remote_pricing_cache.json directly inside panel/data/)
+  fs.writeFileSync(
+    path.join(uUmData, "remote_pricing_cache.json"),
+    JSON.stringify({
+      catalogVersion: "test-1.0",
+      pricing: {
+        "gemini-4-neon-xhigh": {
+          input: 2.0,
+          cache: 0.2,
+          output: 12.0,
+          imageOutput: 40.0
+        }
+      },
+      placeholders: {
+        MODEL_PLACEHOLDER_M535: { modelId: "gemini-4-neon-xhigh" }
+      }
+    }),
+    "utf8"
+  );
+  fs.writeFileSync(path.join(uUmData, "settings.json"), JSON.stringify({ displayCurrency: "USD" }), "utf8");
+
+  const rootCid = "11111111-1111-4111-8111-111111111111";
+  const subCid = "22222222-2222-4222-8222-222222222222";
+  const nestedCid = "33333333-3333-4333-8333-333333333333";
+
+  // Build synthetic trajectory_store.sqlite directly inside umDataDir (panel/data/trajectory_store.sqlite)
+  const dbPath = path.join(uUmData, "trajectory_store.sqlite");
+  const sq = new DatabaseSync(dbPath);
+  sq.exec(`
+    CREATE TABLE conversations (
+      cascade_id TEXT PRIMARY KEY,
+      lower_id TEXT,
+      step_count INTEGER,
+      meta_json TEXT
+    );
+    CREATE TABLE steps (
+      cascade_id TEXT,
+      pos INTEGER,
+      accounting_json TEXT,
+      detail_json TEXT
+    );
+  `);
+  const insConv = sq.prepare("INSERT INTO conversations (cascade_id, lower_id, step_count, meta_json) VALUES (?, ?, ?, ?)");
+  const insStep = sq.prepare("INSERT INTO steps (cascade_id, pos, accounting_json, detail_json) VALUES (?, ?, ?, ?)");
+
+  insConv.run(rootCid, rootCid, 2, JSON.stringify({ title: "Root Thread", subagentRefs: [subCid] }));
+  insConv.run(subCid, subCid, 1, JSON.stringify({ parentConversationId: rootCid, rootConversationId: rootCid, subagentRefs: [nestedCid] }));
+  insConv.run(nestedCid, nestedCid, 1, JSON.stringify({ parentConversationId: subCid, rootConversationId: rootCid }));
+
+  // Root step 0 (normal planner: 1M input = $2.00, 1M cacheRead = $0.20, 0.1M output = $1.20 -> $3.40)
+  insStep.run(rootCid, 0, JSON.stringify([0, 1796000000000, 4, "MODEL_PLACEHOLDER_M535", "", 0, 0, 0, 0, 1000000, 1000000, 100000]), "{}");
+  // Subagent step 0 (500k input = $1.00, 0 cache, 0.1M output = $1.20 -> $2.20)
+  insStep.run(subCid, 0, JSON.stringify([0, 1796000001000, 4, "MODEL_PLACEHOLDER_M535", "", 0, 0, 0, 0, 500000, 0, 100000]), "{}");
+  // Nested subagent step 0 (image gen flag = 2|4 = 6: 0 input, 0 cache, 0.1M imageOutput @ $40/M = $4.00)
+  insStep.run(nestedCid, 0, JSON.stringify([0, 1796000002000, 6, "MODEL_PLACEHOLDER_M535", "", 0, 0, 0, 0, 0, 0, 100000]), "{}");
+  sq.close();
+
+  // Also write a live delta step (step_index=5 > maxStepIndex=0) in root transcript.jsonl (CHECKPOINT: 0.5M input = $1.00)
+  const rootLogDir = path.join(uBrain, rootCid, ".system_generated", "logs");
+  fs.mkdirSync(rootLogDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(rootLogDir, "transcript.jsonl"),
+    JSON.stringify({
+      step_index: 5,
+      type: "CHECKPOINT",
+      model: "gemini-4-neon-xhigh",
+      input_tokens: 500000,
+      cache_read_tokens: 0,
+      output_tokens: 0
+    }) + "\n",
+    "utf8"
+  );
+
+  // Test 1b-1: SQLite-backed computation aligns 100% with root + 2 nested subagents + imageGen + live delta CHECKPOINT ($3.40 + $2.20 + $4.00 + $1.00 = $10.60)
+  const sqlUsage = computeProjectUsageSummary(
+    { key: "u-test", name: "Usage Test", defaultDir: uProjDir, coordinatorConversationId: rootCid },
+    { brainRoot: uBrain, umDataDir: uUmData, umPluginDir: uUmPlugin }
+  );
+  assert.equal(sqlUsage.usageMonitorInstalled, true);
+  assert.equal(sqlUsage.sqliteBacked, true);
+  assert.equal(sqlUsage.totals.subagentCount, 2, `Expected 2 rolled-up subagents, got ${sqlUsage.totals.subagentCount}`);
+  assert.equal(sqlUsage.totals.totalTokens, 3300000);
+  assert.ok(Math.abs(sqlUsage.totals.costUsd - 10.6) < 1e-6, `Expected $10.60 exact SQLite cost, got ${sqlUsage.totals.costUsd}`);
+  assert.equal(sqlUsage.totals.hasUnpricedTokens, false);
+
+  // Test 1b-2: Fallback mode (no SQLite) -> CHECKPOINT + recursive subagent UUID discovery + missing-model hasUnpricedTokens!
+  const fbRootCid = "44444444-4444-4444-8444-444444444444";
+  const fbSubCid = "55555555-5555-4555-8555-555555555555";
+  const fbRootDir = path.join(uBrain, fbRootCid, ".system_generated", "logs");
+  const fbSubDir = path.join(uBrain, fbSubCid, ".system_generated", "logs");
+  fs.mkdirSync(fbRootDir, { recursive: true });
+  fs.mkdirSync(fbSubDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(fbRootDir, "transcript.jsonl"),
+    [
+      // Legacy step missing `model` -> must flag hasUnpricedTokens instead of silently billing $0
+      JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", input_tokens: 100000, cache_read_tokens: 0, output_tokens: 20000 }),
+      // Reference child subagent UUID
+      JSON.stringify({ step_index: 2, type: "TOOL_RESULT", content: `Subagent started conversationId=${fbSubCid}` }),
+      // CHECKPOINT step with model
+      JSON.stringify({ step_index: 3, type: "CHECKPOINT", model: "gemini-4-neon-xhigh", input_tokens: 500000, cache_read_tokens: 0, output_tokens: 0 })
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(fbSubDir, "transcript.jsonl"),
+    JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", model: "gemini-4-neon-xhigh", input_tokens: 500000, cache_read_tokens: 0, output_tokens: 0 }) + "\n",
+    "utf8"
+  );
+
+  // Remove sqlite so fallback path executes with pricing catalog still present
+  fs.unlinkSync(dbPath);
+  const fbUsage = computeProjectUsageSummary(
+    { key: "u-fb", name: "Fallback Test", defaultDir: uProjDir, coordinatorConversationId: fbRootCid },
+    { brainRoot: uBrain, umDataDir: uUmData, umPluginDir: uUmPlugin }
+  );
+  assert.equal(fbUsage.sqliteBacked, false);
+  assert.equal(fbUsage.totals.subagentCount, 1, "Fallback mode must recursively roll up child subagent transcript");
+  assert.equal(fbUsage.totals.totalTokens, 1120000);
+  assert.equal(fbUsage.totals.hasUnpricedTokens, true, "Missing-model step must set hasUnpricedTokens=true");
+  assert.equal(fbUsage.totals.unpricedTokens, 120000);
+  assert.ok(Math.abs(fbUsage.totals.costUsd - 2.0) < 1e-6, `Expected $2.00 priced steps (CHECKPOINT + child subagent), got ${fbUsage.totals.costUsd}`);
+
+  // Test 1b-3: Upgraded @ / Composer returns folders (dir), rules (AGENTS.md), files, and Antigravity built-in / commands
+  const comp = getThreadComposerCompletions({
+    key: "u-test",
+    name: "Usage Test",
+    defaultDir: uProjDir,
+    linkedDirs: [{ path: uProjDir, label: "proj", isDefault: true }],
+    coordinatorConversationId: rootCid
+  });
+  assert.ok(comp.mentions.some((m) => m.kind === "dir" && m.label.includes("src/")), "Expected subdirectory in @ mentions");
+  assert.ok(comp.mentions.some((m) => m.kind === "rule" && m.label.includes("AGENTS.md")), "Expected AGENTS.md rule in @ mentions");
+  assert.ok(comp.mentions.some((m) => m.kind === "file" && m.label === "engine.mjs"), "Expected project file in @ mentions");
+  for (const cmd of ["/plan", "/grill-me", "/boost", "/goal", "/learn", "/browser", "/teamwork", "/schedule", "/summary", "/memory", "/review", "/compact", "/swarm"]) {
+    assert.ok(comp.slashCommands.some((c) => c.cmd === cmd), `Missing expected slash command ${cmd}`);
+  }
+  fs.rmSync(uTmp, { recursive: true, force: true });
+  console.log("  PASS: Issue #4 (SQLite 3-level subagent rollup + imageGen + CHECKPOINT + missing-model flag + fallback recursion) & upgraded @ / composer verified!");
+}
+
+// ============================================================================
 // 2. Live E2E: Dispatch Thread -> Read In-Panel Transcript -> Resolve/Archive
 //    -> Panel Follow-Up (auto-unarchive + daemon send_thread_message) -> Turn 2
 // ============================================================================
@@ -207,16 +367,17 @@ async function callMcp(name, args = {}) {
 try {
   await client.connect(transport);
 
-  // Verify 63 tools including thread viewer, usage, composer & UI prefs tools
+  // Verify 64 tools including thread viewer, usage, composer, native OS folder picker & UI prefs tools
   const { tools } = await client.listTools();
   const names = new Set(tools.map((t) => t.name));
-  assert.equal(tools.length, 63, `Expected 63 MCP tools, got ${tools.length}`);
+  assert.equal(tools.length, 64, `Expected 64 MCP tools, got ${tools.length}`);
   assert.ok(names.has("app_get_thread_transcript"), "Missing app_get_thread_transcript");
   assert.ok(names.has("app_send_thread_message"), "Missing app_send_thread_message");
   assert.ok(names.has("app_set_ui_prefs"), "Missing app_set_ui_prefs");
   assert.ok(names.has("app_get_project_usage"), "Missing app_get_project_usage");
   assert.ok(names.has("app_get_composer_completions"), "Missing app_get_composer_completions");
   assert.ok(names.has("app_stage_thread_attachment"), "Missing app_stage_thread_attachment");
+  assert.ok(names.has("app_pick_local_folder"), "Missing app_pick_local_folder");
 
   // Verify usage graceful fallback when usage-monitor is NOT installed (tokens computed, cost hidden cleanly!)
   const fakeNoUmUsage = computeProjectUsageSummary(
