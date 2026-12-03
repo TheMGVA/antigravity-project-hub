@@ -1,0 +1,15 @@
+# Dependencies & release build artifacts
+node_modules/
+release/
+
+# Keep pre-built zero-dependency runtime bundles in dist/ so git clone works without npm install!
+!dist/
+!dist/app.html
+!dist/server.mjs
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.tmp.*
+*.log
+.project-hub/

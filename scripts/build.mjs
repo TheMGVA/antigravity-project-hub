@@ -1,0 +1,45 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild";
+import { buildUiBundle } from "./build_ui.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "..");
+
+export async function buildServerBundle() {
+  const distDir = path.join(repoRoot, "dist");
+  fs.mkdirSync(distDir, { recursive: true });
+  const outPath = path.join(distDir, "server.mjs");
+
+  await esbuild.build({
+    entryPoints: [path.join(repoRoot, "src", "server", "index.mjs")],
+    outfile: outPath,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: ["node22"],
+    minifySyntax: true,
+    external: ["node:*"],
+    banner: {
+      js: [
+        'import { createRequire as __hubCreateRequire } from "node:module";',
+        "const require = __hubCreateRequire(import.meta.url);"
+      ].join("\n")
+    }
+  });
+
+  const kb = (fs.statSync(outPath).size / 1024).toFixed(1);
+  console.log(`[build_server] Built zero-dependency MCP Server bundle -> ${outPath} (${kb} KB)`);
+  return outPath;
+}
+
+export async function buildAll() {
+  const uiPath = await buildUiBundle();
+  const serverPath = await buildServerBundle();
+  return { uiPath, serverPath };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await buildAll();
+}

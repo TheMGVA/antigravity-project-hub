@@ -1,0 +1,28 @@
+{
+  "name": "antigravity-project-hub",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Claude-style Coordinator Project workspace plugin for Google Antigravity",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TheMGVA/antigravity-project-hub"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "package": "node scripts/package_release.mjs",
+    "test:core": "node test/core.test.mjs",
+    "test:hooks": "node test/hooks.test.mjs",
+    "test:smoke": "node test/mcp_smoke.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "latest",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "latest",
+    "esbuild": "^0.25.0"
+  }
+}

@@ -1,0 +1,754 @@
+import fs from "node:fs";
+import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import {
+  archiveEventFile,
+  enqueueEvent,
+  listPendingEventFiles,
+  pruneRuntimeStorage,
+  writeDaemonStatus
+} from "../core/queue.mjs";
+import {
+  callConversationRpc,
+  createConversation,
+  getConversation,
+  getConversationServiceConfig
+} from "../core/conversation_client.mjs";
+import { getProject, listProjects, registerThreadConversation } from "../core/registry.mjs";
+import {
+  addActivityLog,
+  createThreadRecord,
+  getRoutineById,
+  listRoutines,
+  listThreads,
+  markRoutineRan
+} from "../core/db.mjs";
+import { getMemoryStatus, readInstructions } from "../core/memory.mjs";
+import { matchesCron, minuteSlotKey } from "../core/cron.mjs";
+import { nowIso, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const globalDataDir = resolveGlobalDataDir();
+const toastScript = path.join(__dirname, "toast.ps1");
+const flashScript = path.join(__dirname, "flash.ps1");
+const overlayScript = path.join(__dirname, "overlay.ps1");
+const overlayStatePath = path.join(globalDataDir, "overlay-state.json");
+const overlayPrefsPath = path.join(globalDataDir, "overlay-prefs.json");
+
+function findAgentApi() {
+  if (process.env.ANTIGRAVITY_AGENTAPI_EXE && fs.existsSync(process.env.ANTIGRAVITY_AGENTAPI_EXE)) {
+    return { found: true, path: process.env.ANTIGRAVITY_AGENTAPI_EXE, prefixArgs: ["agentapi"] };
+  }
+  const cmd = process.platform === "win32" ? "where.exe" : "which";
+  const res = spawnSync(cmd, ["agentapi"], { encoding: "utf8", timeout: 5000 });
+  if (res.status === 0 && res.stdout.trim()) {
+    const first = res.stdout.trim().split(/\r?\n/)[0].trim();
+    return { found: true, path: first, prefixArgs: [] };
+  }
+  return { found: false, path: null, prefixArgs: [] };
+}
+
+function runAgentApi(apiInfo, args, timeoutMs = 30000) {
+  const exe = apiInfo.path || "agentapi";
+  const fullArgs = [...(apiInfo.prefixArgs || []), ...args];
+  const isBatch = /\.(cmd|bat)$/i.test(exe);
+  const res = spawnSync(exe, fullArgs, {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    shell: isBatch,
+    windowsHide: true
+  });
+  return {
+    status: res.status,
+    stdout: (res.stdout || "").trim(),
+    stderr: (res.stderr || "").trim(),
+    error: res.error ? res.error.message : null
+  };
+}
+
+function loadOverlayPrefs() {
+  const raw = readJsonSafe(overlayPrefsPath, null);
+  return {
+    visible: raw?.visible !== false,
+    muted: Boolean(raw?.muted)
+  };
+}
+
+function saveOverlayPrefs(patch) {
+  const next = { ...loadOverlayPrefs(), ...patch };
+  writeJsonAtomic(overlayPrefsPath, next);
+  return next;
+}
+
+const powershellExe = path.join(
+  process.env.SystemRoot || "C:\\Windows",
+  "System32",
+  "WindowsPowerShell",
+  "v1.0",
+  "powershell.exe"
+);
+
+function fireOsNotification(title, body, silent = false) {
+  const prefs = loadOverlayPrefs();
+  const isSilent = Boolean(silent || prefs.muted);
+  const safeTitle = String(title || "Project Hub").slice(0, 120);
+  const safeBody = String(body || "").slice(0, 300);
+
+  if (process.platform === "win32") {
+    if (!fs.existsSync(toastScript)) return;
+    const args = [
+      "-NoProfile",
+      "-NonInteractive",
+      "-WindowStyle",
+      "Hidden",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      toastScript,
+      "-Title",
+      safeTitle,
+      "-Body",
+      safeBody
+    ];
+    if (isSilent) args.push("-Silent");
+    const child = spawn(powershellExe, args, {
+      detached: true,
+      stdio: ["ignore", "ignore", "pipe"],
+      windowsHide: true
+    });
+    child.stderr?.on("data", (d) => console.error(`[hub-daemon] toast stderr: ${d.toString().trim()}`));
+    child.on("error", (e) => console.error(`[hub-daemon] toast spawn err: ${e.message}`));
+    child.unref();
+    return;
+  }
+
+  if (process.platform === "darwin") {
+    const escApple = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, " ");
+    const soundPart = isSilent ? "" : ' sound name "Glass"';
+    const script = `display notification "${escApple(safeBody)}" with title "${escApple(safeTitle)}"${soundPart}`;
+    const child = spawn("osascript", ["-e", script], { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+    return;
+  }
+
+  // Linux desktop notification fallback (best-effort notify-send)
+  const child = spawn("notify-send", [safeTitle, safeBody], { detached: true, stdio: "ignore" });
+  child.on("error", () => {});
+  child.unref();
+}
+
+function fireTaskbarFlash(count = 6) {
+  if (process.platform !== "win32" || !fs.existsSync(flashScript)) return;
+  const child = spawn(
+    powershellExe,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-WindowStyle",
+      "Hidden",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      flashScript,
+      "-Count",
+      String(count)
+    ],
+    {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true
+    }
+  );
+  child.on("error", (e) => console.error(`[hub-daemon] flash spawn err: ${e.message}`));
+  child.unref();
+}
+
+let overlayChild = null;
+let lastOverlaySpawnAt = 0;
+
+function ensureOverlayRunning(force = false) {
+  if (process.platform !== "win32" || !fs.existsSync(overlayScript)) return;
+  const prefs = loadOverlayPrefs();
+  if (!prefs.visible && !force) return;
+  if (overlayChild && !overlayChild.killed && overlayChild.exitCode === null) return;
+  if (!force && Date.now() - lastOverlaySpawnAt < 10000) return;
+  lastOverlaySpawnAt = Date.now();
+
+  const child = spawn(
+    powershellExe,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-STA",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      overlayScript,
+      "-DataDir",
+      globalDataDir
+    ],
+    {
+      detached: false,
+      stdio: ["ignore", "ignore", "pipe"],
+      windowsHide: true
+    }
+  );
+  overlayChild = child;
+  console.log(`[hub-daemon] spawned overlay pid=${child.pid}`);
+  child.stderr?.on("data", (d) => console.error(`[overlay stderr] ${d.toString().trim()}`));
+  child.on("error", (e) => console.error(`[hub-daemon] overlay spawn err: ${e.message}`));
+  child.on("exit", (code) => {
+    console.log(`[hub-daemon] overlay exited code=${code}`);
+    if (overlayChild === child) overlayChild = null;
+  });
+}
+
+process.on("exit", () => {
+  if (overlayChild && !overlayChild.killed) {
+    try { overlayChild.kill(); } catch {}
+  }
+});
+
+const prevOverlayState = readJsonSafe(overlayStatePath, {}) || {};
+let flashSeq = prevOverlayState.flashSeq || 0;
+let balloonSeq = prevOverlayState.balloonSeq || 0;
+let lastForceFlash = false;
+let testAlertUntilMs = 0;
+let lastBalloon = {
+  title: prevOverlayState.balloonTitle || "",
+  body: prevOverlayState.balloonBody || "",
+  level: prevOverlayState.balloonLevel || "info"
+};
+
+function syncOverlayState(bumpFlash = false, overrideHighlight = null, opts = {}) {
+  try {
+    const projects = listProjects(globalDataDir).filter((p) => !p.missing);
+    const waitingItems = [];
+    const workingItems = [];
+    const readyItems = [];
+
+    for (const p of projects) {
+      const threads = listThreads(p.defaultDir, { includeResolved: false });
+      for (const t of threads) {
+        if (t.status === "waiting_on_you" || t.status === "error") {
+          waitingItems.push({ project: p.name, title: t.title, reason: t.waitingReason || t.statusSummary });
+        } else if (t.status === "working") {
+          workingItems.push({ project: p.name, title: t.title, summary: t.statusSummary });
+        } else if (t.status === "ready_for_review") {
+          readyItems.push({ project: p.name, title: t.title, summary: t.statusSummary });
+        }
+      }
+    }
+
+    if (bumpFlash) {
+      flashSeq += 1;
+      lastForceFlash = Boolean(opts.forceFlash);
+    }
+    if (opts.balloonTitle) {
+      balloonSeq += 1;
+      lastBalloon = {
+        title: String(opts.balloonTitle).slice(0, 64),
+        body: String(opts.balloonBody || "").slice(0, 200),
+        level: opts.balloonLevel || "info"
+      };
+    }
+    if (opts.isTest) {
+      testAlertUntilMs = Date.now() + 6500;
+    }
+
+    const firstWaiting = waitingItems[0];
+    const highlightText =
+      overrideHighlight ||
+      (testAlertUntilMs > Date.now() ? lastBalloon.body || "测试提醒" : "") ||
+      (firstWaiting
+        ? `${firstWaiting.project}: ${firstWaiting.reason || firstWaiting.title}`
+        : "");
+
+    const lines = [];
+    if (waitingItems.length > 0) {
+      lines.push(`【等待您处理 · ${waitingItems.length}】`);
+      for (const w of waitingItems.slice(0, 5)) {
+        lines.push(`• [${w.project}] ${w.title} — ${w.reason || "需关注"}`);
+      }
+    }
+    if (workingItems.length > 0) {
+      lines.push(`【运行中 · ${workingItems.length}】`);
+      for (const w of workingItems.slice(0, 5)) {
+        lines.push(`• [${w.project}] ${w.title}`);
+      }
+    }
+    if (readyItems.length > 0) {
+      lines.push(`【待查收 · ${readyItems.length}】`);
+      for (const r of readyItems.slice(0, 5)) {
+        lines.push(`• [${r.project}] ${r.title}`);
+      }
+    }
+    if (lines.length === 0) {
+      lines.push("Project Hub 运行正常，当前无活跃讨论串。\n左键点击打开 Antigravity，右键可静音或隐藏浮窗。");
+    }
+
+    writeJsonAtomic(overlayStatePath, {
+      waitingCount: waitingItems.length,
+      workingCount: workingItems.length,
+      readyCount: readyItems.length,
+      highlightText: highlightText.slice(0, 80),
+      tooltipText: lines.join("\n"),
+      flashSeq,
+      forceFlash: lastForceFlash,
+      balloonSeq,
+      balloonTitle: lastBalloon.title,
+      balloonBody: lastBalloon.body,
+      balloonLevel: lastBalloon.level,
+      testAlertUntilMs,
+      updatedAt: nowIso()
+    });
+  } catch (e) {
+    console.error(`[hub-daemon] syncOverlayState error: ${e.message}`);
+  }
+}
+
+// Startup diagnostics (never log secret token values)
+const agentApi = findAgentApi();
+const agentApiHelp = agentApi.found
+  ? {
+      root: runAgentApi(agentApi, ["--help"], 5000).stdout.slice(0, 600),
+      sendMessage: runAgentApi(agentApi, ["send-message", "--help"], 5000).stdout.slice(0, 600),
+      newConv: runAgentApi(agentApi, ["new-conversation", "--help"], 5000).stdout.slice(0, 600)
+    }
+  : null;
+
+const safeEnvKeys = Object.keys(process.env)
+  .filter((k) => /^(ANTIGRAVITY_|PLUGIN_|PROJECT_HUB_)/i.test(k))
+  .sort();
+
+const convCfg = getConversationServiceConfig();
+const startedAt = nowIso();
+let lastEventAt = null;
+let processedCount = 0;
+
+function publishHeartbeat() {
+  writeDaemonStatus(
+    {
+      pid: process.pid,
+      startedAt,
+      globalDataDir,
+      agentapiFound: agentApi.found,
+      agentapiPath: agentApi.path,
+      agentapiHelp: agentApiHelp,
+      conversationServiceAvailable: convCfg.available,
+      safeEnvKeys,
+      overlayPrefs: loadOverlayPrefs(),
+      processedCount,
+      lastEventAt
+    },
+    globalDataDir
+  );
+}
+
+console.log(`[hub-daemon] started pid=${process.pid} dataDir=${globalDataDir}`);
+console.log(`[hub-daemon] agentapiFound=${agentApi.found} path=${agentApi.path}`);
+const prunedInit = pruneRuntimeStorage(globalDataDir);
+if (prunedInit.removed > 0) {
+  console.log(`[hub-daemon] startup pruned ${prunedInit.removed} stale runtime file(s)`);
+}
+syncOverlayState(false);
+publishHeartbeat();
+ensureOverlayRunning(false);
+
+const lastWakeSentAt = new Map();
+const WAKE_COOLDOWN_MS = 4000;
+const WAKE_MAX_ATTEMPTS = 360;
+
+async function executeRoutine(proj, routine, slotKey = "", { force = false } = {}) {
+  markRoutineRan(proj.defaultDir, routine.id, slotKey);
+  addActivityLog(proj.defaultDir, {
+    eventType: "routine_triggered",
+    summary: `Routine '${routine.name}' (${routine.target}) triggered`
+  });
+
+  if (routine.target === "coordinator") {
+    if (!proj.coordinatorConversationId) {
+      return { ok: false, error: "Project has no bound coordinatorConversationId" };
+    }
+    const { id } = enqueueEvent(
+      {
+        type: "wake_coordinator",
+        projectKey: proj.key,
+        projectName: proj.name,
+        coordinatorConversationId: proj.coordinatorConversationId,
+        title: `定时巡查 · ${routine.name}`,
+        message: `[Project Hub 定时巡查触发] 项目：${proj.name} | 例程：${routine.name} (${routine.cron})\n\n${routine.prompt}`,
+        force: Boolean(force)
+      },
+      globalDataDir
+    );
+    return { ok: true, mode: "wake_coordinator", eventId: id };
+  }
+
+  // target === "new_thread": spawn a tracked worker thread directly
+  const chosenModel =
+    routine.model && routine.model !== "inherit"
+      ? routine.model
+      : proj.models?.threadDefault || "inherit";
+  const instr = readInstructions(proj.defaultDir);
+  const mem = getMemoryStatus(proj.defaultDir);
+  const fullPrompt = [
+    `[Project Hub 定时例程讨论串] 项目：${proj.name} (${proj.key})`,
+    `例程名称：${routine.name} (${routine.cron})`,
+    `工作目录：${proj.defaultDir}`,
+    instr.content.trim() ? `---\n### 项目指令\n${instr.content.trim()}` : "",
+    mem.index.content.trim() ? `---\n### 项目共享记忆 (MEMORY.md)\n${mem.index.content.trim()}` : "",
+    `---\n### 例程任务\n${routine.prompt}`,
+    `---\n### 完工汇报规范\n请在回复末尾附上一行 \`[HUB_SUMMARY: 一句话概括本次巡查结果]\`；若发现异常或需用户介入，另附一行 \`[HUB_WAITING: 需用户处理的具体事项]\`。`
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const title = `[例程] ${routine.name}`;
+  if (convCfg.available) {
+    const conv = await createConversation({
+      projectId: proj.antigravityProjectId || undefined,
+      title,
+      model: chosenModel,
+      tags: ["project-hub", "thread", "routine", proj.key],
+      promptText: fullPrompt
+    });
+    const th = createThreadRecord(proj.defaultDir, {
+      conversationId: conv.id,
+      title,
+      brief: routine.prompt,
+      model: chosenModel,
+      workDir: proj.defaultDir,
+      status: "working",
+      statusSummary: `定时例程已触发 (${routine.cron})`
+    });
+    registerThreadConversation(proj.key, th.id, conv.id, title, globalDataDir);
+    syncOverlayState(false);
+    return { ok: true, mode: "new_thread", threadId: th.id, conversationId: conv.id };
+  }
+
+  if (agentApi.found) {
+    const args = ["new-conversation", `--title=${title}`];
+    if (chosenModel && chosenModel !== "inherit") args.push(`--model=${chosenModel}`);
+    args.push(fullPrompt);
+    const res = runAgentApi(agentApi, args, 45000);
+    return { ok: res.status === 0 && !res.error, mode: "agentapi_new_conversation", res };
+  }
+
+  return { ok: false, error: "Neither ConversationService nor agentapi available" };
+}
+
+async function checkRoutinesTick() {
+  const now = new Date();
+  const slot = minuteSlotKey(now);
+  try {
+    const projects = listProjects(globalDataDir).filter((p) => !p.missing && !p.paused);
+    for (const proj of projects) {
+      const routines = listRoutines(proj.defaultDir);
+      for (const r of routines) {
+        if (!r.enabled) continue;
+        if (r.lastSlot === slot) continue;
+        let due = false;
+        try {
+          due = matchesCron(r.cron, now);
+        } catch (e) {
+          console.error(`[hub-daemon] invalid cron for routine ${r.id}: ${e.message}`);
+          continue;
+        }
+        if (due) {
+          console.log(`[hub-daemon] routine due: project=${proj.key} routine=${r.name} (${r.cron})`);
+          try {
+            const res = await executeRoutine(proj, r, slot);
+            console.log(`[hub-daemon] routine executed:`, JSON.stringify(res));
+          } catch (e) {
+            console.error(`[hub-daemon] routine execution failed: ${e.message}`);
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.error(`[hub-daemon] checkRoutinesTick error: ${e.message}`);
+  }
+}
+
+async function handleEvent(filePath) {
+  const ev = readJsonSafe(filePath, null);
+  if (!ev) {
+    archiveEventFile(filePath, false, { error: "Unreadable JSON event" }, globalDataDir);
+    return;
+  }
+
+  if (ev.nextRetryAt && Date.now() < ev.nextRetryAt) {
+    return;
+  }
+
+  console.log(`[hub-daemon] handling event id=${ev.id} type=${ev.type}`);
+
+  if (ev.type === "conv_rpc") {
+    const allowedMethods = new Set([
+      "CreateConversation",
+      "GetConversation",
+      "ListConversations",
+      "UpdateConversation",
+      "DeleteConversation"
+    ]);
+    if (!allowedMethods.has(ev.method)) {
+      archiveEventFile(filePath, false, { error: `Disallowed ConversationService method: ${ev.method}` }, globalDataDir);
+      return;
+    }
+    try {
+      const data = await callConversationRpc(ev.method, ev.body || {}, globalDataDir);
+      // Immediately register thread conversation inside daemon to eliminate IPC race before SessionStart hook
+      if (ev.method === "CreateConversation" && ev.registerThread?.projectKey && ev.registerThread?.threadId) {
+        const createdId = data?.conversation?.id || data?.id;
+        if (createdId) {
+          try {
+            registerThreadConversation(
+              ev.registerThread.projectKey,
+              ev.registerThread.threadId,
+              createdId,
+              ev.registerThread.title || "",
+              globalDataDir
+            );
+          } catch (regErr) {
+            console.error(`[hub-daemon] pre-register thread warning: ${regErr.message}`);
+          }
+        }
+      }
+      lastEventAt = nowIso();
+      processedCount++;
+      archiveEventFile(filePath, true, data, globalDataDir);
+    } catch (e) {
+      archiveEventFile(filePath, false, { error: e.message }, globalDataDir);
+    }
+    return;
+  }
+
+  if (ev.type === "ping_daemon") {
+    lastEventAt = nowIso();
+    processedCount++;
+    archiveEventFile(
+      filePath,
+      true,
+      {
+        pong: true,
+        pid: process.pid,
+        agentapiFound: agentApi.found,
+        agentapiPath: agentApi.path,
+        conversationServiceAvailable: convCfg.available
+      },
+      globalDataDir
+    );
+    publishHeartbeat();
+    return;
+  }
+
+  if (ev.type === "overlay_control") {
+    const act = ev.action || "show";
+    if (act === "show") {
+      saveOverlayPrefs({ visible: true });
+      syncOverlayState(false);
+      ensureOverlayRunning(true);
+    } else if (act === "hide") {
+      saveOverlayPrefs({ visible: false });
+    } else if (act === "mute") {
+      saveOverlayPrefs({ muted: true });
+    } else if (act === "unmute") {
+      saveOverlayPrefs({ muted: false });
+    }
+    lastEventAt = nowIso();
+    processedCount++;
+    archiveEventFile(filePath, true, { overlayPrefs: loadOverlayPrefs() }, globalDataDir);
+    publishHeartbeat();
+    return;
+  }
+
+  if (ev.type === "notify_user") {
+    const shouldFlash = Boolean(ev.flash) || ev.level === "waiting" || ev.level === "error";
+    const isTest = Boolean(ev.isTest) || /提醒测试/.test(String(ev.title || ""));
+    const prefs = loadOverlayPrefs();
+    const trayActive = prefs.visible !== false;
+    fireOsNotification(ev.title || "Project Hub", ev.body || "", Boolean(ev.silent));
+    syncOverlayState(
+      shouldFlash,
+      ev.level === "waiting" || ev.level === "error" ? ev.body : null,
+      {
+        forceFlash: Boolean(ev.forceFlash || isTest),
+        isTest,
+        balloonTitle: trayActive && (isTest || ev.level === "waiting" || ev.level === "error") ? ev.title || "Project Hub · 提醒" : "",
+        balloonBody: trayActive && (isTest || ev.level === "waiting" || ev.level === "error") ? ev.body || "" : "",
+        balloonLevel: ev.level || "info"
+      }
+    );
+    if (shouldFlash) {
+      if (!trayActive) {
+        fireTaskbarFlash(6);
+      } else {
+        ensureOverlayRunning(false);
+      }
+    }
+    lastEventAt = nowIso();
+    processedCount++;
+    archiveEventFile(filePath, true, { notified: true, flashed: shouldFlash }, globalDataDir);
+    publishHeartbeat();
+    return;
+  }
+
+  if (ev.type === "wake_coordinator") {
+    const proj = ev.projectKey ? getProject(ev.projectKey, globalDataDir) : null;
+    if (proj?.paused && !ev.force) {
+      archiveEventFile(filePath, true, { skipped: "project_paused" }, globalDataDir);
+      return;
+    }
+
+    const convId = ev.coordinatorConversationId;
+    if (!convId) {
+      archiveEventFile(filePath, false, { error: "Missing coordinatorConversationId" }, globalDataDir);
+      return;
+    }
+
+    // Enforce post-send cooldown per coordinator so Antigravity flips RUN_STATE_RUNNING before the next wake checks idle
+    const lastSent = lastWakeSentAt.get(convId) || 0;
+    const sinceLast = Date.now() - lastSent;
+    if (lastSent > 0 && sinceLast < WAKE_COOLDOWN_MS && !ev.skipIdleCheck) {
+      ev.nextRetryAt = lastSent + WAKE_COOLDOWN_MS;
+      writeJsonAtomic(filePath, ev);
+      return;
+    }
+
+    if (convCfg.available && !ev.skipIdleCheck) {
+      try {
+        const conv = await getConversation(convId);
+        const runState = conv?.state?.runState;
+        if (runState === "RUN_STATE_RUNNING") {
+          const attempts = (ev.attempts || 0) + 1;
+          if (attempts <= WAKE_MAX_ATTEMPTS) {
+            const delayMs = attempts <= 20 ? 3000 : 5000;
+            ev.attempts = attempts;
+            ev.nextRetryAt = Date.now() + delayMs;
+            writeJsonAtomic(filePath, ev);
+            console.log(`[hub-daemon] coordinator ${convId} busy, deferred attempt=${attempts} (+${delayMs}ms)`);
+            return;
+          }
+          archiveEventFile(
+            filePath,
+            false,
+            { error: `Coordinator stayed RUN_STATE_RUNNING after ${WAKE_MAX_ATTEMPTS} retries` },
+            globalDataDir
+          );
+          return;
+        }
+      } catch (e) {
+        if (/HTTP 404|not_found/i.test(String(e.message || ""))) {
+          archiveEventFile(
+            filePath,
+            false,
+            { error: `Coordinator conversation ${convId} not found (possibly deleted): ${e.message}` },
+            globalDataDir
+          );
+          return;
+        }
+        console.error(`[hub-daemon] GetConversation check warning: ${e.message}`);
+      }
+    }
+
+    if (!agentApi.found) {
+      archiveEventFile(filePath, false, { error: "agentapi executable not found on PATH" }, globalDataDir);
+      return;
+    }
+
+    const cmdArgs = ["send-message"];
+    if (ev.title) {
+      cmdArgs.push(`--title=${ev.title}`);
+    }
+    cmdArgs.push(convId, ev.message);
+
+    const finalRes = runAgentApi(agentApi, cmdArgs, 45000);
+    lastEventAt = nowIso();
+    processedCount++;
+    const ok = finalRes.status === 0 && !finalRes.error;
+    if (ok) {
+      lastWakeSentAt.set(convId, Date.now());
+    }
+    console.log(
+      `[hub-daemon] wake_coordinator id=${ev.id} ok=${ok} status=${finalRes.status} stderr=${finalRes.stderr.slice(0, 200)}`
+    );
+    archiveEventFile(filePath, ok, finalRes, globalDataDir);
+    syncOverlayState(false);
+    publishHeartbeat();
+    return;
+  }
+
+  if (ev.type === "run_routine_now") {
+    const proj = ev.projectKey ? getProject(ev.projectKey, globalDataDir) : null;
+    if (!proj) {
+      archiveEventFile(filePath, false, { error: `Unknown project: ${ev.projectKey}` }, globalDataDir);
+      return;
+    }
+    const routine = getRoutineById(proj.defaultDir, ev.routineId);
+    if (!routine) {
+      archiveEventFile(filePath, false, { error: `Unknown routine: ${ev.routineId}` }, globalDataDir);
+      return;
+    }
+    try {
+      const res = await executeRoutine(proj, routine, "", { force: true });
+      lastEventAt = nowIso();
+      processedCount++;
+      archiveEventFile(filePath, Boolean(res.ok), res, globalDataDir);
+      publishHeartbeat();
+    } catch (e) {
+      archiveEventFile(filePath, false, { error: e.message }, globalDataDir);
+    }
+    return;
+  }
+
+  if (ev.type === "create_thread") {
+    if (!agentApi.found) {
+      archiveEventFile(filePath, false, { error: "agentapi executable not found on PATH" }, globalDataDir);
+      return;
+    }
+    const res = runAgentApi(agentApi, ["new-conversation", "--", ev.prompt], 45000);
+    lastEventAt = nowIso();
+    processedCount++;
+    archiveEventFile(filePath, res.status === 0 && !res.error, res, globalDataDir);
+    syncOverlayState(false);
+    publishHeartbeat();
+    return;
+  }
+
+  archiveEventFile(filePath, false, { error: `Unknown event type: ${ev.type}` }, globalDataDir);
+}
+
+let ticking = false;
+async function pollLoop() {
+  if (ticking) return;
+  ticking = true;
+  try {
+    const files = listPendingEventFiles(globalDataDir);
+    for (const f of files) {
+      await handleEvent(f);
+    }
+  } catch (e) {
+    console.error(`[hub-daemon] poll error: ${e.message}`);
+  } finally {
+    ticking = false;
+  }
+}
+
+setInterval(pollLoop, 150);
+setInterval(checkRoutinesTick, 15000);
+setInterval(() => {
+  syncOverlayState(false);
+  publishHeartbeat();
+}, 3000);
+setInterval(() => {
+  ensureOverlayRunning(false);
+}, 30000);
+setInterval(() => {
+  const { removed } = pruneRuntimeStorage(globalDataDir);
+  if (removed > 0) {
+    console.log(`[hub-daemon] periodic pruned ${removed} stale runtime file(s)`);
+  }
+}, 600000);

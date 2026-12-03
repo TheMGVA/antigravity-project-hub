@@ -1,0 +1,9 @@
+{
+  "display_name": "Project Hub Daemon",
+  "description": "Background coordinator wakeup bus (agentapi send-message), OS notifications & Windows taskbar tray badge, and local cron routine runner for Project Hub.",
+  "command": "node",
+  "args": [
+    "entry.mjs"
+  ],
+  "restart_policy": "always"
+}

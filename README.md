@@ -1,0 +1,143 @@
+# Project Hub (`antigravity-project-hub`)
+
+适用于 **Google Antigravity** 的 **Claude 风格协调者项目工作台（Coordinator Project Workspace）** 插件——在本地完整复刻「常驻协调者 + 并行独立讨论串 + 自动唤醒回调 + 双层共享记忆 + 多目录上下文 + 本地定时巡查 + 交互式总览看板」一体化协作体验。
+
+**零外部依赖、开箱即用**：内置预编译的单文件 MCP App（`dist/app.html`）与单文件 MCP Server（`dist/server.mjs`），Hook 与守护进程完全基于 Antigravity 自带的 Node.js 运行时（`node:sqlite` 等内置模块），**安装后无需 `npm install`**，支持 **Windows / macOS / Linux**（Windows 额外提供原生任务栏托盘徽标、任务栏闪烁与 Toast 弹窗）。
+
+[English Overview](#english-overview)
+
+---
+
+## 核心特性
+
+1. **常驻协调者 + 并行独立讨论串（防上下文膨胀）**
+   - 每个原生 Antigravity 项目可绑定并置顶 1 条**常驻协调者（Coordinator）**对话：轻量问答直接回复，重型编码/调研/文档/排障任务通过 `hub_dispatch_thread` 派发给独立持久化**讨论串（Thread）**并行执行。
+   - 讨论串完工或卡住时，由生命周期 `Stop` Hook 自动解析结果摘要、Token 用量与等待项，经后台守护进程 `hub-daemon` **串行排队唤醒协调者**（内置防冲突冷却与长达 ~29 分钟自适应忙等待队列），无需人工复制粘贴。
+   - 标记为「已解决」的讨论串支持自动归档原生会话，保持左侧列表清爽；在面板点击「重新打开」即可自动取消归档继续对话。
+
+2. **精确模型路由（支持全部 Antigravity 原生模型 + 讨论串专用编排器）**
+   - 按 Antigravity 原生模型菜单分组提供全部服务端实测精确命中的模型（`Gemini 4 Neon`、`Gemini 4 Carbon`、`Gemini 4 Hydrogen`、`Claude Opus 5.5`、`Claude Sonnet 5.5` 等），同时支持保存自定义模型 ID。
+   - **协调者与讨论串分工**：协调者推荐轻量高速模型（默认屏蔽编排器，避免套娃拖慢路由），重型讨论串可选用 `编排器 · Gemini 4 Neon / Carbon / Argon`；已打开会话也可随时通过 Antigravity 底部原生选择器切换任意模型。
+
+3. **双层共享记忆（`MEMORY.md` + `memory/topics/`）与行级 Diff 热同步**
+   - **常驻索引层（`MEMORY.md`）**：新建讨论串自动注入；内置 12 KB 提醒 / 16 KB 软上限水位监测，防止记忆膨胀。
+   - **按需专题层（`memory/topics/*.md`）**：长明细、排障日志与决策归档拆至专题文件，索引层只留一行摘要。
+   - **跨轮增量 Diff 热同步（`PreInvocation` Hook）**：讨论串或协调者处于多轮对话中，若其他并行讨论串修改了 `MEMORY.md`，下一轮调用前仅自动注入行级增量 Diff，大幅节省 Token。
+
+4. **多标签控制面板（MCP App 侧边栏 + 全屏双视图）**
+   - **讨论串**：按「等待您处理 / 运行中 / 待查收 / 已解决」分组追踪，支持一键复制 `conversation://` 直达链接、搜索、状态流转与新建派发。
+   - **上下文**：支持挂载多个本地关联文件夹，浏览目录、固定（Pin）常用文件、安全预览并挂载至当前上下文（内置二进制文件防护与越权路径拦截）、以及持久化登记项目 Artifacts。
+   - **记忆与设置**：内嵌 `MEMORY.md` / 专题 / `instructions.md` 编辑器、本地 5 字段 Cron **定时巡查**（支持唤醒协调者或按指定模型拉起新讨论串 + 同分钟 `last_slot` 防重 + 一键「立即试跑」）、项目暂停、跨项目只读授权白名单与安全取消接入（不删本地文件）。
+   - **实时交互式总览看板**：可同时固定多个看板标签页，支持点 **`×`** 关闭标签页（不删数据）与 **`＋`** 菜单随时重开或新建；卡片勾选框点击即持久化并自动回传 `［总览打勾］` 通知协调者。
+
+5. **强提醒系统与跨平台支持**
+   - **Windows**：常驻系统任务栏通知区动态数字徽标图标（空闲灰 `P` / 运行蓝 / 待查绿 / 待处理橙色脉冲）+ 原生 Toast / 托盘气泡 + 提示音 + 任务栏闪烁（`FlashWindowEx`），点击托盘图标直切回 Antigravity；内置「发送测试提醒」一键自检。
+   - **macOS / Linux**：自动使用 `osascript` / `notify-send` 弹出原生系统通知。
+   - 讨论串触发 `ask_question` 或输出 `[HUB_WAITING: ...]` 时立即置顶提醒，并由 `hub-daemon` 随 Antigravity 自动拉起与恢复。
+
+---
+
+## 架构概览
+
+```text
+Antigravity App
+├── Project Hub MCP App UI (dist/app.html) ──▶ MCP Server (dist/server.mjs, 53 tools)
+│                                                    │
+│                                     (no-CSRF proxy via atomic file queue)
+│                                                    ▼
+├── Lifecycle Hooks (src/hooks/handler.mjs) ──▶ Sidecar Daemon (src/sidecar/daemon.mjs)
+│   • SessionStart: 注入指令 + 双层记忆           • 代理 ConversationService CRUD
+│   • PreInvocation: MEMORY.md 增量 Diff 热同步    • 串行唤醒协调者 (agentapi send-message)
+│   • PreToolUse: 捕获 ask_question 强提醒         • 15s 轮询本地 5 字段 Cron 定时巡查
+│   • Stop: 解析摘要/Token + 排队唤醒协调者        • OS 通知 + Windows 任务栏托盘/闪烁
+│
+└── 项目本地隐藏目录 (<defaultDir>/.project-hub/)
+    ├── project.json          # 项目配置、关联目录、模型默认路由、白名单
+    ├── instructions.md       # 常驻项目指令（不修改项目根 AGENTS.md）
+    ├── state.db              # SQLite WAL（讨论串、定时巡查、活动日志）
+    ├── memory/               # MEMORY.md + topics/*.md
+    ├── library/              # pinned.json + artifacts-index.json + artifacts/
+    └── dashboards/*.json     # 实时交互式总览看板数据
+```
+
+---
+
+## 安装步骤（零依赖，安装即用）
+
+> **前置要求**：Google Antigravity 桌面端（内置 Node.js 24+ 运行时，无需本机额外安装 Node 或运行 `npm install`）。
+
+### 方式 A：命令行克隆安装（推荐，后续可 `git pull` 更新）
+
+**Windows (PowerShell)**：
+```powershell
+git clone https://github.com/TheMGVA/antigravity-project-hub.git "$env:USERPROFILE\.gemini\config\plugins\project-hub"
+```
+
+**macOS / Linux**：
+```bash
+git clone https://github.com/TheMGVA/antigravity-project-hub.git ~/.gemini/config/plugins/project-hub
+```
+
+### 方式 B：下载 Release ZIP 解压安装
+
+前往 [Releases](https://github.com/TheMGVA/antigravity-project-hub/releases/latest) 下载 `project-hub-v1.0.0.zip`，解压出 `project-hub` 文件夹（确保 `plugin.json` 直接位于 `project-hub/` 根目录下），放入对应目录后重启 Antigravity 即可自动发现加载：
+- **Windows**：`%USERPROFILE%\.gemini\config\plugins\project-hub`
+- **macOS / Linux**：`~/.gemini/config/plugins/project-hub`
+
+---
+
+## 快速上手
+
+1. **在 Antigravity 左侧新建或打开一个本地项目**，开启一条新对话作为你的**项目协调者**（建议协调者选用轻量高速模型，如 `Gemini 4 Neon · Low` 或 `Gemini 4 Hydrogen · Medium`）。
+2. 在该对话中直接发送：
+   > 请用 Project Hub 接入当前项目并绑定为协调者，然后打开右侧 Project Hub 面板。
+3. 协调者会自动调用 `hub_attach_current_project` 与 `open_project_hub`：
+   - 在项目本地文件夹下创建隐藏目录 `.project-hub/`（不会改动你的源代码或 `AGENTS.md`）；
+   - 将当前对话置顶绑定为 `[协调者] <项目名>`；
+   - 在右侧打开 Project Hub 实时控制面板。
+4. 之后你只需像使用 Claude Projects 一样，在协调者对话里布置目标、拆分并行讨论串、勾选总览看板任务，或在右侧面板管理记忆、关联目录与定时巡查即可。
+
+---
+
+## 数据与隐私说明
+
+- **100% 本地离线存储**：项目数据保存在各自工作目录的 `.project-hub/` 中；轻量全局索引与事件队列位于 `~/.gemini/antigravity/project-hub-data/`（自动定时清理历史队列与过期会话快照）。
+- **零外部上传**：所有通信仅限本机 Antigravity `ConversationService` 与本地文件系统，不向任何第三方服务器发送数据。
+- **权限边界保护**：文件浏览与预览严格限定在已授权的关联文件夹内，阻止越权路径遍历；跨项目只读查询默认关闭，需目标项目在白名单显式授权。
+
+---
+
+## 本地开发与测试
+
+```bash
+npm install
+npm run build        # 编译 dist/app.html 与零依赖 dist/server.mjs
+npm run deploy       # 构建并部署到 ~/.gemini/config/plugins/project-hub
+npm run package      # 打包零依赖 Release ZIP -> release/project-hub-v1.0.0.zip
+
+# 运行测试套件
+npm run test:core
+npm run test:hooks
+npm run test:smoke
+```
+
+---
+
+## English Overview
+
+**Project Hub** brings a Claude-style **Coordinator Project Workspace** natively to **Google Antigravity** — with a persistent Project Coordinator, parallel persistent worker threads, automatic serialized coordinator wakeup, dual-tier memory (`MEMORY.md` + `memory/topics/*.md`) with `PreInvocation` line-diff hot-sync, multi-folder context & artifacts, local 5-field cron routines, live interactive overview dashboards, and native OS alerts (including a dynamic Windows taskbar tray badge, flash, and toast notifications).
+
+### Zero-Dependency Install
+No `npm install` needed — both `dist/app.html` and `dist/server.mjs` are pre-bundled and hooks/sidecars use Antigravity's built-in Node.js runtime (`node:sqlite`, etc.):
+
+- **macOS / Linux**: `git clone https://github.com/TheMGVA/antigravity-project-hub.git ~/.gemini/config/plugins/project-hub`
+- **Windows (PowerShell)**: `git clone https://github.com/TheMGVA/antigravity-project-hub.git "$env:USERPROFILE\.gemini\config\plugins\project-hub"`
+- Or extract `project-hub-v1.0.0.zip` from [Releases](https://github.com/TheMGVA/antigravity-project-hub/releases/latest) into your Antigravity plugins directory and restart Antigravity.
+
+Open any Antigravity project conversation and ask: *"Attach this project to Project Hub as Coordinator and open the Project Hub panel."*
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

@@ -1,0 +1,21 @@
+{
+  "name": "project-hub",
+  "displayName": "Project Hub",
+  "version": "1.0.0",
+  "description": "Claude-style Coordinator Project workspace for Google Antigravity: persistent coordinator, parallel worker threads with serialized auto-wakeup, dual-tier MEMORY.md + topic files with diff hot-sync, multi-folder context, local cron routines, and live interactive dashboards.",
+  "author": {
+    "name": "TheMGVA",
+    "url": "https://github.com/TheMGVA"
+  },
+  "homepage": "https://github.com/TheMGVA/antigravity-project-hub",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TheMGVA/antigravity-project-hub"
+  },
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Project Hub 侧边栏面板",
+    "用 Project Hub 接入当前原生项目并绑定为协调者",
+    "查看活跃讨论串状态并更新项目共享记忆"
+  ]
+}
