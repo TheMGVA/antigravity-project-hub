@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readThreadTranscript } from "../src/core/transcript.mjs";
 import { computeProjectUsageSummary } from "../src/core/usage.mjs";
 import { getThreadComposerCompletions, stageThreadAttachment } from "../src/core/composer.mjs";
+import { createThreadRecord } from "../src/core/db.mjs";
 import { readDaemonStatus } from "../src/core/queue.mjs";
 import { deleteConversation, getConversation } from "../src/core/conversation_client.mjs";
 import { unregisterProject } from "../src/core/registry.mjs";
@@ -316,6 +317,102 @@ console.log("[1b/2] Running unit tests for Issue #4 usage alignment & upgraded @
   assert.equal(fbUsage.totals.hasUnpricedTokens, true, "Missing-model step must set hasUnpricedTokens=true");
   assert.equal(fbUsage.totals.unpricedTokens, 120000);
   assert.ok(Math.abs(fbUsage.totals.costUsd - 2.0) < 1e-6, `Expected $2.00 priced steps (CHECKPOINT + child subagent), got ${fbUsage.totals.costUsd}`);
+
+  // Test 1b-2b (Issue #6): Coordinator referencing sibling threads via hub_dispatch_thread / hub_thread_list
+  // + sibling thread referencing Coordinator back MUST NEVER double-count or contaminate subagentCount (both SQLite & fallback!)
+  const i6ProjDir = path.join(uTmp, "issue6-proj");
+  fs.mkdirSync(path.join(i6ProjDir, ".project-hub"), { recursive: true });
+  const i6Coord = "aaaa1111-1111-4111-8111-111111111111";
+  const i6Th1 = "bbbb2222-2222-4222-8222-222222222222";
+  const i6Th1Sub = "cccc3333-3333-4333-8333-333333333333";
+  const i6Th2 = "dddd4444-4444-4444-8444-444444444444";
+
+  createThreadRecord(i6ProjDir, { conversationId: i6Th1, title: "Independent Thread 1", model: "gemini-4-neon-xhigh" });
+  createThreadRecord(i6ProjDir, { conversationId: i6Th2, title: "Independent Thread 2", model: "gemini-4-neon-xhigh" });
+
+  // Write transcripts with nasty cross-references (hub_dispatch_thread, hub_thread_list, conversation:// links)
+  for (const [cid, lines] of [
+    [
+      i6Coord,
+      [
+        JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", model: "gemini-4-neon-xhigh", input_tokens: 500000, cache_read_tokens: 0, output_tokens: 0 }),
+        JSON.stringify({ step_index: 2, type: "TOOL_RESULT", tool_name: "hub_dispatch_thread", content: JSON.stringify({ conversationId: i6Th1, threadId: "th_1", link: `conversation://${i6Th1}` }) }),
+        JSON.stringify({ step_index: 3, type: "TOOL_RESULT", tool_name: "hub_thread_list", content: JSON.stringify([{ conversationId: i6Th1 }, { conversationId: i6Th2 }]) })
+      ]
+    ],
+    [
+      i6Th1,
+      [
+        JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", model: "gemini-4-neon-xhigh", input_tokens: 500000, cache_read_tokens: 0, output_tokens: 0, tool_calls: [{ id: "tc_sub1", name: "invoke_subagent", args: {} }] }),
+        JSON.stringify({ step_index: 2, type: "TOOL_RESULT", tool_call_id: "tc_sub1", tool_name: "invoke_subagent", content: JSON.stringify({ conversationId: i6Th1Sub }) }),
+        // Thread 1 also mentions Coordinator UUID in text/link -> must NEVER loop back into Coordinator!
+        JSON.stringify({ step_index: 3, type: "TOOL_RESULT", content: `hub_wake_coordinator conversationId=${i6Coord} conversation://${i6Coord}` })
+      ]
+    ],
+    [
+      i6Th1Sub,
+      [
+        JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", model: "gemini-4-neon-xhigh", input_tokens: 500000, cache_read_tokens: 0, output_tokens: 0 })
+      ]
+    ],
+    [
+      i6Th2,
+      [
+        JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", model: "gemini-4-neon-xhigh", input_tokens: 500000, cache_read_tokens: 0, output_tokens: 0 })
+      ]
+    ]
+  ]) {
+    const dir = path.join(uBrain, cid, ".system_generated", "logs");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "transcript.jsonl"), lines.join("\n") + "\n", "utf8");
+  }
+
+  // Case A: Fallback (no SQLite) -> exact $1.00 each (4 x 500k input = 2.0M tokens, $4.00 total, 1 real subagent!)
+  const i6Fb = computeProjectUsageSummary(
+    { key: "i6", name: "Issue 6 Sim", defaultDir: i6ProjDir, coordinatorConversationId: i6Coord },
+    { brainRoot: uBrain, umDataDir: uUmData, umPluginDir: uUmPlugin }
+  );
+  const i6FbCoord = i6Fb.items.find((x) => x.role === "coordinator");
+  const i6FbTh1 = i6Fb.items.find((x) => x.conversationId === i6Th1);
+  assert.equal(i6FbCoord.subagentCount, 0, `Fallback Coordinator must have 0 subagents, got ${i6FbCoord.subagentCount}`);
+  assert.equal(i6FbCoord.totalTokens, 500000);
+  assert.equal(i6FbTh1.subagentCount, 1, `Fallback Thread 1 must have 1 subagent, got ${i6FbTh1.subagentCount}`);
+  assert.equal(i6FbTh1.totalTokens, 1000000);
+  assert.equal(i6Fb.totals.subagentCount, 1);
+  assert.equal(i6Fb.totals.totalTokens, 2000000);
+  assert.ok(Math.abs(i6Fb.totals.costUsd - 4.0) < 1e-6, `Expected exact $4.00 without double-counting, got ${i6Fb.totals.costUsd}`);
+
+  // Case B: SQLite-backed (Coordinator has 0 subagentRefs, Thread 1 has [i6Th1Sub], plus Thread 1's transcript still references Coordinator)
+  const sq2 = new DatabaseSync(dbPath);
+  sq2.exec(`
+    CREATE TABLE conversations (cascade_id TEXT PRIMARY KEY, lower_id TEXT, step_count INTEGER, meta_json TEXT);
+    CREATE TABLE steps (cascade_id TEXT, pos INTEGER, accounting_json TEXT, detail_json TEXT);
+  `);
+  const insC2 = sq2.prepare("INSERT INTO conversations VALUES (?, ?, ?, ?)");
+  const insS2 = sq2.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+  insC2.run(i6Coord, i6Coord, 1, JSON.stringify({ title: "Coordinator", subagentRefs: [] }));
+  insC2.run(i6Th1, i6Th1, 1, JSON.stringify({ title: "Thread 1", subagentRefs: [i6Th1Sub] }));
+  insC2.run(i6Th1Sub, i6Th1Sub, 1, JSON.stringify({ parentConversationId: i6Th1, rootConversationId: i6Th1 }));
+  insC2.run(i6Th2, i6Th2, 1, JSON.stringify({ title: "Thread 2", subagentRefs: [] }));
+  for (const cid of [i6Coord, i6Th1, i6Th1Sub, i6Th2]) {
+    insS2.run(cid, 0, JSON.stringify([1, 1796000000000, 4, "MODEL_PLACEHOLDER_M535", "", 0, 0, 0, 0, 500000, 0, 0]), "{}");
+  }
+  sq2.close();
+
+  const i6Sq = computeProjectUsageSummary(
+    { key: "i6", name: "Issue 6 Sim", defaultDir: i6ProjDir, coordinatorConversationId: i6Coord },
+    { brainRoot: uBrain, umDataDir: uUmData, umPluginDir: uUmPlugin }
+  );
+  const i6SqCoord = i6Sq.items.find((x) => x.role === "coordinator");
+  const i6SqTh1 = i6Sq.items.find((x) => x.conversationId === i6Th1);
+  assert.equal(i6Sq.sqliteBacked, true);
+  assert.equal(i6SqCoord.subagentCount, 0, `SQLite Coordinator must have 0 subagents, got ${i6SqCoord.subagentCount}`);
+  assert.equal(i6SqCoord.totalTokens, 500000);
+  assert.equal(i6SqTh1.subagentCount, 1);
+  assert.equal(i6SqTh1.totalTokens, 1000000);
+  assert.equal(i6Sq.totals.subagentCount, 1);
+  assert.equal(i6Sq.totals.totalTokens, 2000000);
+  assert.ok(Math.abs(i6Sq.totals.costUsd - 4.0) < 1e-6, `Expected exact $4.00 SQLite total, got ${i6Sq.totals.costUsd}`);
 
   // Test 1b-3: Upgraded @ / Composer returns folders (dir), rules (AGENTS.md), files, and Antigravity built-in / commands
   const comp = getThreadComposerCompletions({

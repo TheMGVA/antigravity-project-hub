@@ -145,15 +145,17 @@ try {
     console.log("✅ Test 8 PASS: RefreshMcpServers cleanly skips when LS env vars absent");
   }
 
-  // 8. Issue #3 & #5: macOS JXA menubar helper exists, parses cleanly, avoids broken NSTextAlignmentCenter, and uses HIG template icon + attributedTitle
+  // 8. Issue #3, #5 & #7: macOS JXA menubar helper parses cleanly, avoids broken NSTextAlignmentCenter and NSAttributedString.alloc class cluster
   const jxaPath = path.resolve("src", "sidecar", "macos", "menubar.jxa");
   assert.equal(fs.existsSync(jxaPath), true, "Expected macOS JXA menubar script");
   const jxaSrc = fs.readFileSync(jxaPath, "utf8");
   new vm.Script(jxaSrc, { filename: "menubar.jxa" });
   assert.equal(jxaSrc.includes("NSTextAlignmentCenter"), false, "menubar.jxa must NOT use JXA-broken NSTextAlignmentCenter");
+  assert.equal(jxaSrc.includes("$.NSAttributedString.alloc"), false, "menubar.jxa must NOT call $.NSAttributedString.alloc (undefined init selectors in JXA)");
   assert.equal(jxaSrc.includes("setTemplate(true)"), true, "menubar.jxa must use macOS HIG monochrome template icon");
-  assert.equal(jxaSrc.includes("attributedTitle"), true, "menubar.jxa must use attributedTitle for colored dot + tabular count");
-  console.log("✅ Test 9 PASS: macOS HIG native NSStatusBar JXA helper syntax & Issue #5 regression checks verified");
+  assert.equal(jxaSrc.includes("mutableString.appendString"), true, "menubar.jxa must use NSMutableAttributedString.mutableString.appendString");
+  assert.equal(jxaSrc.includes("setAttributesRange"), true, "menubar.jxa must use NSMutableAttributedString.setAttributesRange");
+  console.log("✅ Test 9 PASS: macOS HIG native NSStatusBar JXA helper syntax & Issue #5/#7 regression checks verified");
 
   console.log("\nALL 9/9 UPGRADE + HOT-UPDATER + CROSS-PLATFORM TESTS PASSED!");
 } finally {

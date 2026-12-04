@@ -121,7 +121,8 @@ function run(argv) {
   }
 
   // Native HIG status suffix: colored status dot + tabular digit count / short label
-  // Automatically adapts text color to Light / Dark macOS menu bar via NSColor.labelColor.
+  // Uses NSMutableAttributedString.alloc.init + mutableString.appendString + setAttributesRange
+  // (in macOS JXA, NSAttributedString.alloc.initWithStringAttributes / initWithString are undefined on the class cluster).
   function makeStatusAttributedTitle(dotRgb, labelText) {
     var result = $.NSMutableAttributedString.alloc.init;
     if (!dotRgb && !labelText) {
@@ -129,6 +130,8 @@ function run(argv) {
     }
 
     if (dotRgb) {
+      var dotStart = result.length;
+      result.mutableString.appendString(" \u25cf");
       var dotColor = $.NSColor.colorWithSRGBRedGreenBlueAlpha(
         dotRgb[0] / 255.0,
         dotRgb[1] / 255.0,
@@ -143,16 +146,16 @@ function run(argv) {
           dotAttrs.setObjectForKey($.NSNumber.numberWithDouble(1.0), $.NSBaselineOffsetAttributeName);
         }
       } catch (e) {}
-      var dotPart = $.NSAttributedString.alloc.initWithStringAttributes(" \u25cf", dotAttrs);
-      result.appendAttributedString(dotPart);
+      result.setAttributesRange(dotAttrs, $.NSMakeRange(dotStart, result.length - dotStart));
     }
 
     if (labelText) {
+      var textStart = result.length;
+      result.mutableString.appendString(" " + String(labelText));
       var textAttrs = $.NSMutableDictionary.dictionary;
       textAttrs.setObjectForKey(getMonospacedLabelFont(), $.NSFontAttributeName);
       textAttrs.setObjectForKey($.NSColor.labelColor, $.NSForegroundColorAttributeName);
-      var textPart = $.NSAttributedString.alloc.initWithStringAttributes(" " + String(labelText), textAttrs);
-      result.appendAttributedString(textPart);
+      result.setAttributesRange(textAttrs, $.NSMakeRange(textStart, result.length - textStart));
     }
 
     return result;
@@ -310,7 +313,7 @@ function run(argv) {
               button.attributedTitle = makeStatusAttributedTitle(dotRgb, labelText);
               button.imagePosition = $.NSImageLeft;
             } else {
-              button.attributedTitle = $.NSAttributedString.alloc.initWithString("");
+              button.attributedTitle = $.NSMutableAttributedString.alloc.init;
               button.imagePosition = $.NSImageOnly;
             }
           }

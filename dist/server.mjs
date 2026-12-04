@@ -30492,7 +30492,7 @@ function loadSqliteLineageGraph(sqlitePath) {
   }
   return null;
 }
-function collectSqliteDescendants(rootCid, graph) {
+function collectSqliteDescendants(rootCid, graph, stopAtRootIds = null) {
   let start = String(rootCid || "").trim().toLowerCase(), visited = /* @__PURE__ */ new Set([start]);
   if (!graph) return [start];
   let queue = [start];
@@ -30500,7 +30500,7 @@ function collectSqliteDescendants(rootCid, graph) {
     let cur = queue.shift(), kids = graph.childrenByParent.get(cur);
     if (kids)
       for (let k of kids)
-        visited.has(k) || (visited.add(k), queue.push(k));
+        stopAtRootIds && stopAtRootIds.has(k) || visited.has(k) || (visited.add(k), queue.push(k));
   }
   return Array.from(visited);
 }
@@ -30579,25 +30579,41 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
   let cacheKey = `${cid}|${afterStepIndex}|${umInfo?.available ? umInfo.catalogVersion || "um" : "no-um"}|${brainRoot}`, cached2 = transcriptStatsCache.get(cacheKey);
   if (cached2 && cached2.sig === sig)
     return cached2.stats;
-  let inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, candidateChildUuids = /* @__PURE__ */ new Set();
+  let inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, candidateChildUuids = /* @__PURE__ */ new Set(), subagentToolCallIds = /* @__PURE__ */ new Set();
   try {
     let raw = fs11.readFileSync(tPath, "utf8"), selfLower = cid.toLowerCase();
     for (let line of raw.split(/\r?\n/)) {
       if (!line) continue;
-      if (afterStepIndex < 0 && (line.includes("invoke_subagent") || line.includes("conversationId") || line.includes('"swarm"') || line.includes("conversation_id"))) {
-        let matches = line.match(UUID_RE);
-        if (matches)
-          for (let m of matches) {
-            let ml = m.toLowerCase();
-            ml !== selfLower && candidateChildUuids.add(ml);
-          }
-      }
-      if (!line.includes('"PLANNER_RESPONSE"') && !line.includes('"CHECKPOINT"')) continue;
+      let isTokenStep = line.includes('"PLANNER_RESPONSE"') || line.includes('"CHECKPOINT"'), maybeSubagentLine = afterStepIndex < 0 && (line.includes("invoke_subagent") || line.includes('"swarm"') || /subagent\s+started|spawned\s+(?:subagent|worker)/i.test(line) || subagentToolCallIds.size > 0 && (line.includes('"TOOL_RESULT"') || line.includes('"GENERIC"')));
+      if (!isTokenStep && !maybeSubagentLine) continue;
       let obj;
       try {
         obj = JSON.parse(line);
       } catch {
         continue;
+      }
+      if (afterStepIndex < 0) {
+        if (obj.type === "PLANNER_RESPONSE" && Array.isArray(obj.tool_calls))
+          for (let tc of obj.tool_calls) {
+            let tcName = String(tc?.name || "").toLowerCase();
+            if (tcName === "invoke_subagent" || tcName === "swarm") {
+              let callId = String(tc.id || tc.call_id || tc.tool_call_id || "").trim();
+              callId && subagentToolCallIds.add(callId);
+            }
+          }
+        else if (obj.type === "TOOL_RESULT" || obj.type === "GENERIC") {
+          let tName = String(obj.tool_name || obj.name || "").toLowerCase(), callId = String(obj.tool_call_id || obj.call_id || obj.id || "").trim(), contentStr = typeof obj.content == "string" ? obj.content : JSON.stringify(obj.content || obj.output || obj.result || ""), isProjectHubOutput = /hub_(?:dispatch_thread|thread_list|thread_update|project_|upgrade_|sync_native_threads|wake_coordinator|attach_current_project)|conversation:\/\//i.test(
+            contentStr
+          );
+          if ((tName === "invoke_subagent" || tName === "swarm" || callId && subagentToolCallIds.has(callId) || !isProjectHubOutput && /invoke_subagent|subagent\s+started|spawned\s+(?:subagent|worker)/i.test(contentStr)) && !isProjectHubOutput) {
+            let matches = contentStr.match(UUID_RE);
+            if (matches)
+              for (let m of matches) {
+                let ml = m.toLowerCase();
+                ml !== selfLower && candidateChildUuids.add(ml);
+              }
+          }
+        }
       }
       if (obj.type !== "PLANNER_RESPONSE" && obj.type !== "CHECKPOINT") continue;
       let stepIdx = typeof obj.step_index == "number" ? obj.step_index : -1;
@@ -30630,7 +30646,7 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
   return transcriptStatsCache.size > 600 && transcriptStatsCache.clear(), transcriptStatsCache.set(cacheKey, { sig, stats }), stats;
 }
 function computeConversationUsage(conversationId, umInfo, opts = {}) {
-  let brainRoot = opts.brainRoot || DEFAULT_BRAIN_ROOT2, cid = String(conversationId || "").trim();
+  let brainRoot = opts.brainRoot || DEFAULT_BRAIN_ROOT2, stopAtRootIds = opts.stopAtRootIds instanceof Set ? opts.stopAtRootIds : null, cid = String(conversationId || "").trim();
   if (!cid || !/^[a-zA-Z0-9_-]{6,128}$/.test(cid))
     return {
       conversationId: cid,
@@ -30644,28 +30660,43 @@ function computeConversationUsage(conversationId, umInfo, opts = {}) {
       costUsd: umInfo?.available ? 0 : null,
       unpricedTokens: 0,
       hasUnpricedTokens: !1,
-      source: "empty"
+      source: "empty",
+      cascadeBreakdowns: []
     };
-  let graph = umInfo?.sqliteAvailable ? loadSqliteLineageGraph(umInfo.sqlitePath) : null, lowerRoot = cid.toLowerCase(), visited = new Set(graph ? collectSqliteDescendants(lowerRoot, graph) : [lowerRoot]), queue = Array.from(visited);
-  for (; queue.length > 0 && visited.size < 300; ) {
-    let cur = queue.shift(), parsed = parseTranscriptUsage(cur, umInfo, { brainRoot, afterStepIndex: -1 });
-    for (let childId of parsed.childConversationIds)
-      visited.has(childId) || (visited.add(childId), queue.push(childId));
+  let graph = umInfo?.sqliteAvailable ? loadSqliteLineageGraph(umInfo.sqlitePath) : null, lowerRoot = cid.toLowerCase(), inSqliteGraph = !!(graph && graph.exactIdByLower.has(lowerRoot)), visited = new Set(
+    inSqliteGraph ? collectSqliteDescendants(lowerRoot, graph, stopAtRootIds) : [lowerRoot]
+  );
+  if (!inSqliteGraph) {
+    let queue = [lowerRoot];
+    for (; queue.length > 0 && visited.size < 300; ) {
+      let cur = queue.shift(), parsed = parseTranscriptUsage(cur, umInfo, { brainRoot, afterStepIndex: -1 });
+      for (let childId of parsed.childConversationIds)
+        stopAtRootIds && stopAtRootIds.has(childId) || visited.has(childId) || (visited.add(childId), queue.push(childId));
+    }
   }
-  let allIds = Array.from(visited), sqliteByLower = graph ? readSqliteStepsForIds(umInfo.sqlitePath, allIds, graph, umInfo) : /* @__PURE__ */ new Map(), inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, usedSqlite = !1;
+  let allIds = Array.from(visited), sqliteByLower = graph ? readSqliteStepsForIds(umInfo.sqlitePath, allIds, graph, umInfo) : /* @__PURE__ */ new Map(), inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, usedSqlite = !1, cascadeBreakdowns = [];
   for (let idLower of allIds) {
-    let sq = sqliteByLower.get(idLower);
+    let cIn = 0, cCache = 0, cOut = 0, cTurns = 0, cCost = 0, cUnpriced = 0, sq = sqliteByLower.get(idLower);
     if (sq && sq.turns > 0) {
-      usedSqlite = !0, inputTokens += sq.inputTokens, cacheReadTokens += sq.cacheReadTokens, outputTokens += sq.outputTokens, turns += sq.turns, (idLower === lowerRoot && sq.lastModel || !lastModel && sq.lastModel) && (lastModel = sq.lastModel), umInfo?.available && (costUsd += sq.costUsd, unpricedTokens += sq.unpricedTokens);
+      usedSqlite = !0, cIn += sq.inputTokens, cCache += sq.cacheReadTokens, cOut += sq.outputTokens, cTurns += sq.turns, (idLower === lowerRoot && sq.lastModel || !lastModel && sq.lastModel) && (lastModel = sq.lastModel), umInfo?.available && (cCost += sq.costUsd, cUnpriced += sq.unpricedTokens);
       let delta = parseTranscriptUsage(idLower, umInfo, {
         brainRoot,
         afterStepIndex: sq.maxStepIndex
       });
-      delta.totalTokens > 0 && (inputTokens += delta.inputTokens, cacheReadTokens += delta.cacheReadTokens, outputTokens += delta.outputTokens, turns += delta.turns, idLower === lowerRoot && delta.lastModel && (lastModel = delta.lastModel), umInfo?.available && typeof delta.costUsd == "number" && (costUsd += delta.costUsd, unpricedTokens += delta.unpricedTokens));
+      delta.totalTokens > 0 && (cIn += delta.inputTokens, cCache += delta.cacheReadTokens, cOut += delta.outputTokens, cTurns += delta.turns, idLower === lowerRoot && delta.lastModel && (lastModel = delta.lastModel), umInfo?.available && typeof delta.costUsd == "number" && (cCost += delta.costUsd, cUnpriced += delta.unpricedTokens));
     } else {
       let tr = parseTranscriptUsage(idLower, umInfo, { brainRoot, afterStepIndex: -1 });
-      inputTokens += tr.inputTokens, cacheReadTokens += tr.cacheReadTokens, outputTokens += tr.outputTokens, turns += tr.turns, (idLower === lowerRoot && tr.lastModel || !lastModel && tr.lastModel) && (lastModel = tr.lastModel), umInfo?.available && typeof tr.costUsd == "number" && (costUsd += tr.costUsd, unpricedTokens += tr.unpricedTokens);
+      cIn += tr.inputTokens, cCache += tr.cacheReadTokens, cOut += tr.outputTokens, cTurns += tr.turns, (idLower === lowerRoot && tr.lastModel || !lastModel && tr.lastModel) && (lastModel = tr.lastModel), umInfo?.available && typeof tr.costUsd == "number" && (cCost += tr.costUsd, cUnpriced += tr.unpricedTokens);
     }
+    inputTokens += cIn, cacheReadTokens += cCache, outputTokens += cOut, turns += cTurns, costUsd += cCost, unpricedTokens += cUnpriced, cascadeBreakdowns.push({
+      cascadeId: idLower,
+      isSubagent: idLower !== lowerRoot,
+      inputTokens: cIn,
+      cacheReadTokens: cCache,
+      outputTokens: cOut,
+      costUsd: umInfo?.available ? cCost : null,
+      unpricedTokens: umInfo?.available ? cUnpriced : 0
+    });
   }
   return {
     conversationId: cid,
@@ -30679,14 +30710,25 @@ function computeConversationUsage(conversationId, umInfo, opts = {}) {
     costUsd: umInfo?.available ? costUsd : null,
     unpricedTokens: umInfo?.available ? unpricedTokens : 0,
     hasUnpricedTokens: !!(umInfo?.available && unpricedTokens > 0),
-    source: usedSqlite ? "usage_monitor_sqlite" : "transcript"
+    source: usedSqlite ? "usage_monitor_sqlite" : "transcript",
+    cascadeBreakdowns
   };
 }
 function computeProjectUsageSummary(proj, opts = {}) {
-  let umInfo = loadOptionalUsageMonitorPricing(opts), threads = listThreads(proj.defaultDir, { includeResolved: !0 }), entries = [], seenCids = /* @__PURE__ */ new Set();
+  let umInfo = loadOptionalUsageMonitorPricing(opts), threads = listThreads(proj.defaultDir, { includeResolved: !0 }), entries = [], seenCids = /* @__PURE__ */ new Set(), knownRootIds = /* @__PURE__ */ new Set();
+  proj.coordinatorConversationId && knownRootIds.add(proj.coordinatorConversationId.toLowerCase());
+  for (let th of threads)
+    th.conversationId && knownRootIds.add(th.conversationId.toLowerCase());
+  let makeStopSet = (selfCid) => {
+    let selfLower = String(selfCid || "").toLowerCase(), s = new Set(knownRootIds);
+    return s.delete(selfLower), s;
+  };
   if (proj.coordinatorConversationId) {
     seenCids.add(proj.coordinatorConversationId.toLowerCase());
-    let st = computeConversationUsage(proj.coordinatorConversationId, umInfo, opts);
+    let st = computeConversationUsage(proj.coordinatorConversationId, umInfo, {
+      ...opts,
+      stopAtRootIds: makeStopSet(proj.coordinatorConversationId)
+    });
     entries.push({
       id: "coordinator",
       threadId: null,
@@ -30702,7 +30744,10 @@ function computeProjectUsageSummary(proj, opts = {}) {
     let cidLower = th.conversationId ? th.conversationId.toLowerCase() : "";
     if (cidLower && seenCids.has(cidLower)) continue;
     cidLower && seenCids.add(cidLower);
-    let live = th.conversationId ? computeConversationUsage(th.conversationId, umInfo, opts) : null, fallbackIn = Number(th.tokenUsage?.inputTokens) || 0, fallbackCache = Number(th.tokenUsage?.cacheReadTokens) || 0, fallbackOut = Number(th.tokenUsage?.outputTokens) || 0, useLive = live && live.totalTokens > 0, inputTokens = useLive ? live.inputTokens : fallbackIn, cacheReadTokens = useLive ? live.cacheReadTokens : fallbackCache, outputTokens = useLive ? live.outputTokens : fallbackOut, totalTokens2 = inputTokens + cacheReadTokens + outputTokens, costUsd = null, unpricedTokens = 0;
+    let live = th.conversationId ? computeConversationUsage(th.conversationId, umInfo, {
+      ...opts,
+      stopAtRootIds: makeStopSet(th.conversationId)
+    }) : null, fallbackIn = Number(th.tokenUsage?.inputTokens) || 0, fallbackCache = Number(th.tokenUsage?.cacheReadTokens) || 0, fallbackOut = Number(th.tokenUsage?.outputTokens) || 0, useLive = live && live.totalTokens > 0, inputTokens = useLive ? live.inputTokens : fallbackIn, cacheReadTokens = useLive ? live.cacheReadTokens : fallbackCache, outputTokens = useLive ? live.outputTokens : fallbackOut, totalTokens2 = inputTokens + cacheReadTokens + outputTokens, costUsd = null, unpricedTokens = 0;
     if (umInfo.available)
       if (useLive && typeof live.costUsd == "number")
         costUsd = live.costUsd, unpricedTokens = live.unpricedTokens || 0;
@@ -30728,17 +30773,28 @@ function computeProjectUsageSummary(proj, opts = {}) {
       costUsd,
       unpricedTokens,
       hasUnpricedTokens: !!(umInfo.available && unpricedTokens > 0),
-      source: useLive ? live.source : "thread_db"
+      source: useLive ? live.source : "thread_db",
+      cascadeBreakdowns: useLive ? live.cascadeBreakdowns : null
     });
   }
-  let totalInputTokens = 0, totalCacheReadTokens = 0, totalOutputTokens = 0, totalTokens = 0, totalCostUsd = 0, totalSubagents = 0, totalUnpricedTokens = 0;
+  let totalInputTokens = 0, totalCacheReadTokens = 0, totalOutputTokens = 0, totalTokens = 0, totalCostUsd = 0, totalUnpricedTokens = 0, countedCascadeIds = /* @__PURE__ */ new Set(), countedSubagentIds = /* @__PURE__ */ new Set();
   for (let e of entries)
-    totalInputTokens += e.inputTokens, totalCacheReadTokens += e.cacheReadTokens, totalOutputTokens += e.outputTokens, totalTokens += e.totalTokens, totalSubagents += e.subagentCount || 0, umInfo.available && typeof e.costUsd == "number" && (totalCostUsd += e.costUsd, totalUnpricedTokens += e.unpricedTokens || 0);
-  let items = entries.map((e) => ({
-    ...e,
-    sharePct: totalTokens > 0 ? Math.round(e.totalTokens / totalTokens * 1e3) / 10 : 0,
-    displayCost: umInfo.available && typeof e.costUsd == "number" ? Math.round(e.costUsd * umInfo.fxRate * 1e4) / 1e4 : null
-  })).sort((a, b) => b.totalTokens - a.totalTokens);
+    if (Array.isArray(e.cascadeBreakdowns) && e.cascadeBreakdowns.length > 0)
+      for (let b of e.cascadeBreakdowns)
+        countedCascadeIds.has(b.cascadeId) || (countedCascadeIds.add(b.cascadeId), b.isSubagent && countedSubagentIds.add(b.cascadeId), totalInputTokens += b.inputTokens, totalCacheReadTokens += b.cacheReadTokens, totalOutputTokens += b.outputTokens, totalTokens += b.inputTokens + b.cacheReadTokens + b.outputTokens, umInfo.available && typeof b.costUsd == "number" && (totalCostUsd += b.costUsd, totalUnpricedTokens += b.unpricedTokens || 0));
+    else {
+      let syntheticKey = e.conversationId ? e.conversationId.toLowerCase() : `thread:${e.id}`;
+      if (countedCascadeIds.has(syntheticKey)) continue;
+      countedCascadeIds.add(syntheticKey), totalInputTokens += e.inputTokens, totalCacheReadTokens += e.cacheReadTokens, totalOutputTokens += e.outputTokens, totalTokens += e.totalTokens, umInfo.available && typeof e.costUsd == "number" && (totalCostUsd += e.costUsd, totalUnpricedTokens += e.unpricedTokens || 0);
+    }
+  let totalSubagents = countedSubagentIds.size, items = entries.map((e) => {
+    let { cascadeBreakdowns: _omit, ...publicEntry } = e;
+    return {
+      ...publicEntry,
+      sharePct: totalTokens > 0 ? Math.round(e.totalTokens / totalTokens * 1e3) / 10 : 0,
+      displayCost: umInfo.available && typeof e.costUsd == "number" ? Math.round(e.costUsd * umInfo.fxRate * 1e4) / 1e4 : null
+    };
+  }).sort((a, b) => b.totalTokens - a.totalTokens);
   return {
     projectKey: proj.key,
     projectName: proj.name,
@@ -31247,7 +31303,7 @@ function saveUiPrefs(patch = {}) {
 }
 var APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.3.1"
+  version: "1.3.2"
 });
 function okJson(summaryText, structured) {
   return {
@@ -31390,7 +31446,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }
   return {
-    version: "1.3.1",
+    version: "1.3.2",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -33212,4 +33268,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.3.1 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.3.2 ready (globalDataDir=${globalDataDir})`);

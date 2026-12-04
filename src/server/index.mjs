@@ -99,7 +99,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.3.1"
+  version: "1.3.2"
 });
 
 function okJson(summaryText, structured) {
@@ -285,7 +285,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   }
 
   return {
-    version: "1.3.1",
+    version: "1.3.2",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -2390,4 +2390,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.3.1 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.3.2 ready (globalDataDir=${globalDataDir})`);
