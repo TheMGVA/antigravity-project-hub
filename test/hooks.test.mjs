@@ -145,7 +145,8 @@ try {
   const coordUpMsg = coordUpgrade1.injectSteps?.[0]?.systemMessage?.systemMessage || "";
   assert.equal(coordUpMsg.includes("协调者协议热升级"), true, "Expected one-shot protocol hot-upgrade for existing Coordinator");
   assert.equal(coordUpMsg.includes("默认极简回复"), true);
-  assert.equal(coordUpMsg.includes("传 What + Context + Redlines"), true);
+  assert.equal(coordUpMsg.includes("What + Context + Constraints"), true);
+  assert.equal(coordUpMsg.includes("hub_send_thread_message"), true);
 
   // 9. Subsequent PreInvocation on the upgraded Coordinator with unchanged MEMORY.md MUST be a clean no-op (never repeats!)
   const coordUpgrade2 = runHook({
@@ -294,7 +295,106 @@ try {
   });
   assert.deepEqual(nudge2, {}, "Memory lag nudge must not repeat for the same unsynced count");
 
-  console.log("ALL 15 PHASE 2 HOOK TESTS PASSED!");
+  // 16. v1.4.1: [HUB_MEMORY: ...] tag extracted in Stop hook & forwarded to Coordinator callback
+  const memThread = createThreadRecord(projDir, {
+    conversationId: "conv-th-memnote",
+    title: "SQLite WAL Tuning",
+    model: "gemini-4-neon-xhigh"
+  });
+  registerThreadConversation(config.key, memThread.id, "conv-th-memnote", memThread.title, globalDir);
+  const memNoteTranscript = path.join(tmpRoot, "memnote-transcript.jsonl");
+  fs.writeFileSync(
+    memNoteTranscript,
+    [
+      JSON.stringify({ type: "USER_INPUT", content: "Tune SQLite lock timeout" }),
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        model: "gemini-4-neon-xhigh",
+        input_tokens: 200,
+        output_tokens: 80,
+        content: "Updated busy_timeout to 8000ms.\n[HUB_MEMORY: state.db 必须先执行 PRAGMA busy_timeout=8000 再建表]\n[HUB_SUMMARY: 完成 SQLite 锁超时优化]"
+      })
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  runHook({
+    hookEventName: "Stop",
+    conversationId: "conv-th-memnote",
+    terminationReason: "NO_TOOL_CALL",
+    transcriptPath: memNoteTranscript,
+    fullyIdle: true
+  });
+  const memWake = listPendingEventFiles(globalDir)
+    .map((f) => readJsonSafe(f))
+    .reverse()
+    .find((e) => e.type === "wake_coordinator" && e.threadConversationId === "conv-th-memnote");
+  assert.ok(memWake, "Expected wake_coordinator with HUB_MEMORY note");
+  assert.equal(memWake.message.includes("state.db 必须先执行 PRAGMA busy_timeout=8000 再建表"), true);
+
+  // 17. v1.4.1: Self-echo suppression when Coordinator itself just called hub_memory_write
+  await new Promise((r) => setTimeout(r, 30));
+  writeMemory(projDir, { target: "index", content: "# Memory\n- Baseline latency = 42ms p95.\n- SELF_EDIT: Updated by coordinator." });
+  const selfWriteTranscript = path.join(tmpRoot, "coord-self-write.jsonl");
+  fs.writeFileSync(
+    selfWriteTranscript,
+    [
+      JSON.stringify({ type: "CHECKPOINT", step_index: 50 }),
+      JSON.stringify({ type: "PLANNER_RESPONSE", tool_calls: [{ name: "hub_memory_write", args: {} }] })
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  const selfEchoRes = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-coord-new",
+    workspacePaths: [projDir],
+    transcriptPath: selfWriteTranscript
+  });
+  assert.deepEqual(selfEchoRes, {}, "Coordinator's own hub_memory_write must NOT self-echo MEMORY.md diff");
+
+  // 18. v1.4.1: Race-proof PreInvocation injects full context + Thread Protocol ONCE if SessionStart was missed
+  const thMissedSs = createThreadRecord(projDir, {
+    conversationId: "conv-th-missed-ss",
+    title: "Missed SessionStart Sim",
+    model: "gemini-4-hydrogen-medium"
+  });
+  registerThreadConversation(config.key, thMissedSs.id, "conv-th-missed-ss", thMissedSs.title, globalDir);
+  const raceFull1 = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-th-missed-ss",
+    workspacePaths: [projDir]
+  });
+  const raceFullText = (raceFull1.injectSteps || []).map((s) => s.systemMessage?.systemMessage || "").join("\n");
+  assert.equal(raceFullText.includes("RULE_ALPHA"), true, "Missed SessionStart fallback must inject instructions");
+  assert.equal(raceFullText.includes("讨论串执行与汇报协议"), true, "Missed SessionStart fallback must inject Thread Protocol");
+  const raceFull2 = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-th-missed-ss",
+    workspacePaths: [projDir]
+  });
+  assert.deepEqual(raceFull2, {}, "Race-proof fallback must only inject ONCE");
+
+  // 19. v1.4.1: Race-proof project_chat -> thread upgrade injects ONLY Thread Protocol (no duplicate MEMORY.md!)
+  runHook({
+    hookEventName: "SessionStart",
+    conversationId: "conv-th-race-upgrade",
+    workspacePaths: [projDir]
+  });
+  const thRaceUpg = createThreadRecord(projDir, {
+    conversationId: "conv-th-race-upgrade",
+    title: "Race Upgrade Thread",
+    model: "gemini-4-hydrogen-medium"
+  });
+  registerThreadConversation(config.key, thRaceUpg.id, "conv-th-race-upgrade", thRaceUpg.title, globalDir);
+  const raceProto = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-th-race-upgrade",
+    workspacePaths: [projDir]
+  });
+  const raceProtoText = (raceProto.injectSteps || []).map((s) => s.systemMessage?.systemMessage || "").join("\n");
+  assert.equal(raceProtoText.includes("讨论串执行与汇报协议"), true, "Must inject Thread Protocol after project_chat -> thread race");
+  assert.equal(raceProtoText.includes("RULE_ALPHA"), false, "Must NOT duplicate instructions/MEMORY.md already injected in SessionStart");
+
+  console.log("ALL 19 PHASE 2 HOOK TESTS PASSED!");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

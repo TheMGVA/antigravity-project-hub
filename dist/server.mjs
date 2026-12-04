@@ -29429,7 +29429,7 @@ async function syncExistingProjectConversations({
     "1. \u7528 `hub_memory_write` \u63D0\u70BC\u51FA\u7CBE\u70BC\u7684\u521D\u59CB `MEMORY.md`\uFF08\u4FDD\u7559\u6307\u5411 `legacy-history.md` \u7684\u7D22\u5F15\u884C\uFF09\uFF1B",
     "2. \u5982\u6709\u65E2\u6709\u89C4\u8303\u6587\u6863\uFF0C\u7528 `hub_instructions_write` \u6574\u7406\u521D\u59CB\u9879\u76EE\u6307\u4EE4\uFF08\u4E0D\u4FEE\u6539\u539F AGENTS.md\uFF09\uFF1B",
     "3. \u7528 `hub_dashboard_upsert` \u521B\u5EFA\u7B2C\u4E00\u7248\u300C\u9879\u76EE\u8FDB\u5EA6\u603B\u89C8\u300D\u770B\u677F\uFF1B",
-    "4. \u8C03\u7528 `open_project_hub` \u5E76\u5411\u7528\u6237\u6C47\u62A5\u5347\u7EA7\u5B8C\u6210\u60C5\u51B5\u3002"
+    "4. \u8C03\u7528 `open_project_hub` \u5E76\u5411\u7528\u6237\u8F93\u51FA\u7CBE\u7B80\u6C47\u603B\uFF08\u2264 8 \u884C\uFF1A\u6536\u7F16\u6570\u91CF\u3001\u5DF2\u521D\u59CB\u5316\u7684\u8BB0\u5FC6/\u770B\u677F\u53CA\u5F53\u524D\u9700\u5173\u6CE8\u7684\u5F85\u529E\u5373\u53EF\uFF09\u3002"
   ].filter(Boolean).join(`
 `);
   return {
@@ -30212,7 +30212,7 @@ function cleanUserInputText(raw) {
   let text = raw, reqMatch = text.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i);
   reqMatch ? text = reqMatch[1] : text = text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "").replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, ""), text = text.trim();
   let viaPanelFollowup = !1;
-  text.startsWith("[Project Hub \u9762\u677F\u8FFD\u95EE]") && (viaPanelFollowup = !0, text = text.replace(/^\[Project Hub 面板追问\]\s*/i, "").trim());
+  /^\[Project Hub (?:面板追问|协调者追加指令)\]/.test(text) && (viaPanelFollowup = !0, text = text.replace(/^\[Project Hub (?:面板追问|协调者追加指令)\]\s*/i, "").trim());
   let injectedContext = !1;
   if (/^\[Project Hub (?:讨论串任务|定时例程讨论串)\]/.test(text)) {
     injectedContext = !0;
@@ -30228,11 +30228,12 @@ function cleanUserInputText(raw) {
 function parseSystemMessage(raw) {
   if (!raw || typeof raw != "string") return null;
   let lastOpen = raw.lastIndexOf("<SYSTEM_MESSAGE>"), lastClose = raw.lastIndexOf("</SYSTEM_MESSAGE>"), inner = (lastOpen >= 0 && lastClose > lastOpen ? raw.slice(lastOpen + 16, lastClose) : raw).trim();
-  if (!inner || /sender=[^\s]+\/task-\d+/i.test(inner) || /\[Project Hub 共享记忆增量同步/.test(inner)) return null;
+  if (!inner || /sender=[^\s]+\/task-\d+/i.test(inner) || /\[Project Hub (?:自动上下文注入|记忆热同步|共享记忆增量同步|协调者协议热升级|上下文压缩后协议保鲜提醒|记忆同步提醒)/.test(inner))
+    return null;
   let msgMatch = inner.match(/^\[Message\][^\n]*?content=([\s\S]*)$/i);
   if (msgMatch) {
     let payload = msgMatch[1].trim(), viaPanelFollowup = !1;
-    return payload.startsWith("[Project Hub \u9762\u677F\u8FFD\u95EE]") && (viaPanelFollowup = !0, payload = payload.replace(/^\[Project Hub 面板追问\]\s*/i, "").trim()), payload ? {
+    return /^\[Project Hub (?:面板追问|协调者追加指令)\]/.test(payload) && (viaPanelFollowup = !0, payload = payload.replace(/^\[Project Hub (?:面板追问|协调者追加指令)\]\s*/i, "").trim()), payload ? {
       text: payload.slice(0, MAX_ITEM_CHARS),
       viaPanelFollowup
     } : null;
@@ -30382,12 +30383,18 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
       let askQuestions = parseAskQuestionCalls(obj.tool_calls), visibleRaw = typeof content == "string" ? content.trim() : "";
       if (visibleRaw) {
         flushTools();
-        let hubSummary = "", hubWaiting = "", sumMatch = visibleRaw.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
+        let hubSummary = "", hubWaiting = "", hubMemories = [], sumMatch = visibleRaw.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
         sumMatch && (hubSummary = sumMatch[1].trim());
         let waitMatch = visibleRaw.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
         waitMatch && (hubWaiting = waitMatch[1].trim());
+        let memRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi, mm;
+        for (; (mm = memRe.exec(visibleRaw)) !== null && hubMemories.length < 5; ) {
+          let mTxt = mm[1].trim();
+          mTxt && !hubMemories.includes(mTxt) && hubMemories.push(mTxt);
+        }
         let cleanedReply = visibleRaw.replace(/\n?\s*\[HUB_SUMMARY:\s*[^\]]+\]\s*/gi, `
 `).replace(/\n?\s*\[HUB_WAITING:\s*[^\]]+\]\s*/gi, `
+`).replace(/\n?\s*\[HUB_MEMORY:\s*[^\]]+\]\s*/gi, `
 `).trim().slice(0, MAX_ITEM_CHARS);
         items.push({
           kind: "assistant",
@@ -30396,6 +30403,7 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
           model: obj.model || lastModel || null,
           hubSummary,
           hubWaiting,
+          hubMemories,
           toolCount: Array.isArray(obj.tool_calls) ? obj.tool_calls.length : 0,
           createdAt: obj.created_at || null
         });
@@ -31404,7 +31412,7 @@ function saveUiPrefs(patch = {}) {
 }
 var APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.4.0"
+  version: "1.4.1"
 });
 function okJson(summaryText, structured) {
   return {
@@ -31583,7 +31591,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }
   return {
-    version: "1.4.0",
+    version: "1.4.1",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -31601,27 +31609,14 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   };
 }
 async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, existingConversationId, scopePaths = [] }) {
-  let proj = requireProject(projectKey), chosenModel = model || proj.models?.threadDefault || "inherit", chosenDir = workDir || proj.defaultDir, cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [], instr = readInstructions(proj.defaultDir), mem = getMemoryStatus(proj.defaultDir), linkedList = (proj.linkedDirs || []).map((d) => `- ${d.label}${d.isDefault ? " (\u9ED8\u8BA4)" : ""}: ${d.path}`).join(`
-`), fullPrompt = [
+  let proj = requireProject(projectKey), chosenModel = model || proj.models?.threadDefault || "inherit", chosenDir = workDir || proj.defaultDir, cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [], fullPrompt = [
     `[Project Hub \u8BA8\u8BBA\u4E32\u4EFB\u52A1] \u9879\u76EE\uFF1A${proj.name} (${proj.key})`,
     `\u4EFB\u52A1\u6807\u9898\uFF1A${title}`,
     `\u5DE5\u4F5C\u76EE\u5F55\uFF1A${chosenDir}`,
     cleanScopes.length > 0 ? `\u8D1F\u8D23\u8303\u56F4\uFF08\u9632\u5E76\u884C\u4FEE\u6539\u51B2\u7A81\uFF09\uFF1A${cleanScopes.join(", ")}` : "",
-    linkedList ? `\u9879\u76EE\u5173\u8054\u76EE\u5F55\uFF1A
-${linkedList}` : "",
-    instr.content.trim() ? `---
-### \u9879\u76EE\u6307\u4EE4
-${instr.content.trim()}` : "",
-    mem.index.content.trim() ? `---
-### \u9879\u76EE\u5171\u4EAB\u8BB0\u5FC6 (MEMORY.md)
-${mem.index.content.trim()}` : "",
-    mem.topics.length > 0 ? `### \u53EF\u6309\u9700\u8BFB\u53D6\u7684\u4E13\u9898\u8BB0\u5FC6 (${path13.join(proj.defaultDir, ".project-hub", "memory", "topics")})
-` + mem.topics.map((t) => `- ${t.filename}: ${t.preview}`).join(`
-`) : "",
     `---
 ### \u672C\u8BA8\u8BBA\u4E32\u5177\u4F53\u4EFB\u52A1
-${prompt}`,
-    "---\n### \u5B8C\u5DE5\u6C47\u62A5\u89C4\u8303\n\u5B8C\u6210\u672C\u8F6E\u5DE5\u4F5C\u65F6\uFF0C\u8BF7\u5728\u56DE\u590D\u672B\u5C3E\u9644\u4E0A\u4E00\u884C\u7B80\u77ED\u72B6\u6001\u6807\u7B7E\uFF1A\n`[HUB_SUMMARY: \u7528\u4E00\u53E5\u8BDD\u6982\u62EC\u5F53\u524D\u7ED3\u679C\u6216\u5361\u70B9]`\n\u82E5\u9700\u8981\u7528\u6237\u4EBA\u5DE5\u51B3\u7B56/\u8F6C\u53D1/\u786E\u8BA4\uFF0C\u8BF7\u518D\u9644\u4E00\u884C\uFF1A`[HUB_WAITING: \u9700\u8981\u7528\u6237\u505A\u7684\u5177\u4F53\u4E8B\u9879]`"
+${prompt}`
   ].filter(Boolean).join(`
 
 `), preThreadId = `th_${crypto4.randomBytes(5).toString("hex")}`, convId = existingConversationId || null, dispatchMode = "existing";
@@ -31666,6 +31661,63 @@ ${prompt}`,
     thread,
     dispatchMode,
     link: convId ? `conversation://${convId}` : null
+  };
+}
+async function sendThreadFollowupCore(proj, threadIdOrConvId, { message, attachments = [], senderTag = "Project Hub \u9762\u677F\u8FFD\u95EE" } = {}) {
+  let thread = getThreadById(proj.defaultDir, threadIdOrConvId) || getThreadByConversationId(proj.defaultDir, threadIdOrConvId);
+  if (!thread)
+    throw new Error(`Thread not found: ${threadIdOrConvId}`);
+  if (!thread.conversationId)
+    throw new Error("\u8BE5\u8BA8\u8BBA\u4E32\u5C1A\u672A\u5173\u8054\u539F\u751F\u4F1A\u8BDD ID\uFF0C\u65E0\u6CD5\u53D1\u9001\u8FFD\u95EE\u3002");
+  let cleanMsg = String(message || "").trim();
+  if (!cleanMsg)
+    throw new Error("\u8FFD\u95EE\u5185\u5BB9\u4E0D\u80FD\u4E3A\u7A7A\u3002");
+  if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir))
+    try {
+      await updateConversation(thread.conversationId, { archived: !1 });
+    } catch {
+    }
+  let updatedThread = updateThreadRecord(proj.defaultDir, thread.id, {
+    status: "working",
+    statusSummary: "\u5DF2\u53D1\u9001\u8FFD\u95EE\uFF0C\u6B63\u5728\u5904\u7406\u2026",
+    waitingReason: "",
+    unread: !1
+  }), attachedDirs = Array.isArray(attachments) ? attachments.filter((a) => a.isDir) : [], attachedFiles = Array.isArray(attachments) ? attachments.filter((a) => !a.isDir) : [], attachParts = [];
+  attachedDirs.length > 0 && attachParts.push(
+    `[\u5F15\u7528\u6587\u4EF6\u5939\uFF08\u8BF7\u7528 list_dir / find_by_name \u67E5\u770B\uFF09]
+${attachedDirs.map((a) => `- ${a.label}: ${a.path}`).join(`
+`)}`
+  ), attachedFiles.length > 0 && attachParts.push(
+    `[\u9644\u52A0/\u63D0\u53CA\u6587\u4EF6\uFF08\u8BF7\u7528 read_file \u67E5\u770B\uFF09]
+${attachedFiles.map((a) => `- ${a.label}: ${a.path}`).join(`
+`)}`
+  );
+  let attachBlock = attachParts.length > 0 ? `
+
+${attachParts.join(`
+
+`)}` : "", { id } = enqueueEvent(
+    {
+      type: "send_thread_message",
+      projectKey: proj.key,
+      projectName: proj.name,
+      threadId: thread.id,
+      conversationId: thread.conversationId,
+      title: `\u8FFD\u95EE \xB7 ${thread.title}`,
+      message: `[${senderTag}]
+${cleanMsg}${attachBlock}`
+    },
+    globalDataDir
+  );
+  return addActivityLog(proj.defaultDir, {
+    eventType: "thread_followup_sent",
+    threadId: thread.id,
+    conversationId: thread.conversationId,
+    summary: `Follow-up sent to '${thread.title}': ${cleanMsg.slice(0, 80)}`
+  }), {
+    eventId: id,
+    thread: updatedThread || thread,
+    link: `conversation://${thread.conversationId}`
   };
 }
 server.registerResource(
@@ -32401,6 +32453,70 @@ server.registerTool(
   }
 );
 server.registerTool(
+  "hub_send_thread_message",
+  {
+    title: "Send Follow-Up Message to Existing Project Thread",
+    description: "Send a follow-up instruction, clarification, or refinement to an EXISTING tracked worker thread (automatically unarchiving if previously resolved and marking it 'working'). Prefer this over hub_dispatch_thread whenever continuing or adjusting an existing thread's topic.",
+    inputSchema: {
+      projectKey: external_exports.string().min(1),
+      threadIdOrConversationId: external_exports.string().min(1).describe("Thread ID (th_...) or native conversationId UUID."),
+      message: external_exports.string().min(1).max(16e3).describe("Concise follow-up instruction preserving the user's intent without micromanaging implementation steps."),
+      attachments: external_exports.array(
+        external_exports.object({
+          label: external_exports.string().min(1).max(200),
+          path: external_exports.string().min(1).max(1e3),
+          isDir: external_exports.boolean().optional()
+        })
+      ).max(10).optional()
+    }
+  },
+  async ({ projectKey, threadIdOrConversationId, message, attachments = [] }) => {
+    try {
+      let proj = requireProject(projectKey), res = await sendThreadFollowupCore(proj, threadIdOrConversationId, {
+        message,
+        attachments,
+        senderTag: "Project Hub \u534F\u8C03\u8005\u8FFD\u52A0\u6307\u4EE4"
+      });
+      return okJson(
+        `Queued follow-up to thread '${res.thread.title}' (${res.thread.id}) -> [${res.thread.title}](${res.link}).`,
+        { ok: !0, ...res }
+      );
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
+  "hub_thread_read",
+  {
+    title: "Read Cleaned Thread Transcript",
+    description: "Read recent cleaned user/assistant turns, compact tool summaries, ask_question alerts, and live runState of a tracked project thread when the callback excerpt is not enough for review.",
+    inputSchema: {
+      projectKey: external_exports.string().min(1),
+      threadIdOrConversationId: external_exports.string().min(1),
+      limit: external_exports.number().int().min(5).max(100).optional()
+    }
+  },
+  async ({ projectKey, threadIdOrConversationId, limit = 24 }) => {
+    try {
+      let proj = requireProject(projectKey), thread = getThreadById(proj.defaultDir, threadIdOrConversationId) || getThreadByConversationId(proj.defaultDir, threadIdOrConversationId);
+      if (!thread) return errText(`Thread not found: ${threadIdOrConversationId}`);
+      let transcript = readThreadTranscript(thread.conversationId, { limit }), liveRunState = null;
+      if (thread.conversationId && isConversationApiAvailable(globalDataDir))
+        try {
+          liveRunState = (await getConversation(thread.conversationId))?.state?.runState || null;
+        } catch {
+        }
+      return okJson(
+        `Read ${transcript.items.length} item(s) from thread '${thread.title}' (status=${thread.status}, liveRunState=${liveRunState || "unknown"}).`,
+        { thread, liveRunState, transcript }
+      );
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
   "hub_wake_coordinator",
   {
     title: "Wake Coordinator Conversation via Sidecar",
@@ -32446,8 +32562,8 @@ server.registerTool(
 server.registerTool(
   "hub_notify_user",
   {
-    title: "Send Windows Desktop Alert",
-    description: "Enqueue a Windows desktop notification (Toast + sound + taskbar tray badge & flash) through hub-daemon.",
+    title: "Send Cross-Platform Desktop Alert",
+    description: "Enqueue a cross-platform desktop notification (Windows Toast + Tray badge/flash, macOS System Notification + Menu Bar status dot, Linux notify-send) through hub-daemon.",
     inputSchema: {
       title: external_exports.string().min(1),
       body: external_exports.string().min(1),
@@ -33217,58 +33333,15 @@ server.registerTool(
   },
   async ({ projectKey, threadId, message, attachments = [] }) => {
     try {
-      let proj = requireProject(projectKey), thread = getThreadById(proj.defaultDir, threadId);
-      if (!thread) return errText(`Thread not found: ${threadId}`);
-      if (!thread.conversationId)
-        return errText("\u8BE5\u8BA8\u8BBA\u4E32\u5C1A\u672A\u5173\u8054\u539F\u751F\u4F1A\u8BDD ID\uFF0C\u65E0\u6CD5\u53D1\u9001\u8FFD\u95EE\u3002");
-      let cleanMsg = String(message || "").trim();
-      if (!cleanMsg) return errText("\u8FFD\u95EE\u5185\u5BB9\u4E0D\u80FD\u4E3A\u7A7A\u3002");
-      if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir))
-        try {
-          await updateConversation(thread.conversationId, { archived: !1 });
-        } catch {
-        }
-      let updatedThread = updateThreadRecord(proj.defaultDir, thread.id, {
-        status: "working",
-        statusSummary: "\u5DF2\u53D1\u9001\u8FFD\u95EE\uFF0C\u6B63\u5728\u5904\u7406\u2026",
-        waitingReason: "",
-        unread: !1
-      }), attachedDirs = Array.isArray(attachments) ? attachments.filter((a) => a.isDir) : [], attachedFiles = Array.isArray(attachments) ? attachments.filter((a) => !a.isDir) : [], attachParts = [];
-      attachedDirs.length > 0 && attachParts.push(
-        `[\u5F15\u7528\u6587\u4EF6\u5939\uFF08\u8BF7\u7528 list_dir / find_by_name \u67E5\u770B\uFF09]
-${attachedDirs.map((a) => `- ${a.label}: ${a.path}`).join(`
-`)}`
-      ), attachedFiles.length > 0 && attachParts.push(
-        `[\u9644\u52A0/\u63D0\u53CA\u6587\u4EF6\uFF08\u8BF7\u7528 read_file \u67E5\u770B\uFF09]
-${attachedFiles.map((a) => `- ${a.label}: ${a.path}`).join(`
-`)}`
-      );
-      let attachBlock = attachParts.length > 0 ? `
-
-${attachParts.join(`
-
-`)}` : "", { id } = enqueueEvent(
-        {
-          type: "send_thread_message",
-          projectKey: proj.key,
-          projectName: proj.name,
-          threadId: thread.id,
-          conversationId: thread.conversationId,
-          title: `\u8FFD\u95EE \xB7 ${thread.title}`,
-          message: `[Project Hub \u9762\u677F\u8FFD\u95EE]
-${cleanMsg}${attachBlock}`
-        },
-        globalDataDir
-      );
-      return addActivityLog(proj.defaultDir, {
-        eventType: "thread_followup_sent",
-        threadId: thread.id,
-        conversationId: thread.conversationId,
-        summary: `Panel follow-up sent to '${thread.title}': ${cleanMsg.slice(0, 80)}`
-      }), appOk({
+      let proj = requireProject(projectKey), res = await sendThreadFollowupCore(proj, threadId, {
+        message,
+        attachments,
+        senderTag: "Project Hub \u9762\u677F\u8FFD\u95EE"
+      });
+      return appOk({
         ok: !0,
-        eventId: id,
-        thread: updatedThread || thread,
+        eventId: res.eventId,
+        thread: res.thread,
         snapshot: buildAppSnapshot(projectKey)
       });
     } catch (e) {
@@ -33419,4 +33492,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.4.0 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.4.1 ready (globalDataDir=${globalDataDir})`);

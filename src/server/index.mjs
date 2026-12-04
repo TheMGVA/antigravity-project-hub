@@ -100,7 +100,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.4.0"
+  version: "1.4.1"
 });
 
 function okJson(summaryText, structured) {
@@ -349,7 +349,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   }
 
   return {
-    version: "1.4.0",
+    version: "1.4.1",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -375,26 +375,14 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
     ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12)
     : [];
 
-  const instr = readInstructions(proj.defaultDir);
-  const mem = getMemoryStatus(proj.defaultDir);
-  const linkedList = (proj.linkedDirs || [])
-    .map((d) => `- ${d.label}${d.isDefault ? " (默认)" : ""}: ${d.path}`)
-    .join("\n");
-
+  // Keep Turn-0 USER_INPUT clean and concise — SessionStart (with PreInvocation race-proof fallback)
+  // injects instructions.md, MEMORY.md, topic index, and the Thread Execution Protocol exactly ONCE.
   const fullPrompt = [
     `[Project Hub 讨论串任务] 项目：${proj.name} (${proj.key})`,
     `任务标题：${title}`,
     `工作目录：${chosenDir}`,
     cleanScopes.length > 0 ? `负责范围（防并行修改冲突）：${cleanScopes.join(", ")}` : "",
-    linkedList ? `项目关联目录：\n${linkedList}` : "",
-    instr.content.trim() ? `---\n### 项目指令\n${instr.content.trim()}` : "",
-    mem.index.content.trim() ? `---\n### 项目共享记忆 (MEMORY.md)\n${mem.index.content.trim()}` : "",
-    mem.topics.length > 0
-      ? `### 可按需读取的专题记忆 (${path.join(proj.defaultDir, ".project-hub", "memory", "topics")})\n` +
-        mem.topics.map((t) => `- ${t.filename}: ${t.preview}`).join("\n")
-      : "",
-    `---\n### 本讨论串具体任务\n${prompt}`,
-    `---\n### 完工汇报规范\n完成本轮工作时，请在回复末尾附上一行简短状态标签：\n\`[HUB_SUMMARY: 用一句话概括当前结果或卡点]\`\n若需要用户人工决策/转发/确认，请再附一行：\`[HUB_WAITING: 需要用户做的具体事项]\``
+    `---\n### 本讨论串具体任务\n${prompt}`
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -462,6 +450,88 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
     thread,
     dispatchMode,
     link: convId ? `conversation://${convId}` : null
+  };
+}
+
+async function sendThreadFollowupCore(
+  proj,
+  threadIdOrConvId,
+  { message, attachments = [], senderTag = "Project Hub 面板追问" } = {}
+) {
+  const thread =
+    getThreadById(proj.defaultDir, threadIdOrConvId) ||
+    getThreadByConversationId(proj.defaultDir, threadIdOrConvId);
+  if (!thread) {
+    throw new Error(`Thread not found: ${threadIdOrConvId}`);
+  }
+  if (!thread.conversationId) {
+    throw new Error("该讨论串尚未关联原生会话 ID，无法发送追问。");
+  }
+
+  const cleanMsg = String(message || "").trim();
+  if (!cleanMsg) {
+    throw new Error("追问内容不能为空。");
+  }
+
+  // Automatically unarchive native conversation if thread was resolved & auto-archived
+  if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir)) {
+    try {
+      await updateConversation(thread.conversationId, { archived: false });
+    } catch {
+      // Best-effort
+    }
+  }
+
+  const updatedThread = updateThreadRecord(proj.defaultDir, thread.id, {
+    status: "working",
+    statusSummary: "已发送追问，正在处理…",
+    waitingReason: "",
+    unread: false
+  });
+
+  const attachedDirs = Array.isArray(attachments) ? attachments.filter((a) => a.isDir) : [];
+  const attachedFiles = Array.isArray(attachments) ? attachments.filter((a) => !a.isDir) : [];
+  const attachParts = [];
+  if (attachedDirs.length > 0) {
+    attachParts.push(
+      `[引用文件夹（请用 list_dir / find_by_name 查看）]\n${attachedDirs
+        .map((a) => `- ${a.label}: ${a.path}`)
+        .join("\n")}`
+    );
+  }
+  if (attachedFiles.length > 0) {
+    attachParts.push(
+      `[附加/提及文件（请用 read_file 查看）]\n${attachedFiles
+        .map((a) => `- ${a.label}: ${a.path}`)
+        .join("\n")}`
+    );
+  }
+  const attachBlock = attachParts.length > 0 ? `\n\n${attachParts.join("\n\n")}` : "";
+
+  const { id } = enqueueEvent(
+    {
+      type: "send_thread_message",
+      projectKey: proj.key,
+      projectName: proj.name,
+      threadId: thread.id,
+      conversationId: thread.conversationId,
+      title: `追问 · ${thread.title}`,
+      message: `[${senderTag}]\n${cleanMsg}${attachBlock}`
+    },
+    globalDataDir
+  );
+
+  addActivityLog(proj.defaultDir, {
+    eventType: "thread_followup_sent",
+    threadId: thread.id,
+    conversationId: thread.conversationId,
+    summary: `Follow-up sent to '${thread.title}': ${cleanMsg.slice(0, 80)}`
+  });
+
+  return {
+    eventId: id,
+    thread: updatedThread || thread,
+    link: `conversation://${thread.conversationId}`
   };
 }
 
@@ -1316,6 +1386,87 @@ server.registerTool(
 );
 
 server.registerTool(
+  "hub_send_thread_message",
+  {
+    title: "Send Follow-Up Message to Existing Project Thread",
+    description:
+      "Send a follow-up instruction, clarification, or refinement to an EXISTING tracked worker thread (automatically unarchiving if previously resolved and marking it 'working'). Prefer this over hub_dispatch_thread whenever continuing or adjusting an existing thread's topic.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      threadIdOrConversationId: z.string().min(1).describe("Thread ID (th_...) or native conversationId UUID."),
+      message: z
+        .string()
+        .min(1)
+        .max(16000)
+        .describe("Concise follow-up instruction preserving the user's intent without micromanaging implementation steps."),
+      attachments: z
+        .array(
+          z.object({
+            label: z.string().min(1).max(200),
+            path: z.string().min(1).max(1000),
+            isDir: z.boolean().optional()
+          })
+        )
+        .max(10)
+        .optional()
+    }
+  },
+  async ({ projectKey, threadIdOrConversationId, message, attachments = [] }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const res = await sendThreadFollowupCore(proj, threadIdOrConversationId, {
+        message,
+        attachments,
+        senderTag: "Project Hub 协调者追加指令"
+      });
+      return okJson(
+        `Queued follow-up to thread '${res.thread.title}' (${res.thread.id}) -> [${res.thread.title}](${res.link}).`,
+        { ok: true, ...res }
+      );
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "hub_thread_read",
+  {
+    title: "Read Cleaned Thread Transcript",
+    description:
+      "Read recent cleaned user/assistant turns, compact tool summaries, ask_question alerts, and live runState of a tracked project thread when the callback excerpt is not enough for review.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      threadIdOrConversationId: z.string().min(1),
+      limit: z.number().int().min(5).max(100).optional()
+    }
+  },
+  async ({ projectKey, threadIdOrConversationId, limit = 24 }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const thread =
+        getThreadById(proj.defaultDir, threadIdOrConversationId) ||
+        getThreadByConversationId(proj.defaultDir, threadIdOrConversationId);
+      if (!thread) return errText(`Thread not found: ${threadIdOrConversationId}`);
+      const transcript = readThreadTranscript(thread.conversationId, { limit });
+      let liveRunState = null;
+      if (thread.conversationId && isConversationApiAvailable(globalDataDir)) {
+        try {
+          const conv = await getConversation(thread.conversationId);
+          liveRunState = conv?.state?.runState || null;
+        } catch {}
+      }
+      return okJson(
+        `Read ${transcript.items.length} item(s) from thread '${thread.title}' (status=${thread.status}, liveRunState=${liveRunState || "unknown"}).`,
+        { thread, liveRunState, transcript }
+      );
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
   "hub_wake_coordinator",
   {
     title: "Wake Coordinator Conversation via Sidecar",
@@ -1366,9 +1517,9 @@ server.registerTool(
 server.registerTool(
   "hub_notify_user",
   {
-    title: "Send Windows Desktop Alert",
+    title: "Send Cross-Platform Desktop Alert",
     description:
-      "Enqueue a Windows desktop notification (Toast + sound + taskbar tray badge & flash) through hub-daemon.",
+      "Enqueue a cross-platform desktop notification (Windows Toast + Tray badge/flash, macOS System Notification + Menu Bar status dot, Linux notify-send) through hub-daemon.",
     inputSchema: {
       title: z.string().min(1),
       body: z.string().min(1),
@@ -2237,74 +2388,16 @@ server.registerTool(
   async ({ projectKey, threadId, message, attachments = [] }) => {
     try {
       const proj = requireProject(projectKey);
-      const thread = getThreadById(proj.defaultDir, threadId);
-      if (!thread) return errText(`Thread not found: ${threadId}`);
-      if (!thread.conversationId) {
-        return errText("该讨论串尚未关联原生会话 ID，无法发送追问。");
-      }
-
-      const cleanMsg = String(message || "").trim();
-      if (!cleanMsg) return errText("追问内容不能为空。");
-
-      // Automatically unarchive native conversation if thread was resolved & auto-archived
-      if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir)) {
-        try {
-          await updateConversation(thread.conversationId, { archived: false });
-        } catch {
-          // Best-effort
-        }
-      }
-
-      const updatedThread = updateThreadRecord(proj.defaultDir, thread.id, {
-        status: "working",
-        statusSummary: "已发送追问，正在处理…",
-        waitingReason: "",
-        unread: false
-      });
-
-      const attachedDirs = Array.isArray(attachments) ? attachments.filter((a) => a.isDir) : [];
-      const attachedFiles = Array.isArray(attachments) ? attachments.filter((a) => !a.isDir) : [];
-      const attachParts = [];
-      if (attachedDirs.length > 0) {
-        attachParts.push(
-          `[引用文件夹（请用 list_dir / find_by_name 查看）]\n${attachedDirs
-            .map((a) => `- ${a.label}: ${a.path}`)
-            .join("\n")}`
-        );
-      }
-      if (attachedFiles.length > 0) {
-        attachParts.push(
-          `[附加/提及文件（请用 read_file 查看）]\n${attachedFiles
-            .map((a) => `- ${a.label}: ${a.path}`)
-            .join("\n")}`
-        );
-      }
-      const attachBlock = attachParts.length > 0 ? `\n\n${attachParts.join("\n\n")}` : "";
-
-      const { id } = enqueueEvent(
-        {
-          type: "send_thread_message",
-          projectKey: proj.key,
-          projectName: proj.name,
-          threadId: thread.id,
-          conversationId: thread.conversationId,
-          title: `追问 · ${thread.title}`,
-          message: `[Project Hub 面板追问]\n${cleanMsg}${attachBlock}`
-        },
-        globalDataDir
-      );
-
-      addActivityLog(proj.defaultDir, {
-        eventType: "thread_followup_sent",
-        threadId: thread.id,
-        conversationId: thread.conversationId,
-        summary: `Panel follow-up sent to '${thread.title}': ${cleanMsg.slice(0, 80)}`
+      const res = await sendThreadFollowupCore(proj, threadId, {
+        message,
+        attachments,
+        senderTag: "Project Hub 面板追问"
       });
 
       return appOk({
         ok: true,
-        eventId: id,
-        thread: updatedThread || thread,
+        eventId: res.eventId,
+        thread: res.thread,
         snapshot: buildAppSnapshot(projectKey)
       });
     } catch (e) {
@@ -2477,4 +2570,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.4.0 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.4.1 ready (globalDataDir=${globalDataDir})`);

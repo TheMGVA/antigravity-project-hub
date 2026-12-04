@@ -313,7 +313,7 @@ export async function syncExistingProjectConversations(
     `1. 用 \`hub_memory_write\` 提炼出精炼的初始 \`MEMORY.md\`（保留指向 \`legacy-history.md\` 的索引行）；`,
     `2. 如有既有规范文档，用 \`hub_instructions_write\` 整理初始项目指令（不修改原 AGENTS.md）；`,
     `3. 用 \`hub_dashboard_upsert\` 创建第一版「项目进度总览」看板；`,
-    `4. 调用 \`open_project_hub\` 并向用户汇报升级完成情况。`
+    `4. 调用 \`open_project_hub\` 并向用户输出精简汇总（≤ 8 行：收编数量、已初始化的记忆/看板及当前需关注的待办即可）。`
   ]
     .filter(Boolean)
     .join("\n");

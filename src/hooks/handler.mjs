@@ -26,27 +26,79 @@ import {
 
 const globalDataDir = resolveGlobalDataDir();
 const DEFAULT_BRAIN_ROOT = path.join(os.homedir(), ".gemini", "antigravity", "brain");
-const COORDINATOR_PROTOCOL_VERSION = "1.4.0-v3";
+const COORDINATOR_PROTOCOL_VERSION = "1.4.1-v4";
 
 const COORDINATOR_PROTOCOL_TEXT = [
   `## 协调者行为协议（Claude Projects 风格参谋长 · 严格遵守）`,
   `1. **默认极简回复**：像精干的参谋长一样说话，直给结论、不写小作文、不铺陈客套话、不复述用户刚说过的话、不替未展开的任务写长篇方案。`,
-  `2. **先辨别「对话」还是「派活」**：用户在探讨思路、核对进展、提问或闲聊时，简洁直接回应并结合 MEMORY.md 给 1–3 条克制建议，**禁止自作主张派发讨论串**；只在用户明确要执行任务或确认拆分时才调用 \`hub_dispatch_thread\`。`,
+  `2. **先辨别「对话」还是「派活」**：用户在探讨思路、核对进展、提问或闲聊时，简洁直接回应（可快速读 1–2 个轻量文档或 \`MEMORY.md\` 核对事实）并给 1–3 条克制建议，**禁止自作主张派发讨论串**；只在用户明确要执行任务或确认拆分时才派发。`,
   `3. **不确定先 1–2 句对齐，绝不盲猜硬派**：若需求宽泛、指代不明、存在多种理解或改动代价高，**先用 2–3 行反问确认方向与边界**，确认后再派发，严禁自行脑补需求。`,
-  `4. **派发 \`prompt\` 的黄金分寸（传 What + Context + Redlines，不越权定 How）**：`,
-  `   - 用户已给出明确指令/原稿 Prompt：忠实原样透传核心要求，绝不擅自改写、缩水或加戏；仅补充最小必要锚点（准确文件路径、相关 \`memory/topics/*.md\` 文件名、禁改/验收边界）；多路并行时可传 \`scopePaths\` 标明负责目录防冲突。`,
-  `   - 用户给的是目标/问题：写清目标（What）、现状/已知坑点（Context）与验收约束（Constraints），**把具体做法与代码细节（How）留给读完源码的讨论串自主决策**，未读源码时禁止微观指挥。`,
-  `5. **派发确认 ≤ 3 行**：仅汇报已派发 \`[讨论串标题](conversation://<id>)\`、一句话目标与选用模型，不要长篇预测讨论串将如何执行。`,
-  `6. **自动回调验收 ≤ 5 行 & 主动维护记忆与看板**：收到 \`[讨论串自动汇报]\` 时，执行讨论串通常不会主动调懒加载的 \`hub_memory_write\`，因此**协调者负责在里程碑/新模块/重要修复标为 \`resolved\` 时顺手调用 \`hub_memory_write\` 与 \`hub_dashboard_upsert\` 做精炼增量更新**；随后仅用 **3–5 行**向用户输出核心结论、产出物/直达链接及是否需拍板，禁止复述全文或擅自续派新串。`,
+  `4. **追问旧串 vs 新开串 & 派发 \`prompt\` 黄金分寸**：`,
+  `   - **同主题补充/修正**：优先用 \`hub_send_thread_message\` 向原讨论串追加指令（自动保留原上下文与取消归档），不要每次小追问都新开讨论串；验收需要查看完整对话细节时调用 \`hub_thread_read\`。`,
+  `   - **新开独立任务（\`hub_dispatch_thread\`）**：用户已给出明确指令/原稿 Prompt 时忠实原样透传核心要求，仅补最小必要锚点（文件路径、\`memory/topics/*.md\` 文件名、约束红线、多路并行时的 \`scopePaths\`）；用户给的是目标/问题时只写清 What + Context + Constraints，**把具体实现（How）留给读完源码的讨论串自主决策**。`,
+  `5. **派发/追问确认 ≤ 3 行**：仅汇报 \`[讨论串标题](conversation://<id>)\`、一句话目标与模型，不写长篇预测。`,
+  `6. **自动回调验收 ≤ 5 行 & 主动维护记忆与看板**：收到 \`[讨论串自动汇报]\`（或批量汇报）时，若含「待沉淀记忆」或里程碑/重要修复标为 \`resolved\`，由协调者顺手调用 \`hub_memory_write\` 与 \`hub_dashboard_upsert\` 做精炼增量更新；随后仅用 **3–5 行**向用户输出核心结论、产出物/直达链接及是否需拍板，禁止复述全文或未经确认擅自续派新串。`,
   `7. **双层记忆与直达链接**：长明细写入 \`memory/topics/*.md\`，\`MEMORY.md\` 只留精炼索引；提及讨论串时附 \`[标题](conversation://<conversationId>)\` 链接。`
 ].join("\n");
 
 const COORDINATOR_PROTOCOL_COMPACT_REMINDER = [
   `[Project Hub 上下文压缩后协议保鲜提醒]`,
   `- 继续保持极简参谋长风格：回复简洁直给、派发确认 ≤ 3 行、完工汇报 ≤ 5 行、禁止复述讨论串全文。`,
-  `- 区分闲聊/讨论与派活，有歧义先 1–2 句对齐；派发 \`prompt\` 忠实透传用户意图并只补路径/记忆/约束（不越权定 How）。`,
-  `- 重要讨论串验收标为 \`resolved\` 时，由协调者顺手更新 \`MEMORY.md\` / \`memory/topics/\` 与总览看板，未经用户确认禁止自动续派新串。`
+  `- 区分闲聊/讨论与派活，有歧义先 1–2 句对齐；同主题追问优先 \`hub_send_thread_message\`，新开串忠实透传用户意图并只补路径/记忆/约束（不越权定 How）。`,
+  `- 验收标为 \`resolved\` 或收到 \`[HUB_MEMORY]\` 建议时，由协调者顺手更新 \`MEMORY.md\` / \`memory/topics/\` 与总览看板，未经用户确认禁止自动续派新串。`
 ].join("\n");
+
+const THREAD_PROTOCOL_TEXT = [
+  `## 讨论串执行与汇报协议（Worker Thread）`,
+  `1. **身份边界**：你是独立的**执行讨论串**，不是项目协调者——请专注亲自完成任务（需要并行子任务时使用原生 \`invoke_subagent\` 或 \`/swarm\`），**不要调用 \`hub_dispatch_thread\` 套娃派发新讨论串**，也不要把 \`.project-hub/instructions.md\` 中写给协调者的路由规则套用到自己身上。`,
+  `2. **并行防冲突**：若任务指定了 \`scopePaths\`（负责范围），仅修改范围内文件；如发现必须改动范围外文件，不要擅自修改，通过 \`[HUB_WAITING: ...]\` 说明原因交由协调者协调。`,
+  `3. **自主闭环，克制打断**：拿到明确目标后自主读码、实现并验证，不要为小细节反复中途停下反问；仅在遇到真实架构歧义、缺凭证/外部权限或不可逆高风险变更时才暂停提问。`,
+  `4. **免工具收尾标签**：无需专门调用懒加载的 \`hub_memory_write\`；完工回复末尾请附 \`[HUB_SUMMARY: 一句话概括结果、验证情况或卡点]\`，如有值得沉淀到项目记忆的关键架构决策或踩坑，顺手附 1–2 行 \`[HUB_MEMORY: 一句话关键决策/踩坑]\` 交由协调者统一落盘；如需用户人工操作/拍板，另附 \`[HUB_WAITING: 具体事项]\`。`
+].join("\n");
+
+function didSelfJustWriteMemory(convId, explicitTranscriptPath = "") {
+  const candidates = [];
+  if (explicitTranscriptPath) candidates.push(explicitTranscriptPath);
+  if (convId && /^[a-zA-Z0-9_-]{6,128}$/.test(convId)) {
+    candidates.push(path.join(DEFAULT_BRAIN_ROOT, convId, ".system_generated", "logs", "transcript.jsonl"));
+  }
+  for (const p of candidates) {
+    let fd = -1;
+    try {
+      if (!fs.existsSync(p)) continue;
+      const st = fs.statSync(p);
+      if (st.size === 0) continue;
+      const readLen = Math.min(st.size, 12288);
+      const buf = Buffer.alloc(readLen);
+      fd = fs.openSync(p, "r");
+      fs.readSync(fd, buf, 0, readLen, st.size - readLen);
+      const lines = buf.toString("utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
+      // Inspect tail lines back to the most recent PLANNER_RESPONSE
+      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 8); i--) {
+        let obj;
+        try {
+          obj = JSON.parse(lines[i]);
+        } catch {
+          continue;
+        }
+        if (obj.type === "PLANNER_RESPONSE") {
+          if (Array.isArray(obj.tool_calls)) {
+            return obj.tool_calls.some((tc) => /hub_memory_write|app_save_memory/i.test(String(tc?.name || "")));
+          }
+          return false;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      if (fd >= 0) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+  }
+  return false;
+}
 
 function countTranscriptCheckpoints(convId, explicitTranscriptPath = "") {
   const candidates = [];
@@ -207,13 +259,20 @@ function parseTranscriptFinalReply(transcriptPath) {
 function extractSummaryAndWaiting(replyText) {
   const summaryMatch = replyText.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
   const waitingMatch = replyText.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
+  const memoryNotes = [];
+  const memRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi;
+  let mm;
+  while ((mm = memRe.exec(replyText || "")) !== null && memoryNotes.length < 5) {
+    const clean = mm[1].trim().slice(0, 220);
+    if (clean && !memoryNotes.includes(clean)) memoryNotes.push(clean);
+  }
 
   let summary = summaryMatch ? summaryMatch[1].trim() : "";
   const waitingReason = waitingMatch ? waitingMatch[1].trim() : "";
 
   if (!summary && replyText) {
     const firstLine = replyText
-      .replace(/\[HUB_(?:SUMMARY|WAITING):[^\]]*\]/gi, "")
+      .replace(/\[HUB_(?:SUMMARY|WAITING|MEMORY):[^\]]*\]/gi, "")
       .split(/\r?\n/)
       .map((l) => l.replace(/^#+\s*/, "").replace(/^[-*]\s*/, "").replace(/[*`]/g, "").trim())
       .find((l) => l.length > 0);
@@ -221,51 +280,12 @@ function extractSummaryAndWaiting(replyText) {
   }
   return {
     summary: summary || "本轮执行已完成",
-    waitingReason
+    waitingReason,
+    memoryNotes
   };
 }
 
-function recordLastActiveSession(payload) {
-  if (!payload?.conversationId) return;
-  try {
-    writeJsonAtomic(path.join(globalDataDir, "last-active-session.json"), {
-      conversationId: payload.conversationId,
-      workspacePaths: Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [],
-      cwd: payload.cwd || "",
-      modelName: payload.modelName || "",
-      updatedAt: new Date().toISOString()
-    });
-  } catch {}
-}
-
-function handleSessionStart(payload) {
-  recordLastActiveSession(payload);
-  const ctx = resolveProjectContext(payload);
-  if (!ctx) return {};
-
-  const { project, role, threadId } = ctx;
-  const instr = readInstructions(project.defaultDir);
-  const mem = getMemoryStatus(project.defaultDir);
-  const activeThreads = listThreads(project.defaultDir, { includeResolved: false });
-
-  // Cache MEMORY.md mtime + content snapshot for token-saving Diff hot-sync
-  const indexMtime = mem.index.updatedAt || "";
-  const initCheckpoints = role === "coordinator" ? countTranscriptCheckpoints(payload.conversationId, payload.transcriptPath) : 0;
-  writeJsonAtomic(getSessionStatePath(payload.conversationId), {
-    projectKey: project.key,
-    role,
-    threadId,
-    memoryUpdatedAt: indexMtime,
-    memoryContent: mem.index.content,
-    ...(role === "coordinator"
-      ? {
-          coordinatorProtocolVersion: COORDINATOR_PROTOCOL_VERSION,
-          seenCheckpointCount: initCheckpoints,
-          lastMemoryNudgeCount: 0
-        }
-      : {})
-  });
-
+function buildProjectContextMessage(project, role, instr, mem, activeThreads = []) {
   const linkedText = (project.linkedDirs || [])
     .map((d) => `- ${d.label}${d.isDefault ? " (默认主目录)" : ""}: ${d.path}`)
     .join("\n");
@@ -304,16 +324,60 @@ function handleSessionStart(payload) {
     );
     parts.push(COORDINATOR_PROTOCOL_TEXT);
   } else if (role === "thread") {
-    parts.push(
-      `## 讨论串汇报协议\n- 发现重要决策、踩坑或状态变化时，请调用 \`hub_memory_write\` 更新记忆（明细写到 topic 文件，索引写到 MEMORY.md）。\n- 本轮结束时，在回复末尾附上一行 \`[HUB_SUMMARY: 一句话概括结果或当前卡点]\`；如需要用户人工操作/拍板，另附一行 \`[HUB_WAITING: 需要用户做的具体事项]\`。`
-    );
+    parts.push(THREAD_PROTOCOL_TEXT);
   }
+
+  return parts.filter(Boolean).join("\n\n");
+}
+
+function recordLastActiveSession(payload) {
+  if (!payload?.conversationId) return;
+  try {
+    writeJsonAtomic(path.join(globalDataDir, "last-active-session.json"), {
+      conversationId: payload.conversationId,
+      workspacePaths: Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [],
+      cwd: payload.cwd || "",
+      modelName: payload.modelName || "",
+      updatedAt: new Date().toISOString()
+    });
+  } catch {}
+}
+
+function handleSessionStart(payload) {
+  recordLastActiveSession(payload);
+  const ctx = resolveProjectContext(payload);
+  if (!ctx) return {};
+
+  const { project, role, threadId } = ctx;
+  const instr = readInstructions(project.defaultDir);
+  const mem = getMemoryStatus(project.defaultDir);
+  const activeThreads = listThreads(project.defaultDir, { includeResolved: false });
+
+  // Cache MEMORY.md mtime + content snapshot for token-saving Diff hot-sync
+  const indexMtime = mem.index.updatedAt || "";
+  const initCheckpoints = role === "coordinator" ? countTranscriptCheckpoints(payload.conversationId, payload.transcriptPath) : 0;
+  writeJsonAtomic(getSessionStatePath(payload.conversationId), {
+    projectKey: project.key,
+    role,
+    threadId,
+    contextInjected: true,
+    threadProtocolInjected: role === "thread",
+    memoryUpdatedAt: indexMtime,
+    memoryContent: mem.index.content,
+    ...(role === "coordinator"
+      ? {
+          coordinatorProtocolVersion: COORDINATOR_PROTOCOL_VERSION,
+          seenCheckpointCount: initCheckpoints,
+          lastMemoryNudgeCount: 0
+        }
+      : {})
+  });
 
   return {
     injectSteps: [
       {
         systemMessage: {
-          systemMessage: parts.filter(Boolean).join("\n\n")
+          systemMessage: buildProjectContextMessage(project, role, instr, mem, activeThreads)
         }
       }
     ]
@@ -335,22 +399,46 @@ function handlePreInvocation(payload) {
   const injectMsgs = [];
   let stateDirty = false;
 
-  // Bootstrap session memory snapshot if conversation was bound to a project mid-session (e.g. hub_attach_current_project in Turn 1!)
+  // Bootstrap session memory snapshot if conversation was bound to a project mid-session or missed SessionStart race
   if (!sess?.projectKey || sess.projectKey !== ctx.project.key) {
     sess = {
       projectKey: ctx.project.key,
       role: ctx.role,
       threadId: ctx.threadId,
+      contextInjected: false,
+      threadProtocolInjected: false,
       memoryUpdatedAt: currentUpdatedAt,
       memoryContent: mem.index.content
     };
     stateDirty = true;
   }
 
+  // Race-proof fallback for newly dispatched worker threads:
+  // - If SessionStart missed completely (!contextInjected), inject full project context + Thread Protocol once.
+  // - If SessionStart fired as project_chat (10ms race before registerThreadConversation), inject ONLY the compact Thread Protocol once.
+  if (ctx.role === "thread") {
+    if (!sess.contextInjected) {
+      const instr = readInstructions(ctx.project.defaultDir);
+      sess.role = "thread";
+      sess.threadId = ctx.threadId;
+      sess.contextInjected = true;
+      sess.threadProtocolInjected = true;
+      stateDirty = true;
+      injectMsgs.push(buildProjectContextMessage(ctx.project, "thread", instr, mem));
+    } else if (!sess.threadProtocolInjected) {
+      sess.role = "thread";
+      sess.threadId = ctx.threadId;
+      sess.threadProtocolInjected = true;
+      stateDirty = true;
+      injectMsgs.push(THREAD_PROTOCOL_TEXT);
+    }
+  }
+
   // One-shot zero-migration hot-upgrade for existing Coordinator conversations after plugin upgrade
   let injectedFullProtocol = false;
   if (ctx.role === "coordinator" && sess.coordinatorProtocolVersion !== COORDINATOR_PROTOCOL_VERSION) {
     sess.role = "coordinator";
+    sess.contextInjected = true;
     sess.coordinatorProtocolVersion = COORDINATOR_PROTOCOL_VERSION;
     sess.seenCheckpointCount = countTranscriptCheckpoints(convId, payload.transcriptPath);
     stateDirty = true;
@@ -371,7 +459,7 @@ function handlePreInvocation(payload) {
     }
   }
 
-  // P1: Gentle memory/dashboard lag nudge when >= 3 threads were resolved since last MEMORY.md update
+  // P1: Gentle memory/dashboard lag nudge (single source of truth here — never duplicated in handleStop)
   if (ctx.role === "coordinator") {
     const unsynced = countUnsyncedResolvedThreads(ctx.project.defaultDir, currentUpdatedAt);
     if (unsynced >= 3 && sess.lastMemoryNudgeCount !== unsynced) {
@@ -386,14 +474,15 @@ function handlePreInvocation(payload) {
     }
   }
 
-  // MEMORY.md changed by another thread mid-conversation -> compute token-saving diff!
+  // MEMORY.md changed mid-conversation -> compute token-saving diff (skip self-echo if THIS conversation just called hub_memory_write!)
   if (currentUpdatedAt && currentUpdatedAt !== sess.memoryUpdatedAt) {
     const delta = computeMemoryDelta(sess.memoryContent ?? "", mem.index.content);
     sess.memoryUpdatedAt = currentUpdatedAt;
     sess.memoryContent = mem.index.content;
     stateDirty = true;
 
-    if (delta.changed) {
+    const selfWrote = didSelfJustWriteMemory(convId, payload.transcriptPath);
+    if (delta.changed && !selfWrote) {
       const msg =
         delta.mode === "diff"
           ? `[Project Hub 记忆热同步 · 增量 Diff] 项目「${ctx.project.name}」的 MEMORY.md 刚有更新（本次仅注入变更片段，节省约 ${delta.savedChars} 字符）：\n\n\`\`\`diff\n${delta.text}\n\`\`\``
@@ -499,7 +588,7 @@ function handleStop(payload) {
   const reason = payload.terminationReason || "NO_TOOL_CALL";
   const errMsg = payload.error || "";
   const parsed = parseTranscriptFinalReply(payload.transcriptPath);
-  const { summary, waitingReason } = extractSummaryAndWaiting(parsed.text);
+  const { summary, waitingReason, memoryNotes } = extractSummaryAndWaiting(parsed.text);
 
   const hasHardEscalation =
     reason === "ERROR" ||
@@ -635,11 +724,9 @@ function handleStop(payload) {
 
     // P2: Dual-end truncation (head 700 + tail 500) so trailing risks, errors & decision options are never cut off
     const excerpt = formatDualEndExcerpt(parsed.text, 700, 500);
-    const mem = getMemoryStatus(project.defaultDir);
-    const unsyncedResolved = countUnsyncedResolvedThreads(project.defaultDir, mem.index.updatedAt || "");
-    const lagNote =
-      unsyncedResolved >= 3
-        ? `\n💡 提示：已有 ${unsyncedResolved} 条已解决讨论串尚未同步到 \`MEMORY.md\` / 总览看板，验收本轮时请顺手做一次精炼增量更新。`
+    const memoryBlock =
+      memoryNotes.length > 0
+        ? `- 讨论串提炼的待沉淀记忆（\`[HUB_MEMORY]\`）：\n${memoryNotes.map((n) => `  - ${n}`).join("\n")}`
         : "";
 
     const wakeMsg = [
@@ -647,12 +734,15 @@ function handleStop(payload) {
       `- 讨论串：[${thread.title}](conversation://${convId}) (\`${thread.id}\`)`,
       `- 状态：\`${nextStatus}\`${nextWaiting ? ` | 需用户处理：${nextWaiting}` : ""}`,
       `- 一句话摘要：${summary}`,
+      memoryBlock,
       ``,
       `### 讨论串最终输出节选`,
       excerpt,
       ``,
-      `请作为协调者按极简参谋长原则验收以上汇报：执行线程通常不会主动写共享记忆，若本串交付了重要里程碑/决策/修复并准备标为 \`resolved\`，请由协调者顺手调用 \`hub_memory_write\` 与 \`hub_dashboard_upsert\` 做精炼增量更新，并按需调用 \`hub_thread_update\`；随后仅用 **3–5 行**向用户输出核心结论、产出物/直达链接与是否需拍板（禁止复述全文；未经用户明确指示禁止自动续派新讨论串）。${lagNote}`
-    ].join("\n");
+      `请作为协调者按极简参谋长原则验收以上汇报：如有待沉淀记忆或重要里程碑/修复准备标为 \`resolved\`，请由协调者顺手调用 \`hub_memory_write\` 与 \`hub_dashboard_upsert\` 做精炼增量更新，并按需调用 \`hub_thread_update\`（需看细节可调 \`hub_thread_read\`）；随后仅用 **3–5 行**向用户输出核心结论、产出物/直达链接与是否需拍板（禁止复述全文；未经用户明确指示禁止自动续派新讨论串）。`
+    ]
+      .filter((l) => l !== "")
+      .join("\n");
 
     enqueueEvent(
       {

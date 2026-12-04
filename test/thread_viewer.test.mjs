@@ -145,7 +145,7 @@ const fullLines = [
   JSON.stringify({
     step_index: 3,
     type: "PLANNER_RESPONSE",
-    content: "已完成 `src/auth.ts` 过期时间修复，并跑通全部单元测试。\n[HUB_SUMMARY: 修复 token 过期时间并跑通单测]"
+    content: "已完成 `src/auth.ts` 过期时间修复，并跑通全部单元测试。\n[HUB_MEMORY: Refresh token TTL 统一收口在 src/auth.ts]\n[HUB_SUMMARY: 修复 token 过期时间并跑通单测]"
   })
 ];
 
@@ -165,6 +165,7 @@ assert.equal(tr.items[1].summary, "read_file ×2, edit_file");
 assert.equal(tr.items[2].kind, "assistant");
 assert.match(tr.items[2].text, /已完成 `src\/auth\.ts` 过期时间修复/);
 assert.equal(tr.items[2].hubSummary, "修复 token 过期时间并跑通单测");
+assert.deepEqual(tr.items[2].hubMemories, ["Refresh token TTL 统一收口在 src/auth.ts"]);
 assert.equal(tr.items[3].kind, "user");
 assert.equal(tr.items[3].viaPanelFollowup, true);
 assert.equal(tr.items[3].text, "顺便把刷新令牌改成 7 天。");
@@ -464,10 +465,12 @@ async function callMcp(name, args = {}) {
 try {
   await client.connect(transport);
 
-  // Verify 64 tools including thread viewer, usage, composer, native OS folder picker & UI prefs tools
+  // Verify 66 tools including thread viewer, Coordinator follow-up/read, usage, composer, native OS folder picker & UI prefs tools
   const { tools } = await client.listTools();
   const names = new Set(tools.map((t) => t.name));
-  assert.equal(tools.length, 64, `Expected 64 MCP tools, got ${tools.length}`);
+  assert.equal(tools.length, 66, `Expected 66 MCP tools, got ${tools.length}`);
+  assert.ok(names.has("hub_send_thread_message"), "Missing hub_send_thread_message");
+  assert.ok(names.has("hub_thread_read"), "Missing hub_thread_read");
   assert.ok(names.has("app_get_thread_transcript"), "Missing app_get_thread_transcript");
   assert.ok(names.has("app_send_thread_message"), "Missing app_send_thread_message");
   assert.ok(names.has("app_set_ui_prefs"), "Missing app_set_ui_prefs");
@@ -526,7 +529,9 @@ try {
   });
   assert.equal(turn1.transcript.exists, true);
   assert.ok(turn1.transcript.items.some((i) => i.kind === "user" && i.injectedContext === true));
-  console.log(`  Turn 1 verified in panel transcript (${turn1.transcript.items.length} items)`);
+  const coordReadRes = await callMcp("hub_thread_read", { projectKey: projKey, threadIdOrConversationId: threadId });
+  assert.equal(coordReadRes.transcript.exists, true);
+  console.log(`  Turn 1 verified in panel transcript & hub_thread_read (${turn1.transcript.items.length} items)`);
 
   // Resolve thread (triggers auto-archive)
   await callMcp("app_update_thread", { projectKey: projKey, threadId, status: "resolved" });

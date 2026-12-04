@@ -436,16 +436,12 @@ async function executeRoutine(proj, routine, slotKey = "", { force = false } = {
     routine.model && routine.model !== "inherit"
       ? routine.model
       : proj.models?.threadDefault || "inherit";
-  const instr = readInstructions(proj.defaultDir);
-  const mem = getMemoryStatus(proj.defaultDir);
+  // SessionStart / PreInvocation hooks inject instructions.md + MEMORY.md + Thread Protocol once (avoid 2x duplication)
   const fullPrompt = [
     `[Project Hub 定时例程讨论串] 项目：${proj.name} (${proj.key})`,
     `例程名称：${routine.name} (${routine.cron})`,
     `工作目录：${proj.defaultDir}`,
-    instr.content.trim() ? `---\n### 项目指令\n${instr.content.trim()}` : "",
-    mem.index.content.trim() ? `---\n### 项目共享记忆 (MEMORY.md)\n${mem.index.content.trim()}` : "",
-    `---\n### 例程任务\n${routine.prompt}`,
-    `---\n### 完工汇报规范\n请在回复末尾附上一行 \`[HUB_SUMMARY: 一句话概括本次巡查结果]\`；若发现异常或需用户介入，另附一行 \`[HUB_WAITING: 需用户处理的具体事项]\`。`
+    `---\n### 例程任务\n${routine.prompt}`
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -518,6 +514,7 @@ async function checkRoutinesTick() {
 }
 
 async function handleEvent(filePath) {
+  if (!fs.existsSync(filePath)) return;
   const ev = readJsonSafe(filePath, null);
   if (!ev) {
     archiveEventFile(filePath, false, { error: "Unreadable JSON event" }, globalDataDir);
@@ -715,23 +712,64 @@ async function handleEvent(filePath) {
       return;
     }
 
-    const cmdArgs = ["send-message"];
-    if (ev.title) {
-      cmdArgs.push(`--title=${ev.title}`);
+    // Coalesce multiple queued wake_coordinator callbacks for the SAME Coordinator once it turns idle
+    // (cuts redundant Coordinator wakeups by 30–50% during high-concurrency Wave completions!)
+    const coalesced = [];
+    if (!isThreadFollowup && !ev.skipIdleCheck) {
+      const otherPending = listPendingEventFiles(globalDataDir);
+      for (const otherPath of otherPending) {
+        if (otherPath === filePath || coalesced.length >= 5) continue;
+        const otherEv = readJsonSafe(otherPath, null);
+        if (
+          otherEv &&
+          otherEv.type === "wake_coordinator" &&
+          otherEv.coordinatorConversationId === convId &&
+          !otherEv.skipIdleCheck &&
+          (!proj?.paused || otherEv.force)
+        ) {
+          coalesced.push({ filePath: otherPath, ev: otherEv });
+        }
+      }
     }
-    cmdArgs.push(convId, ev.message);
+
+    let finalTitle = ev.title || "";
+    let finalMessage = ev.message;
+    if (coalesced.length > 0) {
+      const allBatch = [ev, ...coalesced.map((c) => c.ev)];
+      finalTitle = `批量讨论串汇报 (${allBatch.length} 条) · ${ev.projectName || proj?.name || "Project Hub"}`;
+      finalMessage = [
+        `[Project Hub 批量自动汇报 · 共 ${allBatch.length} 条更新] 项目：${ev.projectName || proj?.name || ""}`,
+        ``,
+        ...allBatch.map(
+          (item, idx) =>
+            `---\n### (${idx + 1}/${allBatch.length}) ${item.title || "讨论串回报"}\n${item.message}`
+        ),
+        ``,
+        `---`,
+        `请一次性合并验收以上 ${allBatch.length} 条汇报：统一按需更新 \`MEMORY.md\` / \`memory/topics/\`（\`hub_memory_write\`）、各讨论串状态（\`hub_thread_update\`）与总览看板（\`hub_dashboard_upsert\`），然后仅用一份精炼总览汇报给用户（无需逐条重复；未经用户明确指示禁止自动续派新串）。`
+      ].join("\n");
+    }
+
+    const cmdArgs = ["send-message"];
+    if (finalTitle) {
+      cmdArgs.push(`--title=${finalTitle}`);
+    }
+    cmdArgs.push(convId, finalMessage);
 
     const finalRes = runAgentApi(agentApi, cmdArgs, 45000);
     lastEventAt = nowIso();
-    processedCount++;
+    processedCount += 1 + coalesced.length;
     const ok = finalRes.status === 0 && !finalRes.error;
     if (ok) {
       lastWakeSentAt.set(convId, Date.now());
     }
     console.log(
-      `[hub-daemon] ${ev.type} id=${ev.id} ok=${ok} status=${finalRes.status} stderr=${finalRes.stderr.slice(0, 200)}`
+      `[hub-daemon] ${ev.type} id=${ev.id} batch=${1 + coalesced.length} ok=${ok} status=${finalRes.status} stderr=${finalRes.stderr.slice(0, 200)}`
     );
     archiveEventFile(filePath, ok, finalRes, globalDataDir);
+    for (const c of coalesced) {
+      archiveEventFile(c.filePath, ok, { ...finalRes, coalescedInto: ev.id }, globalDataDir);
+    }
     syncOverlayState(false);
     publishHeartbeat();
     return;

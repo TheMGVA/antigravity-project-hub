@@ -29,11 +29,11 @@ function cleanUserInputText(raw) {
   }
   text = text.trim();
 
-  // Strip optional panel follow-up marker cleanly
+  // Strip optional panel or coordinator follow-up marker cleanly
   let viaPanelFollowup = false;
-  if (text.startsWith("[Project Hub 面板追问]")) {
+  if (/^\[Project Hub (?:面板追问|协调者追加指令)\]/.test(text)) {
     viaPanelFollowup = true;
-    text = text.replace(/^\[Project Hub 面板追问\]\s*/i, "").trim();
+    text = text.replace(/^\[Project Hub (?:面板追问|协调者追加指令)\]\s*/i, "").trim();
   }
 
   // Unwrap verbose Project Hub initial dispatch boilerplate so users see the clean task prompt
@@ -65,18 +65,20 @@ function parseSystemMessage(raw) {
   ).trim();
   if (!inner) return null;
 
-  // Ignore internal background task notifications & memory diff sync injections
+  // Ignore internal background task notifications & Project Hub hook injections
   if (/sender=[^\s]+\/task-\d+/i.test(inner)) return null;
-  if (/\[Project Hub 共享记忆增量同步/.test(inner)) return null;
+  if (/\[Project Hub (?:自动上下文注入|记忆热同步|共享记忆增量同步|协调者协议热升级|上下文压缩后协议保鲜提醒|记忆同步提醒)/.test(inner)) {
+    return null;
+  }
 
   // Parse agentapi send-message payloads: [Message] timestamp=... sender=... content=...
   const msgMatch = inner.match(/^\[Message\][^\n]*?content=([\s\S]*)$/i);
   if (msgMatch) {
     let payload = msgMatch[1].trim();
     let viaPanelFollowup = false;
-    if (payload.startsWith("[Project Hub 面板追问]")) {
+    if (/^\[Project Hub (?:面板追问|协调者追加指令)\]/.test(payload)) {
       viaPanelFollowup = true;
-      payload = payload.replace(/^\[Project Hub 面板追问\]\s*/i, "").trim();
+      payload = payload.replace(/^\[Project Hub (?:面板追问|协调者追加指令)\]\s*/i, "").trim();
     }
     if (!payload) return null;
     return {
@@ -302,14 +304,22 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
         flushTools();
         let hubSummary = "";
         let hubWaiting = "";
+        const hubMemories = [];
         const sumMatch = visibleRaw.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
         if (sumMatch) hubSummary = sumMatch[1].trim();
         const waitMatch = visibleRaw.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
         if (waitMatch) hubWaiting = waitMatch[1].trim();
+        const memRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi;
+        let mm;
+        while ((mm = memRe.exec(visibleRaw)) !== null && hubMemories.length < 5) {
+          const mTxt = mm[1].trim();
+          if (mTxt && !hubMemories.includes(mTxt)) hubMemories.push(mTxt);
+        }
 
         const cleanedReply = visibleRaw
           .replace(/\n?\s*\[HUB_SUMMARY:\s*[^\]]+\]\s*/gi, "\n")
           .replace(/\n?\s*\[HUB_WAITING:\s*[^\]]+\]\s*/gi, "\n")
+          .replace(/\n?\s*\[HUB_MEMORY:\s*[^\]]+\]\s*/gi, "\n")
           .trim()
           .slice(0, MAX_ITEM_CHARS);
 
@@ -320,6 +330,7 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
           model: obj.model || lastModel || null,
           hubSummary,
           hubWaiting,
+          hubMemories,
           toolCount: Array.isArray(obj.tool_calls) ? obj.tool_calls.length : 0,
           createdAt: obj.created_at || null
         });

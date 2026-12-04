@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 
-const UI_VERSION = "1.4.0";
+const UI_VERSION = "1.4.1";
 const app = new App({ name: "Project Hub", version: UI_VERSION }, {});
 
 function compareUiSemver(a, b) {
@@ -1512,6 +1512,11 @@ function renderThreadChatItems(detail, proj) {
               ${
                 item.hubSummary
                   ? `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--bd);font-size:11.5px;color:var(--fg-2);">📌 汇报摘要：${esc(item.hubSummary)}</div>`
+                  : ""
+              }
+              ${
+                Array.isArray(item.hubMemories) && item.hubMemories.length > 0
+                  ? `<div style="margin-top:4px;font-size:11.5px;color:var(--fg-2);">🧠 记忆建议：${item.hubMemories.map((m) => esc(m)).join(" · ")}</div>`
                   : ""
               }
             </div>
