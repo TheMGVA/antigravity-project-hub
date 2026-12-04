@@ -42,6 +42,7 @@ export function initProjectDb(defaultDir) {
         unread INTEGER NOT NULL DEFAULT 0,
         artifacts_json TEXT NOT NULL DEFAULT '[]',
         token_usage_json TEXT NOT NULL DEFAULT '{}',
+        scope_paths_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -74,6 +75,10 @@ export function initProjectDb(defaultDir) {
     `);
 
     // Safe schema migrations for existing state.db files
+    const threadCols = db.prepare("PRAGMA table_info(threads)").all().map((c) => c.name);
+    if (!threadCols.includes("scope_paths_json")) {
+      db.exec("ALTER TABLE threads ADD COLUMN scope_paths_json TEXT NOT NULL DEFAULT '[]'");
+    }
     const cols = db.prepare("PRAGMA table_info(routines)").all().map((c) => c.name);
     if (!cols.includes("model")) {
       db.exec("ALTER TABLE routines ADD COLUMN model TEXT NOT NULL DEFAULT 'inherit'");
@@ -91,8 +96,13 @@ function hydrateThread(row) {
   if (!row) return null;
   let artifacts = [];
   let tokenUsage = {};
+  let scopePaths = [];
   try { artifacts = JSON.parse(row.artifacts_json || "[]"); } catch {}
   try { tokenUsage = JSON.parse(row.token_usage_json || "{}"); } catch {}
+  try {
+    const parsed = JSON.parse(row.scope_paths_json || "[]");
+    if (Array.isArray(parsed)) scopePaths = parsed.map((s) => String(s || "").trim()).filter(Boolean);
+  } catch {}
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -107,6 +117,7 @@ function hydrateThread(row) {
     unread: Boolean(row.unread),
     artifacts,
     tokenUsage,
+    scopePaths,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -130,17 +141,21 @@ export function createThreadRecord(defaultDir, {
   workDir = "",
   worktreeBranch = "",
   status = "working",
-  statusSummary = "已启动，正在执行任务…"
+  statusSummary = "已启动，正在执行任务…",
+  scopePaths = []
 }) {
   const threadId = id || `th_${crypto.randomBytes(5).toString("hex")}`;
   const now = nowIso();
+  const cleanScopes = Array.isArray(scopePaths)
+    ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12)
+    : [];
   return withProjectDb(defaultDir, (db) => {
     db.prepare(`
       INSERT INTO threads (
         id, conversation_id, title, brief, model, work_dir, worktree_branch,
         status, status_summary, waiting_reason, unread, artifacts_json, token_usage_json,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '[]', '{}', ?, ?)
+        scope_paths_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '[]', '{}', ?, ?, ?)
     `).run(
       threadId,
       conversationId || null,
@@ -151,6 +166,7 @@ export function createThreadRecord(defaultDir, {
       worktreeBranch,
       status,
       statusSummary,
+      JSON.stringify(cleanScopes),
       now,
       now
     );
@@ -196,6 +212,9 @@ export function updateThreadRecord(defaultDir, threadIdOrConvId, patch) {
     if (!row) return null;
 
     const current = hydrateThread(row);
+    const nextScopes = Array.isArray(patch.scopePaths)
+      ? patch.scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12)
+      : current.scopePaths || [];
     const next = {
       title: patch.title ?? current.title,
       model: patch.model ?? current.model,
@@ -205,13 +224,14 @@ export function updateThreadRecord(defaultDir, threadIdOrConvId, patch) {
       unread: patch.unread !== undefined ? (patch.unread ? 1 : 0) : (current.unread ? 1 : 0),
       artifactsJson: JSON.stringify(patch.artifacts ?? current.artifacts),
       tokenUsageJson: JSON.stringify(patch.tokenUsage ?? current.tokenUsage),
+      scopePathsJson: JSON.stringify(nextScopes),
       updatedAt: nowIso()
     };
 
     db.prepare(`
       UPDATE threads
       SET title = ?, model = ?, status = ?, status_summary = ?, waiting_reason = ?,
-          unread = ?, artifacts_json = ?, token_usage_json = ?, updated_at = ?
+          unread = ?, artifacts_json = ?, token_usage_json = ?, scope_paths_json = ?, updated_at = ?
       WHERE id = ?
     `).run(
       next.title,
@@ -222,6 +242,7 @@ export function updateThreadRecord(defaultDir, threadIdOrConvId, patch) {
       next.unread,
       next.artifactsJson,
       next.tokenUsageJson,
+      next.scopePathsJson,
       next.updatedAt,
       current.id
     );

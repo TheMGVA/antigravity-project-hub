@@ -21,6 +21,7 @@ import {
   createThreadRecord,
   deleteRoutine,
   getRoutineById,
+  getThreadByConversationId,
   getThreadById,
   listRoutines,
   listThreads,
@@ -99,7 +100,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.3.3"
+  version: "1.4.0"
 });
 
 function okJson(summaryText, structured) {
@@ -169,6 +170,59 @@ async function syncNativeArchiveOnStatusChange(proj, thread, newStatus) {
     console.error("[project-hub] archive sync warning:", e.message);
     return false;
   }
+}
+
+async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { force = false } = {}) {
+  const existing =
+    getThreadById(proj.defaultDir, threadIdOrConvId) ||
+    getThreadByConversationId(proj.defaultDir, threadIdOrConvId);
+  if (!existing) {
+    return { notFound: true };
+  }
+
+  const effectivePatch = { ...patch };
+  let liveRunState = null;
+  if (
+    existing.conversationId &&
+    (effectivePatch.status === "resolved" || (existing.status === "resolved" && effectivePatch.status === "idle")) &&
+    isConversationApiAvailable(globalDataDir)
+  ) {
+    try {
+      const conv = await getConversation(existing.conversationId);
+      liveRunState = conv?.state?.runState || null;
+    } catch {
+      // Best-effort probe; never block offline local updates
+    }
+  }
+
+  // P0 Guardrail A: Refuse resolving & archiving a thread that is still actively RUN_STATE_RUNNING unless force=true
+  if (effectivePatch.status === "resolved" && liveRunState === "RUN_STATE_RUNNING" && !force) {
+    const corrected = updateThreadRecord(proj.defaultDir, existing.id, {
+      status: "working",
+      waitingReason: ""
+    });
+    return {
+      blockedRunning: true,
+      liveRunState,
+      thread: corrected || existing,
+      message: `讨论串「${existing.title}」当前仍在后台运行中（RUN_STATE_RUNNING），已自动校正状态为 working，禁止标为已解决并归档。如需强制归档请传 force=true。`
+    };
+  }
+
+  // P0 Guardrail B: Reopening a resolved thread that is still RUN_STATE_RUNNING restores "working" instead of forcing "idle"
+  if (existing.status === "resolved" && effectivePatch.status === "idle" && liveRunState === "RUN_STATE_RUNNING") {
+    effectivePatch.status = "working";
+  }
+
+  const updated = updateThreadRecord(proj.defaultDir, existing.id, effectivePatch);
+  if (updated && effectivePatch.status) {
+    await syncNativeArchiveOnStatusChange(proj, updated, effectivePatch.status);
+  }
+  return {
+    blockedRunning: false,
+    liveRunState,
+    thread: updated
+  };
 }
 
 async function attachNativeProjectCore({
@@ -258,6 +312,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     const dashboards = listDashboards(p.defaultDir);
     const routines = listRoutines(p.defaultDir);
     let usagePreview = null;
+    const subagentByThreadId = new Map();
     try {
       const u = computeProjectUsageSummary(p);
       usagePreview = {
@@ -270,10 +325,19 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
         hasUnpricedTokens: Boolean(u.totals.hasUnpricedTokens),
         conversationCount: u.totals.conversationCount
       };
+      for (const it of u.items || []) {
+        if (it.threadId && it.subagentCount > 0) {
+          subagentByThreadId.set(it.threadId, it.subagentCount);
+        }
+      }
     } catch {}
+    const enrichedThreads = threads.map((t) => ({
+      ...t,
+      subagentCount: subagentByThreadId.get(t.id) || 0
+    }));
     activeProject = {
       config: p,
-      threads,
+      threads: enrichedThreads,
       instructions: instr,
       memory: mem,
       artifacts,
@@ -285,7 +349,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   }
 
   return {
-    version: "1.3.3",
+    version: "1.4.0",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -303,10 +367,13 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   };
 }
 
-async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, existingConversationId }) {
+async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, existingConversationId, scopePaths = [] }) {
   const proj = requireProject(projectKey);
   const chosenModel = model || proj.models?.threadDefault || "inherit";
   const chosenDir = workDir || proj.defaultDir;
+  const cleanScopes = Array.isArray(scopePaths)
+    ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12)
+    : [];
 
   const instr = readInstructions(proj.defaultDir);
   const mem = getMemoryStatus(proj.defaultDir);
@@ -318,6 +385,7 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
     `[Project Hub 讨论串任务] 项目：${proj.name} (${proj.key})`,
     `任务标题：${title}`,
     `工作目录：${chosenDir}`,
+    cleanScopes.length > 0 ? `负责范围（防并行修改冲突）：${cleanScopes.join(", ")}` : "",
     linkedList ? `项目关联目录：\n${linkedList}` : "",
     instr.content.trim() ? `---\n### 项目指令\n${instr.content.trim()}` : "",
     mem.index.content.trim() ? `---\n### 项目共享记忆 (MEMORY.md)\n${mem.index.content.trim()}` : "",
@@ -364,7 +432,8 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
     model: chosenModel,
     workDir: chosenDir,
     status: "working",
-    statusSummary: "已派发，正在执行…"
+    statusSummary: "已派发，正在执行…",
+    scopePaths: cleanScopes
   });
 
   if (convId) {
@@ -1165,6 +1234,11 @@ server.registerTool(
         ),
       model: z.string().optional(),
       workDir: z.string().optional(),
+      scopePaths: z
+        .array(z.string().min(1).max(260))
+        .max(12)
+        .optional()
+        .describe("Optional list of directory/file paths owned by this thread to prevent edit conflicts across parallel threads."),
       existingConversationId: z.string().optional()
     }
   },
@@ -1208,7 +1282,7 @@ server.registerTool(
   {
     title: "Update Thread State",
     description:
-      "Update a thread's status, 1-line statusSummary, waitingReason, unread flag, or linked artifacts.",
+      "Update a thread's status, 1-line statusSummary, waitingReason, unread flag, scopePaths, or linked artifacts. Refuses resolving/archiving a thread that is still actively RUN_STATE_RUNNING unless force=true.",
     inputSchema: {
       projectKey: z.string().min(1),
       threadIdOrConversationId: z.string().min(1),
@@ -1216,6 +1290,8 @@ server.registerTool(
       statusSummary: z.string().optional(),
       waitingReason: z.string().optional(),
       unread: z.boolean().optional(),
+      scopePaths: z.array(z.string().min(1).max(260)).max(12).optional(),
+      force: z.boolean().optional(),
       artifacts: z
         .array(
           z.object({
@@ -1226,15 +1302,13 @@ server.registerTool(
         .optional()
     }
   },
-  async ({ projectKey, threadIdOrConversationId, ...patch }) => {
+  async ({ projectKey, threadIdOrConversationId, force = false, ...patch }) => {
     try {
       const proj = requireProject(projectKey);
-      const updated = updateThreadRecord(proj.defaultDir, threadIdOrConversationId, patch);
-      if (!updated) return errText(`Thread not found: ${threadIdOrConversationId}`);
-      if (patch.status) {
-        await syncNativeArchiveOnStatusChange(proj, updated, patch.status);
-      }
-      return okJson(`Updated thread '${updated.title}' -> ${updated.status}`, { thread: updated });
+      const res = await updateThreadWithRunStateGuard(proj, threadIdOrConversationId, patch, { force });
+      if (res.notFound) return errText(`Thread not found: ${threadIdOrConversationId}`);
+      if (res.blockedRunning) return errText(res.message);
+      return okJson(`Updated thread '${res.thread.title}' -> ${res.thread.status}`, { thread: res.thread });
     } catch (e) {
       return errText(e.message);
     }
@@ -1575,25 +1649,33 @@ server.registerTool(
   "app_update_thread",
   {
     title: "App Update Thread",
-    description: "Update thread status / read flag / summary from the UI.",
+    description: "Update thread status / read flag / summary from the UI (guards against archiving RUN_STATE_RUNNING threads).",
     inputSchema: {
       projectKey: z.string().min(1),
       threadId: z.string().min(1),
       status: z.enum(THREAD_STATUSES).optional(),
       unread: z.boolean().optional(),
       statusSummary: z.string().optional(),
-      waitingReason: z.string().optional()
+      waitingReason: z.string().optional(),
+      force: z.boolean().optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey, threadId, ...patch }) => {
+  async ({ projectKey, threadId, force = false, ...patch }) => {
     try {
       const proj = requireProject(projectKey);
-      const updated = updateThreadRecord(proj.defaultDir, threadId, patch);
-      if (updated && patch.status) {
-        await syncNativeArchiveOnStatusChange(proj, updated, patch.status);
+      const res = await updateThreadWithRunStateGuard(proj, threadId, patch, { force });
+      if (res.notFound) return errText(`Thread not found: ${threadId}`);
+      if (res.blockedRunning) {
+        return appOk({
+          ok: false,
+          blockedRunning: true,
+          message: res.message,
+          thread: res.thread,
+          snapshot: buildAppSnapshot(projectKey)
+        });
       }
-      return appOk({ ok: true, thread: updated, snapshot: buildAppSnapshot(projectKey) });
+      return appOk({ ok: true, thread: res.thread, snapshot: buildAppSnapshot(projectKey) });
     } catch (e) {
       return errText(e.message);
     }
@@ -2395,4 +2477,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.3.3 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.4.0 ready (globalDataDir=${globalDataDir})`);

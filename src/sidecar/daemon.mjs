@@ -382,13 +382,14 @@ registerHotRestartHandler(() => {
   process.exit(0);
 });
 
-// Safety net for Issue #1: if a hot-update just completed within the last 2 min and MCP server wasn't refreshed yet, refresh it now
+// Safety net for Issue #1: only refresh MCP on startup if a recent update did NOT finish its scheduled refresh
 try {
   const persistedUpd = readPersistedUpdateStatus(globalDataDir);
   const lr = persistedUpd?.lastUpdateResult;
-  if (lr?.ok && !lr?.mcpServerRefreshed && Date.now() - (lr.finishedAtMs || 0) < 120_000) {
-    refreshProjectHubMcpServer()
-      .then((r) => console.log(`[hub-daemon] post-update MCP refresh result:`, JSON.stringify(r)))
+  const ageMs = Date.now() - (lr?.finishedAtMs || 0);
+  if (lr?.ok && !lr?.mcpServerRefreshed && ageMs > 5000 && ageMs < 120_000) {
+    refreshProjectHubMcpServer({ globalDataDir, waitQuietMs: 2500 })
+      .then((r) => console.log(`[hub-daemon] post-update fallback MCP refresh result:`, JSON.stringify(r)))
       .catch(() => {});
   }
 } catch {}

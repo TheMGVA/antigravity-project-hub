@@ -236,14 +236,35 @@ async function fetchBufferWithTimeout(url, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
   }
 }
 
+async function waitForQuietQueue(globalDataDir, maxWaitMs = 3500) {
+  const pendingDir = path.join(resolveGlobalDataDir(globalDataDir), "queue", "pending");
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    try {
+      if (!fs.existsSync(pendingDir)) return true;
+      const pendingFiles = fs.readdirSync(pendingDir).filter((f) => f.endsWith(".json"));
+      if (pendingFiles.length === 0) return true;
+    } catch {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
+}
+
 export async function refreshProjectHubMcpServer({
   serverName = "project-hub_hub",
-  timeoutMs = 6000
+  timeoutMs = 6000,
+  globalDataDir = null,
+  waitQuietMs = 0
 } = {}) {
   const lsAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || "").trim();
   const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || "").trim();
   if (!lsAddr || !csrf) {
     return { ok: false, skipped: true, reason: "missing_ls_env" };
+  }
+  if (waitQuietMs > 0) {
+    await waitForQuietQueue(globalDataDir, waitQuietMs);
   }
   const url = `http://${lsAddr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers`;
   const ctrl = new AbortController();
@@ -660,12 +681,44 @@ function collectRelativeFiles(rootDir, prefix = "") {
   return out;
 }
 
+function copyFileAtomic(srcFile, dstFile) {
+  fs.mkdirSync(path.dirname(dstFile), { recursive: true });
+  const tmpFile = `${dstFile}.tmp.${process.pid}.${Date.now()}`;
+  fs.copyFileSync(srcFile, tmpFile);
+  fs.renameSync(tmpFile, dstFile);
+}
+
+const ATOMIC_CRITICAL_FILES = new Set([
+  "plugin.json",
+  "mcp_config.json",
+  "hooks.json",
+  "dist/server.mjs",
+  "dist/app.html"
+]);
+
 function copyPluginTree(srcRoot, dstRoot) {
-  for (const entry of fs.readdirSync(srcRoot, { withFileTypes: true })) {
-    if (PRESERVED_TOP_NAMES.has(entry.name)) continue;
-    const srcPath = path.join(srcRoot, entry.name);
-    const dstPath = path.join(dstRoot, entry.name);
-    fs.cpSync(srcPath, dstPath, { recursive: true, force: true });
+  const deferredCritical = [];
+  const walkCopy = (curSrc, curDst, relPrefix = "") => {
+    fs.mkdirSync(curDst, { recursive: true });
+    for (const entry of fs.readdirSync(curSrc, { withFileTypes: true })) {
+      if (!relPrefix && PRESERVED_TOP_NAMES.has(entry.name)) continue;
+      if (entry.name === ".DS_Store") continue;
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      const srcPath = path.join(curSrc, entry.name);
+      const dstPath = path.join(curDst, entry.name);
+      if (entry.isDirectory()) {
+        walkCopy(srcPath, dstPath, rel);
+      } else if (ATOMIC_CRITICAL_FILES.has(rel)) {
+        deferredCritical.push([srcPath, dstPath]);
+      } else {
+        fs.copyFileSync(srcPath, dstPath);
+      }
+    }
+  };
+  walkCopy(srcRoot, dstRoot);
+  // Swap critical manifests & single-file bundles atomically last so watchers never see half-written code
+  for (const [srcPath, dstPath] of deferredCritical) {
+    copyFileAtomic(srcPath, dstPath);
   }
 }
 
@@ -704,14 +757,41 @@ async function tryGitFastForwardUpdate(targetRoot, currentVersion) {
   }
 }
 
-function triggerHotRestart() {
-  if (typeof hotRestartCallback === "function") {
-    setTimeout(() => {
-      try {
-        hotRestartCallback();
-      } catch {}
-    }, 350).unref?.();
-  }
+function schedulePostUpdateReload({
+  globalDataDir,
+  targetRoot = DEFAULT_PLUGIN_ROOT,
+  delayMs = 1200,
+  restartDaemon = true,
+  stampRev = false
+} = {}) {
+  // Always return the RPC reply FIRST before restarting project-hub_hub MCP server,
+  // so the in-flight app_updater_action tool call completes cleanly with ZERO broken-pipe / MCP error!
+  const timer = setTimeout(async () => {
+    try {
+      await waitForQuietQueue(globalDataDir, 3500);
+      const mcpRes = await refreshProjectHubMcpServer({ globalDataDir });
+      if (lastUpdateResult && lastUpdateResult.ok) {
+        lastUpdateResult = {
+          ...lastUpdateResult,
+          mcpServerRefreshed: Boolean(mcpRes?.ok),
+          mcpReloadScheduled: false
+        };
+        const snap = getUpdateSnapshot(globalDataDir, targetRoot);
+        persistUpdateStatus({ ...snap, updating: false }, globalDataDir);
+      }
+      if (stampRev) {
+        stampSidecarRev(targetRoot);
+      }
+    } catch {}
+    if (restartDaemon && typeof hotRestartCallback === "function") {
+      setTimeout(() => {
+        try {
+          hotRestartCallback();
+        } catch {}
+      }, 800).unref?.();
+    }
+  }, delayMs);
+  timer.unref?.();
 }
 
 export async function performPluginUpdate({
@@ -746,29 +826,37 @@ export async function performPluginUpdate({
             };
           }
           updateMemo.latestVersion = gitRes.version;
-          const mcpRefresh = await refreshProjectHubMcpServer();
+          const canRefreshMcp = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
           lastUpdateResult = {
             ok: true,
             fromVersion: previousVersion,
             toVersion: gitRes.version,
             channel: "git",
-            mcpServerRefreshed: Boolean(mcpRefresh?.ok),
+            mcpServerRefreshed: false,
+            mcpReloadScheduled: canRefreshMcp,
             finishedAtMs: Date.now()
           };
           const snap = getUpdateSnapshot(globalDataDir, targetRoot);
           persistUpdateStatus({ ...snap, updating: false }, globalDataDir);
-          triggerHotRestart();
+          schedulePostUpdateReload({
+            globalDataDir,
+            targetRoot,
+            delayMs: 1200,
+            restartDaemon: true,
+            stampRev: false
+          });
           return {
             ok: true,
             updated: true,
             channel: "git",
             restarting: true,
-            mcpServerRefreshed: Boolean(mcpRefresh?.ok),
+            mcpReloadScheduled: canRefreshMcp,
+            mcpServerRefreshed: canRefreshMcp,
             previousVersion,
             currentVersion: gitRes.version,
-            message: mcpRefresh?.ok
-              ? `已通过 Git 更新至 v${gitRes.version}！MCP 服务端与后台守护进程均已自动热重载，关掉再重开面板即可使用全部新功能。`
-              : `已通过 Git 更新至 v${gitRes.version}！守护进程正在热重启，关掉再重开面板即可加载新界面（若提示新工具缺失，请在 MCP Servers 设置中重启 project-hub_hub）。`
+            message: canRefreshMcp
+              ? `已通过 Git 更新至 v${gitRes.version}！MCP 服务端与后台守护进程将在约 2 秒内平滑热重载，稍后重开面板即可使用全部新功能。`
+              : `已通过 Git 更新至 v${gitRes.version}！守护进程正在热重启，关掉再重开面板即可加载新界面。`
           };
         }
       }
@@ -841,9 +929,6 @@ export async function performPluginUpdate({
               fs.rmSync(path.join(targetRoot, ...oldRel.split("/")), { force: true });
             }
           }
-          if (isLiveRoot) {
-            stampSidecarRev(targetRoot);
-          }
         } catch (applyErr) {
           try {
             copyPluginTree(backupDir, targetRoot);
@@ -854,13 +939,16 @@ export async function performPluginUpdate({
         const installedNow = getInstalledPluginVersion(targetRoot);
         updateMemo.latestVersion = installedNow;
         updateMemo.error = null;
-        const mcpRefresh = isLiveRoot ? await refreshProjectHubMcpServer() : { ok: false, skipped: true };
+        const canRefreshMcp = Boolean(
+          isLiveRoot && process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN
+        );
         lastUpdateResult = {
           ok: true,
           fromVersion: previousVersion,
           toVersion: installedNow,
           channel: "zip",
-          mcpServerRefreshed: Boolean(mcpRefresh?.ok),
+          mcpServerRefreshed: false,
+          mcpReloadScheduled: canRefreshMcp,
           finishedAtMs: Date.now()
         };
 
@@ -868,7 +956,13 @@ export async function performPluginUpdate({
         persistUpdateStatus({ ...snap, updating: false }, globalDataDir);
 
         if (isLiveRoot) {
-          triggerHotRestart();
+          schedulePostUpdateReload({
+            globalDataDir,
+            targetRoot,
+            delayMs: 1200,
+            restartDaemon: true,
+            stampRev: true
+          });
         }
 
         return {
@@ -876,12 +970,13 @@ export async function performPluginUpdate({
           updated: true,
           channel: "zip",
           restarting: isLiveRoot,
-          mcpServerRefreshed: Boolean(mcpRefresh?.ok),
+          mcpReloadScheduled: canRefreshMcp,
+          mcpServerRefreshed: canRefreshMcp,
           previousVersion,
           currentVersion: installedNow,
-          message: mcpRefresh?.ok
-            ? `已安全更新至 v${installedNow}！MCP 服务端、守护进程与 Hooks 均已自动热重载，关掉再重开面板即可使用全部新功能。`
-            : `已安全更新至 v${installedNow}！守护进程与 Hooks 已热重载，重开面板即可加载新界面（如提示新增工具不可用，请在 MCP Servers 设置中重启 project-hub_hub）。`
+          message: canRefreshMcp
+            ? `已安全更新至 v${installedNow}！MCP 服务端与守护进程将在约 2 秒内平滑热重载（无断连报错），稍后重开面板即可使用全部新功能。`
+            : `已安全更新至 v${installedNow}！守护进程与 Hooks 已热重载，重开面板即可加载新界面。`
         };
       } finally {
         try {
@@ -939,8 +1034,24 @@ export async function maybeRunBackgroundUpdateCycle({ globalDataDir, rootDir = D
 export async function handleUpdaterAction(data = {}, { globalDataDir, rootDir = DEFAULT_PLUGIN_ROOT } = {}) {
   const action = String(data?.action || "check").trim();
   if (action === "refresh_mcp") {
-    const res = await refreshProjectHubMcpServer();
-    return { ...res, ...readPersistedUpdateStatus(globalDataDir, rootDir) };
+    const canRefresh = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
+    if (!canRefresh) {
+      return { ok: false, skipped: true, reason: "missing_ls_env", ...readPersistedUpdateStatus(globalDataDir, rootDir) };
+    }
+    // Defer RefreshMcpServers by 900ms so this MCP tool call returns cleanly before project-hub_hub restarts
+    schedulePostUpdateReload({
+      globalDataDir,
+      targetRoot: rootDir,
+      delayMs: 900,
+      restartDaemon: false,
+      stampRev: false
+    });
+    return {
+      ok: true,
+      scheduled: true,
+      serverName: "project-hub_hub",
+      ...readPersistedUpdateStatus(globalDataDir, rootDir)
+    };
   }
   if (action === "set_prefs") {
     const prefs = saveUpdaterPrefs({ autoInstallUpdates: Boolean(data?.autoInstallUpdates) }, globalDataDir);

@@ -28196,6 +28196,7 @@ function initProjectDb(defaultDir) {
         unread INTEGER NOT NULL DEFAULT 0,
         artifacts_json TEXT NOT NULL DEFAULT '[]',
         token_usage_json TEXT NOT NULL DEFAULT '{}',
+        scope_paths_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -28225,7 +28226,7 @@ function initProjectDb(defaultDir) {
         payload_json TEXT DEFAULT '{}',
         created_at TEXT NOT NULL
       );
-    `);
+    `), db.prepare("PRAGMA table_info(threads)").all().map((c) => c.name).includes("scope_paths_json") || db.exec("ALTER TABLE threads ADD COLUMN scope_paths_json TEXT NOT NULL DEFAULT '[]'");
     let cols = db.prepare("PRAGMA table_info(routines)").all().map((c) => c.name);
     cols.includes("model") || db.exec("ALTER TABLE routines ADD COLUMN model TEXT NOT NULL DEFAULT 'inherit'"), cols.includes("last_slot") || db.exec("ALTER TABLE routines ADD COLUMN last_slot TEXT DEFAULT ''"), initializedDbPaths.add(dbPath);
   }
@@ -28233,13 +28234,18 @@ function initProjectDb(defaultDir) {
 }
 function hydrateThread(row) {
   if (!row) return null;
-  let artifacts = [], tokenUsage = {};
+  let artifacts = [], tokenUsage = {}, scopePaths = [];
   try {
     artifacts = JSON.parse(row.artifacts_json || "[]");
   } catch {
   }
   try {
     tokenUsage = JSON.parse(row.token_usage_json || "{}");
+  } catch {
+  }
+  try {
+    let parsed = JSON.parse(row.scope_paths_json || "[]");
+    Array.isArray(parsed) && (scopePaths = parsed.map((s) => String(s || "").trim()).filter(Boolean));
   } catch {
   }
   return {
@@ -28256,6 +28262,7 @@ function hydrateThread(row) {
     unread: !!row.unread,
     artifacts,
     tokenUsage,
+    scopePaths,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -28277,16 +28284,17 @@ function createThreadRecord(defaultDir, {
   workDir = "",
   worktreeBranch = "",
   status = "working",
-  statusSummary = "\u5DF2\u542F\u52A8\uFF0C\u6B63\u5728\u6267\u884C\u4EFB\u52A1\u2026"
+  statusSummary = "\u5DF2\u542F\u52A8\uFF0C\u6B63\u5728\u6267\u884C\u4EFB\u52A1\u2026",
+  scopePaths = []
 }) {
-  let threadId = id || `th_${crypto2.randomBytes(5).toString("hex")}`, now = nowIso();
+  let threadId = id || `th_${crypto2.randomBytes(5).toString("hex")}`, now = nowIso(), cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [];
   return withProjectDb(defaultDir, (db) => {
     db.prepare(`
       INSERT INTO threads (
         id, conversation_id, title, brief, model, work_dir, worktree_branch,
         status, status_summary, waiting_reason, unread, artifacts_json, token_usage_json,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '[]', '{}', ?, ?)
+        scope_paths_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '[]', '{}', ?, ?, ?)
     `).run(
       threadId,
       conversationId || null,
@@ -28297,6 +28305,7 @@ function createThreadRecord(defaultDir, {
       worktreeBranch,
       status,
       statusSummary,
+      JSON.stringify(cleanScopes),
       now,
       now
     );
@@ -28310,6 +28319,12 @@ function getThreadById(defaultDir, threadId) {
     return hydrateThread(row);
   });
 }
+function getThreadByConversationId(defaultDir, conversationId) {
+  return withProjectDb(defaultDir, (db) => {
+    let row = db.prepare("SELECT * FROM threads WHERE conversation_id = ?").get(conversationId);
+    return hydrateThread(row);
+  });
+}
 function listThreads(defaultDir, { status, includeResolved = !0 } = {}) {
   return withProjectDb(defaultDir, (db) => {
     let sql = "SELECT * FROM threads", params = [];
@@ -28320,7 +28335,7 @@ function updateThreadRecord(defaultDir, threadIdOrConvId, patch) {
   return withProjectDb(defaultDir, (db) => {
     let row = db.prepare("SELECT * FROM threads WHERE id = ? OR conversation_id = ?").get(threadIdOrConvId, threadIdOrConvId);
     if (!row) return null;
-    let current = hydrateThread(row), next = {
+    let current = hydrateThread(row), nextScopes = Array.isArray(patch.scopePaths) ? patch.scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : current.scopePaths || [], next = {
       title: patch.title ?? current.title,
       model: patch.model ?? current.model,
       status: patch.status ?? current.status,
@@ -28329,12 +28344,13 @@ function updateThreadRecord(defaultDir, threadIdOrConvId, patch) {
       unread: patch.unread !== void 0 ? patch.unread ? 1 : 0 : current.unread ? 1 : 0,
       artifactsJson: JSON.stringify(patch.artifacts ?? current.artifacts),
       tokenUsageJson: JSON.stringify(patch.tokenUsage ?? current.tokenUsage),
+      scopePathsJson: JSON.stringify(nextScopes),
       updatedAt: nowIso()
     };
     return db.prepare(`
       UPDATE threads
       SET title = ?, model = ?, status = ?, status_summary = ?, waiting_reason = ?,
-          unread = ?, artifacts_json = ?, token_usage_json = ?, updated_at = ?
+          unread = ?, artifacts_json = ?, token_usage_json = ?, scope_paths_json = ?, updated_at = ?
       WHERE id = ?
     `).run(
       next.title,
@@ -28345,6 +28361,7 @@ function updateThreadRecord(defaultDir, threadIdOrConvId, patch) {
       next.unread,
       next.artifactsJson,
       next.tokenUsageJson,
+      next.scopePathsJson,
       next.updatedAt,
       current.id
     ), hydrateThread(db.prepare("SELECT * FROM threads WHERE id = ?").get(current.id));
@@ -29611,13 +29628,28 @@ async function fetchBufferWithTimeout(url2, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
     clearTimeout(timer);
   }
 }
+async function waitForQuietQueue(globalDataDir2, maxWaitMs = 3500) {
+  let pendingDir = path8.join(resolveGlobalDataDir(globalDataDir2), "queue", "pending"), deadline = Date.now() + maxWaitMs;
+  for (; Date.now() < deadline; ) {
+    try {
+      if (!fs9.existsSync(pendingDir) || fs9.readdirSync(pendingDir).filter((f) => f.endsWith(".json")).length === 0) return !0;
+    } catch {
+      return !0;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return !1;
+}
 async function refreshProjectHubMcpServer({
   serverName = "project-hub_hub",
-  timeoutMs = 6e3
+  timeoutMs = 6e3,
+  globalDataDir: globalDataDir2 = null,
+  waitQuietMs = 0
 } = {}) {
   let lsAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || "").trim(), csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || "").trim();
   if (!lsAddr || !csrf)
     return { ok: !1, skipped: !0, reason: "missing_ls_env" };
+  waitQuietMs > 0 && await waitForQuietQueue(globalDataDir2, waitQuietMs);
   let url2 = `http://${lsAddr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers`, ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
   timer.unref?.();
   try {
@@ -29901,12 +29933,30 @@ function collectRelativeFiles(rootDir, prefix = "") {
   }
   return out;
 }
+function copyFileAtomic(srcFile, dstFile) {
+  fs9.mkdirSync(path8.dirname(dstFile), { recursive: !0 });
+  let tmpFile = `${dstFile}.tmp.${process.pid}.${Date.now()}`;
+  fs9.copyFileSync(srcFile, tmpFile), fs9.renameSync(tmpFile, dstFile);
+}
+var ATOMIC_CRITICAL_FILES = /* @__PURE__ */ new Set([
+  "plugin.json",
+  "mcp_config.json",
+  "hooks.json",
+  "dist/server.mjs",
+  "dist/app.html"
+]);
 function copyPluginTree(srcRoot, dstRoot) {
-  for (let entry of fs9.readdirSync(srcRoot, { withFileTypes: !0 })) {
-    if (PRESERVED_TOP_NAMES.has(entry.name)) continue;
-    let srcPath = path8.join(srcRoot, entry.name), dstPath = path8.join(dstRoot, entry.name);
-    fs9.cpSync(srcPath, dstPath, { recursive: !0, force: !0 });
-  }
+  let deferredCritical = [], walkCopy = (curSrc, curDst, relPrefix = "") => {
+    fs9.mkdirSync(curDst, { recursive: !0 });
+    for (let entry of fs9.readdirSync(curSrc, { withFileTypes: !0 })) {
+      if (!relPrefix && PRESERVED_TOP_NAMES.has(entry.name) || entry.name === ".DS_Store") continue;
+      let rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name, srcPath = path8.join(curSrc, entry.name), dstPath = path8.join(curDst, entry.name);
+      entry.isDirectory() ? walkCopy(srcPath, dstPath, rel) : ATOMIC_CRITICAL_FILES.has(rel) ? deferredCritical.push([srcPath, dstPath]) : fs9.copyFileSync(srcPath, dstPath);
+    }
+  };
+  walkCopy(srcRoot, dstRoot);
+  for (let [srcPath, dstPath] of deferredCritical)
+    copyFileAtomic(srcPath, dstPath);
 }
 function stampSidecarRev(targetRoot) {
   try {
@@ -29929,13 +29979,36 @@ async function tryGitFastForwardUpdate(targetRoot, currentVersion) {
     return null;
   }
 }
-function triggerHotRestart() {
-  typeof hotRestartCallback == "function" && setTimeout(() => {
+function schedulePostUpdateReload({
+  globalDataDir: globalDataDir2,
+  targetRoot = DEFAULT_PLUGIN_ROOT,
+  delayMs = 1200,
+  restartDaemon = !0,
+  stampRev = !1
+} = {}) {
+  setTimeout(async () => {
     try {
-      hotRestartCallback();
+      await waitForQuietQueue(globalDataDir2, 3500);
+      let mcpRes = await refreshProjectHubMcpServer({ globalDataDir: globalDataDir2 });
+      if (lastUpdateResult && lastUpdateResult.ok) {
+        lastUpdateResult = {
+          ...lastUpdateResult,
+          mcpServerRefreshed: !!mcpRes?.ok,
+          mcpReloadScheduled: !1
+        };
+        let snap = getUpdateSnapshot(globalDataDir2, targetRoot);
+        persistUpdateStatus({ ...snap, updating: !1 }, globalDataDir2);
+      }
+      stampRev && stampSidecarRev(targetRoot);
     } catch {
     }
-  }, 350).unref?.();
+    restartDaemon && typeof hotRestartCallback == "function" && setTimeout(() => {
+      try {
+        hotRestartCallback();
+      } catch {
+      }
+    }, 800).unref?.();
+  }, delayMs).unref?.();
 }
 async function performPluginUpdate({
   targetRoot = DEFAULT_PLUGIN_ROOT,
@@ -29962,25 +30035,33 @@ async function performPluginUpdate({
             };
           }
           updateMemo.latestVersion = gitRes.version;
-          let mcpRefresh = await refreshProjectHubMcpServer();
+          let canRefreshMcp = !!(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
           lastUpdateResult = {
             ok: !0,
             fromVersion: previousVersion,
             toVersion: gitRes.version,
             channel: "git",
-            mcpServerRefreshed: !!mcpRefresh?.ok,
+            mcpServerRefreshed: !1,
+            mcpReloadScheduled: canRefreshMcp,
             finishedAtMs: Date.now()
           };
           let snap = getUpdateSnapshot(globalDataDir2, targetRoot);
-          return persistUpdateStatus({ ...snap, updating: !1 }, globalDataDir2), triggerHotRestart(), {
+          return persistUpdateStatus({ ...snap, updating: !1 }, globalDataDir2), schedulePostUpdateReload({
+            globalDataDir: globalDataDir2,
+            targetRoot,
+            delayMs: 1200,
+            restartDaemon: !0,
+            stampRev: !1
+          }), {
             ok: !0,
             updated: !0,
             channel: "git",
             restarting: !0,
-            mcpServerRefreshed: !!mcpRefresh?.ok,
+            mcpReloadScheduled: canRefreshMcp,
+            mcpServerRefreshed: canRefreshMcp,
             previousVersion,
             currentVersion: gitRes.version,
-            message: mcpRefresh?.ok ? `\u5DF2\u901A\u8FC7 Git \u66F4\u65B0\u81F3 v${gitRes.version}\uFF01MCP \u670D\u52A1\u7AEF\u4E0E\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B\u5747\u5DF2\u81EA\u52A8\u70ED\u91CD\u8F7D\uFF0C\u5173\u6389\u518D\u91CD\u5F00\u9762\u677F\u5373\u53EF\u4F7F\u7528\u5168\u90E8\u65B0\u529F\u80FD\u3002` : `\u5DF2\u901A\u8FC7 Git \u66F4\u65B0\u81F3 v${gitRes.version}\uFF01\u5B88\u62A4\u8FDB\u7A0B\u6B63\u5728\u70ED\u91CD\u542F\uFF0C\u5173\u6389\u518D\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\uFF08\u82E5\u63D0\u793A\u65B0\u5DE5\u5177\u7F3A\u5931\uFF0C\u8BF7\u5728 MCP Servers \u8BBE\u7F6E\u4E2D\u91CD\u542F project-hub_hub\uFF09\u3002`
+            message: canRefreshMcp ? `\u5DF2\u901A\u8FC7 Git \u66F4\u65B0\u81F3 v${gitRes.version}\uFF01MCP \u670D\u52A1\u7AEF\u4E0E\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B\u5C06\u5728\u7EA6 2 \u79D2\u5185\u5E73\u6ED1\u70ED\u91CD\u8F7D\uFF0C\u7A0D\u540E\u91CD\u5F00\u9762\u677F\u5373\u53EF\u4F7F\u7528\u5168\u90E8\u65B0\u529F\u80FD\u3002` : `\u5DF2\u901A\u8FC7 Git \u66F4\u65B0\u81F3 v${gitRes.version}\uFF01\u5B88\u62A4\u8FDB\u7A0B\u6B63\u5728\u70ED\u91CD\u542F\uFF0C\u5173\u6389\u518D\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\u3002`
           };
         }
       }
@@ -30022,7 +30103,6 @@ async function performPluginUpdate({
           copyPluginTree(candidateRoot, targetRoot);
           for (let oldRel of oldRelFiles)
             newRelSet.has(oldRel) || fs9.rmSync(path8.join(targetRoot, ...oldRel.split("/")), { force: !0 });
-          isLiveRoot && stampSidecarRev(targetRoot);
         } catch (applyErr) {
           try {
             copyPluginTree(backupDir, targetRoot);
@@ -30032,25 +30112,33 @@ async function performPluginUpdate({
         }
         let installedNow = getInstalledPluginVersion(targetRoot);
         updateMemo.latestVersion = installedNow, updateMemo.error = null;
-        let mcpRefresh = isLiveRoot ? await refreshProjectHubMcpServer() : { ok: !1, skipped: !0 };
+        let canRefreshMcp = !!(isLiveRoot && process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
         lastUpdateResult = {
           ok: !0,
           fromVersion: previousVersion,
           toVersion: installedNow,
           channel: "zip",
-          mcpServerRefreshed: !!mcpRefresh?.ok,
+          mcpServerRefreshed: !1,
+          mcpReloadScheduled: canRefreshMcp,
           finishedAtMs: Date.now()
         };
         let snap = getUpdateSnapshot(globalDataDir2, targetRoot);
-        return persistUpdateStatus({ ...snap, updating: !1 }, globalDataDir2), isLiveRoot && triggerHotRestart(), {
+        return persistUpdateStatus({ ...snap, updating: !1 }, globalDataDir2), isLiveRoot && schedulePostUpdateReload({
+          globalDataDir: globalDataDir2,
+          targetRoot,
+          delayMs: 1200,
+          restartDaemon: !0,
+          stampRev: !0
+        }), {
           ok: !0,
           updated: !0,
           channel: "zip",
           restarting: isLiveRoot,
-          mcpServerRefreshed: !!mcpRefresh?.ok,
+          mcpReloadScheduled: canRefreshMcp,
+          mcpServerRefreshed: canRefreshMcp,
           previousVersion,
           currentVersion: installedNow,
-          message: mcpRefresh?.ok ? `\u5DF2\u5B89\u5168\u66F4\u65B0\u81F3 v${installedNow}\uFF01MCP \u670D\u52A1\u7AEF\u3001\u5B88\u62A4\u8FDB\u7A0B\u4E0E Hooks \u5747\u5DF2\u81EA\u52A8\u70ED\u91CD\u8F7D\uFF0C\u5173\u6389\u518D\u91CD\u5F00\u9762\u677F\u5373\u53EF\u4F7F\u7528\u5168\u90E8\u65B0\u529F\u80FD\u3002` : `\u5DF2\u5B89\u5168\u66F4\u65B0\u81F3 v${installedNow}\uFF01\u5B88\u62A4\u8FDB\u7A0B\u4E0E Hooks \u5DF2\u70ED\u91CD\u8F7D\uFF0C\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\uFF08\u5982\u63D0\u793A\u65B0\u589E\u5DE5\u5177\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5728 MCP Servers \u8BBE\u7F6E\u4E2D\u91CD\u542F project-hub_hub\uFF09\u3002`
+          message: canRefreshMcp ? `\u5DF2\u5B89\u5168\u66F4\u65B0\u81F3 v${installedNow}\uFF01MCP \u670D\u52A1\u7AEF\u4E0E\u5B88\u62A4\u8FDB\u7A0B\u5C06\u5728\u7EA6 2 \u79D2\u5185\u5E73\u6ED1\u70ED\u91CD\u8F7D\uFF08\u65E0\u65AD\u8FDE\u62A5\u9519\uFF09\uFF0C\u7A0D\u540E\u91CD\u5F00\u9762\u677F\u5373\u53EF\u4F7F\u7528\u5168\u90E8\u65B0\u529F\u80FD\u3002` : `\u5DF2\u5B89\u5168\u66F4\u65B0\u81F3 v${installedNow}\uFF01\u5B88\u62A4\u8FDB\u7A0B\u4E0E Hooks \u5DF2\u70ED\u91CD\u8F7D\uFF0C\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\u3002`
         };
       } finally {
         try {
@@ -30084,7 +30172,18 @@ async function performPluginUpdate({
 async function handleUpdaterAction(data = {}, { globalDataDir: globalDataDir2, rootDir = DEFAULT_PLUGIN_ROOT } = {}) {
   let action = String(data?.action || "check").trim();
   if (action === "refresh_mcp")
-    return { ...await refreshProjectHubMcpServer(), ...readPersistedUpdateStatus(globalDataDir2, rootDir) };
+    return !(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN) ? { ok: !1, skipped: !0, reason: "missing_ls_env", ...readPersistedUpdateStatus(globalDataDir2, rootDir) } : (schedulePostUpdateReload({
+      globalDataDir: globalDataDir2,
+      targetRoot: rootDir,
+      delayMs: 900,
+      restartDaemon: !1,
+      stampRev: !1
+    }), {
+      ok: !0,
+      scheduled: !0,
+      serverName: "project-hub_hub",
+      ...readPersistedUpdateStatus(globalDataDir2, rootDir)
+    });
   if (action === "set_prefs") {
     let prefs = saveUpdaterPrefs({ autoInstallUpdates: !!data?.autoInstallUpdates }, globalDataDir2), snap2 = { ...readPersistedUpdateStatus(globalDataDir2, rootDir), ...prefs };
     return persistUpdateStatus(snap2, globalDataDir2), { ok: !0, ...snap2 };
@@ -31305,7 +31404,7 @@ function saveUiPrefs(patch = {}) {
 }
 var APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.3.3"
+  version: "1.4.0"
 });
 function okJson(summaryText, structured) {
   return {
@@ -31362,6 +31461,36 @@ async function syncNativeArchiveOnStatusChange(proj, thread, newStatus) {
   } catch (e) {
     return console.error("[project-hub] archive sync warning:", e.message), !1;
   }
+}
+async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { force = !1 } = {}) {
+  let existing = getThreadById(proj.defaultDir, threadIdOrConvId) || getThreadByConversationId(proj.defaultDir, threadIdOrConvId);
+  if (!existing)
+    return { notFound: !0 };
+  let effectivePatch = { ...patch }, liveRunState = null;
+  if (existing.conversationId && (effectivePatch.status === "resolved" || existing.status === "resolved" && effectivePatch.status === "idle") && isConversationApiAvailable(globalDataDir))
+    try {
+      liveRunState = (await getConversation(existing.conversationId))?.state?.runState || null;
+    } catch {
+    }
+  if (effectivePatch.status === "resolved" && liveRunState === "RUN_STATE_RUNNING" && !force) {
+    let corrected = updateThreadRecord(proj.defaultDir, existing.id, {
+      status: "working",
+      waitingReason: ""
+    });
+    return {
+      blockedRunning: !0,
+      liveRunState,
+      thread: corrected || existing,
+      message: `\u8BA8\u8BBA\u4E32\u300C${existing.title}\u300D\u5F53\u524D\u4ECD\u5728\u540E\u53F0\u8FD0\u884C\u4E2D\uFF08RUN_STATE_RUNNING\uFF09\uFF0C\u5DF2\u81EA\u52A8\u6821\u6B63\u72B6\u6001\u4E3A working\uFF0C\u7981\u6B62\u6807\u4E3A\u5DF2\u89E3\u51B3\u5E76\u5F52\u6863\u3002\u5982\u9700\u5F3A\u5236\u5F52\u6863\u8BF7\u4F20 force=true\u3002`
+    };
+  }
+  existing.status === "resolved" && effectivePatch.status === "idle" && liveRunState === "RUN_STATE_RUNNING" && (effectivePatch.status = "working");
+  let updated = updateThreadRecord(proj.defaultDir, existing.id, effectivePatch);
+  return updated && effectivePatch.status && await syncNativeArchiveOnStatusChange(proj, updated, effectivePatch.status), {
+    blockedRunning: !1,
+    liveRunState,
+    thread: updated
+  };
 }
 async function attachNativeProjectCore({
   name,
@@ -31420,7 +31549,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }), activeKey = (selectedKey && allProjects.some((p) => p.key === selectedKey) ? selectedKey : null) || projectSummaries[0]?.key || null, activeProject = null;
   if (activeKey) {
-    let p = requireProject(activeKey), threads = listThreads(p.defaultDir, { includeResolved: !0 }), mem = getMemoryStatus(p.defaultDir), instr = readInstructions(p.defaultDir), artifacts = listLibraryArtifacts(p.defaultDir), pinned = readPinnedFiles(p.defaultDir), dashboards = listDashboards(p.defaultDir), routines = listRoutines(p.defaultDir), usagePreview = null;
+    let p = requireProject(activeKey), threads = listThreads(p.defaultDir, { includeResolved: !0 }), mem = getMemoryStatus(p.defaultDir), instr = readInstructions(p.defaultDir), artifacts = listLibraryArtifacts(p.defaultDir), pinned = readPinnedFiles(p.defaultDir), dashboards = listDashboards(p.defaultDir), routines = listRoutines(p.defaultDir), usagePreview = null, subagentByThreadId = /* @__PURE__ */ new Map();
     try {
       let u = computeProjectUsageSummary(p);
       usagePreview = {
@@ -31433,11 +31562,17 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
         hasUnpricedTokens: !!u.totals.hasUnpricedTokens,
         conversationCount: u.totals.conversationCount
       };
+      for (let it of u.items || [])
+        it.threadId && it.subagentCount > 0 && subagentByThreadId.set(it.threadId, it.subagentCount);
     } catch {
     }
+    let enrichedThreads = threads.map((t) => ({
+      ...t,
+      subagentCount: subagentByThreadId.get(t.id) || 0
+    }));
     activeProject = {
       config: p,
-      threads,
+      threads: enrichedThreads,
       instructions: instr,
       memory: mem,
       artifacts,
@@ -31448,7 +31583,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }
   return {
-    version: "1.3.3",
+    version: "1.4.0",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -31465,12 +31600,13 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     activeProject
   };
 }
-async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, existingConversationId }) {
-  let proj = requireProject(projectKey), chosenModel = model || proj.models?.threadDefault || "inherit", chosenDir = workDir || proj.defaultDir, instr = readInstructions(proj.defaultDir), mem = getMemoryStatus(proj.defaultDir), linkedList = (proj.linkedDirs || []).map((d) => `- ${d.label}${d.isDefault ? " (\u9ED8\u8BA4)" : ""}: ${d.path}`).join(`
+async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, existingConversationId, scopePaths = [] }) {
+  let proj = requireProject(projectKey), chosenModel = model || proj.models?.threadDefault || "inherit", chosenDir = workDir || proj.defaultDir, cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [], instr = readInstructions(proj.defaultDir), mem = getMemoryStatus(proj.defaultDir), linkedList = (proj.linkedDirs || []).map((d) => `- ${d.label}${d.isDefault ? " (\u9ED8\u8BA4)" : ""}: ${d.path}`).join(`
 `), fullPrompt = [
     `[Project Hub \u8BA8\u8BBA\u4E32\u4EFB\u52A1] \u9879\u76EE\uFF1A${proj.name} (${proj.key})`,
     `\u4EFB\u52A1\u6807\u9898\uFF1A${title}`,
     `\u5DE5\u4F5C\u76EE\u5F55\uFF1A${chosenDir}`,
+    cleanScopes.length > 0 ? `\u8D1F\u8D23\u8303\u56F4\uFF08\u9632\u5E76\u884C\u4FEE\u6539\u51B2\u7A81\uFF09\uFF1A${cleanScopes.join(", ")}` : "",
     linkedList ? `\u9879\u76EE\u5173\u8054\u76EE\u5F55\uFF1A
 ${linkedList}` : "",
     instr.content.trim() ? `---
@@ -31509,7 +31645,8 @@ ${prompt}`,
     model: chosenModel,
     workDir: chosenDir,
     status: "working",
-    statusSummary: "\u5DF2\u6D3E\u53D1\uFF0C\u6B63\u5728\u6267\u884C\u2026"
+    statusSummary: "\u5DF2\u6D3E\u53D1\uFF0C\u6B63\u5728\u6267\u884C\u2026",
+    scopePaths: cleanScopes
   });
   return convId ? registerThreadConversation(proj.key, thread.id, convId, title, globalDataDir) : enqueueEvent(
     {
@@ -32196,6 +32333,7 @@ server.registerTool(
       ),
       model: external_exports.string().optional(),
       workDir: external_exports.string().optional(),
+      scopePaths: external_exports.array(external_exports.string().min(1).max(260)).max(12).optional().describe("Optional list of directory/file paths owned by this thread to prevent edit conflicts across parallel threads."),
       existingConversationId: external_exports.string().optional()
     }
   },
@@ -32235,7 +32373,7 @@ server.registerTool(
   "hub_thread_update",
   {
     title: "Update Thread State",
-    description: "Update a thread's status, 1-line statusSummary, waitingReason, unread flag, or linked artifacts.",
+    description: "Update a thread's status, 1-line statusSummary, waitingReason, unread flag, scopePaths, or linked artifacts. Refuses resolving/archiving a thread that is still actively RUN_STATE_RUNNING unless force=true.",
     inputSchema: {
       projectKey: external_exports.string().min(1),
       threadIdOrConversationId: external_exports.string().min(1),
@@ -32243,6 +32381,8 @@ server.registerTool(
       statusSummary: external_exports.string().optional(),
       waitingReason: external_exports.string().optional(),
       unread: external_exports.boolean().optional(),
+      scopePaths: external_exports.array(external_exports.string().min(1).max(260)).max(12).optional(),
+      force: external_exports.boolean().optional(),
       artifacts: external_exports.array(
         external_exports.object({
           title: external_exports.string(),
@@ -32251,10 +32391,10 @@ server.registerTool(
       ).optional()
     }
   },
-  async ({ projectKey, threadIdOrConversationId, ...patch }) => {
+  async ({ projectKey, threadIdOrConversationId, force = !1, ...patch }) => {
     try {
-      let proj = requireProject(projectKey), updated = updateThreadRecord(proj.defaultDir, threadIdOrConversationId, patch);
-      return updated ? (patch.status && await syncNativeArchiveOnStatusChange(proj, updated, patch.status), okJson(`Updated thread '${updated.title}' -> ${updated.status}`, { thread: updated })) : errText(`Thread not found: ${threadIdOrConversationId}`);
+      let proj = requireProject(projectKey), res = await updateThreadWithRunStateGuard(proj, threadIdOrConversationId, patch, { force });
+      return res.notFound ? errText(`Thread not found: ${threadIdOrConversationId}`) : res.blockedRunning ? errText(res.message) : okJson(`Updated thread '${res.thread.title}' -> ${res.thread.status}`, { thread: res.thread });
     } catch (e) {
       return errText(e.message);
     }
@@ -32562,21 +32702,28 @@ server.registerTool(
   "app_update_thread",
   {
     title: "App Update Thread",
-    description: "Update thread status / read flag / summary from the UI.",
+    description: "Update thread status / read flag / summary from the UI (guards against archiving RUN_STATE_RUNNING threads).",
     inputSchema: {
       projectKey: external_exports.string().min(1),
       threadId: external_exports.string().min(1),
       status: external_exports.enum(THREAD_STATUSES).optional(),
       unread: external_exports.boolean().optional(),
       statusSummary: external_exports.string().optional(),
-      waitingReason: external_exports.string().optional()
+      waitingReason: external_exports.string().optional(),
+      force: external_exports.boolean().optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey, threadId, ...patch }) => {
+  async ({ projectKey, threadId, force = !1, ...patch }) => {
     try {
-      let proj = requireProject(projectKey), updated = updateThreadRecord(proj.defaultDir, threadId, patch);
-      return updated && patch.status && await syncNativeArchiveOnStatusChange(proj, updated, patch.status), appOk({ ok: !0, thread: updated, snapshot: buildAppSnapshot(projectKey) });
+      let proj = requireProject(projectKey), res = await updateThreadWithRunStateGuard(proj, threadId, patch, { force });
+      return res.notFound ? errText(`Thread not found: ${threadId}`) : res.blockedRunning ? appOk({
+        ok: !1,
+        blockedRunning: !0,
+        message: res.message,
+        thread: res.thread,
+        snapshot: buildAppSnapshot(projectKey)
+      }) : appOk({ ok: !0, thread: res.thread, snapshot: buildAppSnapshot(projectKey) });
     } catch (e) {
       return errText(e.message);
     }
@@ -33272,4 +33419,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.3.3 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.4.0 ready (globalDataDir=${globalDataDir})`);

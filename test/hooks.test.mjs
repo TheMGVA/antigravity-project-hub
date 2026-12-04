@@ -171,7 +171,130 @@ try {
   });
   assert.deepEqual(newCoordPre, {}, "Fresh Coordinator already got v2 in SessionStart; PreInvocation must be no-op");
 
-  console.log("ALL 10 PHASE 2 HOOK TESTS PASSED!");
+  // 11. Issue #8 P0: Stop with fullyIdle: false -> keep status=working, unread=false, ZERO wake/notify events!
+  const thActive = createThreadRecord(projDir, {
+    conversationId: "conv-th-active",
+    title: "Long Running Test Thread",
+    model: "gemini-4-neon-xhigh"
+  });
+  registerThreadConversation(config.key, thActive.id, "conv-th-active", thActive.title, globalDir);
+  const eventsBeforeMidPause = listPendingEventFiles(globalDir).length;
+  runHook({
+    hookEventName: "Stop",
+    conversationId: "conv-th-active",
+    terminationReason: "NO_TOOL_CALL",
+    transcriptPath: fakeTranscript,
+    fullyIdle: false
+  });
+  const thAfterFalseIdle = getThreadByConversationId(projDir, "conv-th-active");
+  assert.equal(thAfterFalseIdle.status, "working", "fullyIdle=false must keep thread status=working");
+  assert.equal(thAfterFalseIdle.unread, false, "fullyIdle=false must keep unread=false");
+  assert.equal(listPendingEventFiles(globalDir).length, eventsBeforeMidPause, "fullyIdle=false must queue 0 wake/notify events");
+
+  // 12. Issue #8 P0: Stop with TERMINAL_CUSTOM_HOOK (Swarm internal pause) -> keep status=working, 0 wake/notify events!
+  runHook({
+    hookEventName: "Stop",
+    conversationId: "conv-th-active",
+    terminationReason: "TERMINAL_CUSTOM_HOOK",
+    transcriptPath: fakeTranscript,
+    fullyIdle: true
+  });
+  const thAfterSwarmHook = getThreadByConversationId(projDir, "conv-th-active");
+  assert.equal(thAfterSwarmHook.status, "working", "TERMINAL_CUSTOM_HOOK must keep thread status=working");
+  assert.equal(listPendingEventFiles(globalDir).length, eventsBeforeMidPause, "TERMINAL_CUSTOM_HOOK must queue 0 wake/notify events");
+
+  // 13. Issue #8 P0 + P2: Genuine final Stop (with 2500-char text) -> wakes ONCE with dual-end excerpt (head + tail),
+  //     and immediate duplicate Stop with identical summary & userTurnCount is DEDUPED!
+  const longTranscript = path.join(tmpRoot, "long-transcript.jsonl");
+  const longReply = "HEAD_MARKER_ALPHA " + "A".repeat(2000) + " TAIL_RISK_DECISION_OMEGA\n[HUB_SUMMARY: Long run finished cleanly]";
+  fs.writeFileSync(
+    longTranscript,
+    [
+      JSON.stringify({ type: "USER_INPUT", content: "Run full benchmark" }),
+      JSON.stringify({ type: "PLANNER_RESPONSE", model: "gemini-4-neon-xhigh", input_tokens: 100, output_tokens: 50, content: longReply })
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  runHook({
+    hookEventName: "Stop",
+    conversationId: "conv-th-active",
+    terminationReason: "NO_TOOL_CALL",
+    transcriptPath: longTranscript,
+    fullyIdle: true
+  });
+  const eventsAfterRealDone = listPendingEventFiles(globalDir);
+  assert.ok(eventsAfterRealDone.length > eventsBeforeMidPause, "Real completion must queue wake + notify");
+  const longWake = eventsAfterRealDone
+    .map((f) => readJsonSafe(f))
+    .reverse()
+    .find((e) => e.type === "wake_coordinator" && e.threadConversationId === "conv-th-active");
+  assert.ok(longWake, "Expected wake_coordinator for conv-th-active");
+  assert.equal(longWake.message.includes("HEAD_MARKER_ALPHA"), true, "Dual-end excerpt must keep head");
+  assert.equal(longWake.message.includes("TAIL_RISK_DECISION_OMEGA"), true, "Dual-end excerpt must keep tail");
+  assert.equal(longWake.message.includes("中间省略"), true, "Dual-end excerpt must note omitted chars");
+
+  // Duplicate Stop firing immediately with identical summary -> deduped (0 new events!)
+  const countBeforeDup = listPendingEventFiles(globalDir).length;
+  runHook({
+    hookEventName: "Stop",
+    conversationId: "conv-th-active",
+    terminationReason: "NO_TOOL_CALL",
+    transcriptPath: longTranscript,
+    fullyIdle: true
+  });
+  assert.equal(listPendingEventFiles(globalDir).length, countBeforeDup, "Duplicate identical Stop within 2 min must be deduped");
+
+  // 14. Issue #8 P2: Coordinator CHECKPOINT compaction triggers compact protocol refresh ONCE
+  const coordTranscript = path.join(tmpRoot, "coord-transcript.jsonl");
+  fs.writeFileSync(
+    coordTranscript,
+    JSON.stringify({ type: "CHECKPOINT", step_index: 50 }) + "\n",
+    "utf8"
+  );
+  const cpRefresh1 = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-coord-new",
+    workspacePaths: [projDir],
+    transcriptPath: coordTranscript
+  });
+  const cpText1 = (cpRefresh1.injectSteps || []).map((s) => s.systemMessage?.systemMessage || "").join("\n");
+  assert.equal(cpText1.includes("上下文压缩后协议保鲜提醒"), true, "CHECKPOINT increase must inject compact protocol reminder");
+  const cpRefresh2 = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-coord-new",
+    workspacePaths: [projDir],
+    transcriptPath: coordTranscript
+  });
+  assert.deepEqual(cpRefresh2, {}, "Same CHECKPOINT count must not re-inject reminder");
+
+  // 15. Issue #8 P1: >= 3 resolved threads newer than MEMORY.md triggers ONE-SHOT memory lag nudge
+  await new Promise((r) => setTimeout(r, 30));
+  for (let i = 1; i <= 3; i++) {
+    createThreadRecord(projDir, {
+      conversationId: `conv-res-${i}`,
+      title: `Resolved Thread ${i}`,
+      status: "resolved",
+      statusSummary: `Done ${i}`,
+      scopePaths: [`src/mod${i}`]
+    });
+  }
+  const nudge1 = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-coord-new",
+    workspacePaths: [projDir],
+    transcriptPath: coordTranscript
+  });
+  const nudgeText1 = (nudge1.injectSteps || []).map((s) => s.systemMessage?.systemMessage || "").join("\n");
+  assert.equal(nudgeText1.includes("记忆同步提醒"), true, "Expected memory lag nudge when >= 3 resolved threads unsynced");
+  const nudge2 = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-coord-new",
+    workspacePaths: [projDir],
+    transcriptPath: coordTranscript
+  });
+  assert.deepEqual(nudge2, {}, "Memory lag nudge must not repeat for the same unsynced count");
+
+  console.log("ALL 15 PHASE 2 HOOK TESTS PASSED!");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

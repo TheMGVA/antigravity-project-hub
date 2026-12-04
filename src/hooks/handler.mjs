@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   findProjectByConversation,
@@ -24,7 +25,8 @@ import {
 } from "../core/paths.mjs";
 
 const globalDataDir = resolveGlobalDataDir();
-const COORDINATOR_PROTOCOL_VERSION = "1.3.3-v2";
+const DEFAULT_BRAIN_ROOT = path.join(os.homedir(), ".gemini", "antigravity", "brain");
+const COORDINATOR_PROTOCOL_VERSION = "1.4.0-v3";
 
 const COORDINATOR_PROTOCOL_TEXT = [
   `## 协调者行为协议（Claude Projects 风格参谋长 · 严格遵守）`,
@@ -32,12 +34,56 @@ const COORDINATOR_PROTOCOL_TEXT = [
   `2. **先辨别「对话」还是「派活」**：用户在探讨思路、核对进展、提问或闲聊时，简洁直接回应并结合 MEMORY.md 给 1–3 条克制建议，**禁止自作主张派发讨论串**；只在用户明确要执行任务或确认拆分时才调用 \`hub_dispatch_thread\`。`,
   `3. **不确定先 1–2 句对齐，绝不盲猜硬派**：若需求宽泛、指代不明、存在多种理解或改动代价高，**先用 2–3 行反问确认方向与边界**，确认后再派发，严禁自行脑补需求。`,
   `4. **派发 \`prompt\` 的黄金分寸（传 What + Context + Redlines，不越权定 How）**：`,
-  `   - 用户已给出明确指令/原稿 Prompt：忠实原样透传核心要求，绝不擅自改写、缩水或加戏；仅补充最小必要锚点（准确文件路径、相关 \`memory/topics/*.md\` 文件名、禁改/验收边界）。`,
+  `   - 用户已给出明确指令/原稿 Prompt：忠实原样透传核心要求，绝不擅自改写、缩水或加戏；仅补充最小必要锚点（准确文件路径、相关 \`memory/topics/*.md\` 文件名、禁改/验收边界）；多路并行时可传 \`scopePaths\` 标明负责目录防冲突。`,
   `   - 用户给的是目标/问题：写清目标（What）、现状/已知坑点（Context）与验收约束（Constraints），**把具体做法与代码细节（How）留给读完源码的讨论串自主决策**，未读源码时禁止微观指挥。`,
   `5. **派发确认 ≤ 3 行**：仅汇报已派发 \`[讨论串标题](conversation://<id>)\`、一句话目标与选用模型，不要长篇预测讨论串将如何执行。`,
-  `6. **自动回调验收 ≤ 5 行**：收到 \`[讨论串自动汇报]\` 时，按需静默更新记忆/状态/看板，仅用 **3–5 行**提炼「核心结论 + 产出物/直达链接 + 是否需用户拍板」；禁止复述全文，未经用户确认禁止自动续派新讨论串。`,
-  `7. **双层记忆与直达链接**：明细写入 \`memory/topics/*.md\`，\`MEMORY.md\` 只留精炼索引；提及讨论串时附 \`[标题](conversation://<conversationId>)\` 链接。`
+  `6. **自动回调验收 ≤ 5 行 & 主动维护记忆与看板**：收到 \`[讨论串自动汇报]\` 时，执行讨论串通常不会主动调懒加载的 \`hub_memory_write\`，因此**协调者负责在里程碑/新模块/重要修复标为 \`resolved\` 时顺手调用 \`hub_memory_write\` 与 \`hub_dashboard_upsert\` 做精炼增量更新**；随后仅用 **3–5 行**向用户输出核心结论、产出物/直达链接及是否需拍板，禁止复述全文或擅自续派新串。`,
+  `7. **双层记忆与直达链接**：长明细写入 \`memory/topics/*.md\`，\`MEMORY.md\` 只留精炼索引；提及讨论串时附 \`[标题](conversation://<conversationId>)\` 链接。`
 ].join("\n");
+
+const COORDINATOR_PROTOCOL_COMPACT_REMINDER = [
+  `[Project Hub 上下文压缩后协议保鲜提醒]`,
+  `- 继续保持极简参谋长风格：回复简洁直给、派发确认 ≤ 3 行、完工汇报 ≤ 5 行、禁止复述讨论串全文。`,
+  `- 区分闲聊/讨论与派活，有歧义先 1–2 句对齐；派发 \`prompt\` 忠实透传用户意图并只补路径/记忆/约束（不越权定 How）。`,
+  `- 重要讨论串验收标为 \`resolved\` 时，由协调者顺手更新 \`MEMORY.md\` / \`memory/topics/\` 与总览看板，未经用户确认禁止自动续派新串。`
+].join("\n");
+
+function countTranscriptCheckpoints(convId, explicitTranscriptPath = "") {
+  const candidates = [];
+  if (explicitTranscriptPath) candidates.push(explicitTranscriptPath);
+  if (convId && /^[a-zA-Z0-9_-]{6,128}$/.test(convId)) {
+    candidates.push(path.join(DEFAULT_BRAIN_ROOT, convId, ".system_generated", "logs", "transcript.jsonl"));
+  }
+  for (const p of candidates) {
+    try {
+      if (!fs.existsSync(p)) continue;
+      const raw = fs.readFileSync(p, "utf8");
+      const matches = raw.match(/"type"\s*:\s*"CHECKPOINT"/g);
+      return matches ? matches.length : 0;
+    } catch {}
+  }
+  return 0;
+}
+
+function countUnsyncedResolvedThreads(defaultDir, memoryUpdatedAt) {
+  try {
+    const resolved = listThreads(defaultDir, { status: "resolved", includeResolved: true });
+    if (!resolved.length) return 0;
+    if (!memoryUpdatedAt) return resolved.length;
+    const memMs = new Date(memoryUpdatedAt).getTime() || 0;
+    return resolved.filter((t) => (new Date(t.updatedAt || 0).getTime() || 0) > memMs).length;
+  } catch {
+    return 0;
+  }
+}
+
+function formatDualEndExcerpt(rawText, headLen = 700, tailLen = 500) {
+  const text = String(rawText || "").trim();
+  if (!text) return "(无文本输出)";
+  if (text.length <= headLen + tailLen) return text;
+  const omitted = text.length - headLen - tailLen;
+  return `${text.slice(0, headLen)}\n\n…(中间省略 ${omitted} 字，完整内容见讨论串)…\n\n${text.slice(-tailLen)}`;
+}
 
 function readStdin() {
   try {
@@ -81,7 +127,7 @@ function resolveProjectContext(payload) {
 
 function parseTranscriptFinalReply(transcriptPath) {
   if (!transcriptPath || !fs.existsSync(transcriptPath)) {
-    return { text: "", model: null, tokenUsage: {}, lastAskQuestion: "" };
+    return { text: "", model: null, tokenUsage: {}, lastAskQuestion: "", userTurnCount: 0 };
   }
   try {
     const raw = fs.readFileSync(transcriptPath, "utf8");
@@ -92,6 +138,7 @@ function parseTranscriptFinalReply(transcriptPath) {
     let totalCache = 0;
     let totalOut = 0;
     let lastAskQuestion = "";
+    let userTurnCount = 0;
 
     for (const line of lines) {
       if (!line.trim()) continue;
@@ -107,6 +154,7 @@ function parseTranscriptFinalReply(transcriptPath) {
       ) {
         // User or agentapi send-message started a new turn; clear any prior turn's ask_question flag
         lastAskQuestion = "";
+        userTurnCount += 1;
       } else if (obj.type === "GENERIC" && lastAskQuestion) {
         // If ask_question succeeded (not ERROR / cancelled), user already answered it
         const contentStr = typeof obj.content === "string" ? obj.content : JSON.stringify(obj.content || "");
@@ -144,6 +192,7 @@ function parseTranscriptFinalReply(transcriptPath) {
       text: lastText,
       model: lastModel,
       lastAskQuestion,
+      userTurnCount,
       tokenUsage: {
         inputTokens: totalIn,
         cacheReadTokens: totalCache,
@@ -151,7 +200,7 @@ function parseTranscriptFinalReply(transcriptPath) {
       }
     };
   } catch {
-    return { text: "", model: null, tokenUsage: {}, lastAskQuestion: "" };
+    return { text: "", model: null, tokenUsage: {}, lastAskQuestion: "", userTurnCount: 0 };
   }
 }
 
@@ -201,13 +250,20 @@ function handleSessionStart(payload) {
 
   // Cache MEMORY.md mtime + content snapshot for token-saving Diff hot-sync
   const indexMtime = mem.index.updatedAt || "";
+  const initCheckpoints = role === "coordinator" ? countTranscriptCheckpoints(payload.conversationId, payload.transcriptPath) : 0;
   writeJsonAtomic(getSessionStatePath(payload.conversationId), {
     projectKey: project.key,
     role,
     threadId,
     memoryUpdatedAt: indexMtime,
     memoryContent: mem.index.content,
-    ...(role === "coordinator" ? { coordinatorProtocolVersion: COORDINATOR_PROTOCOL_VERSION } : {})
+    ...(role === "coordinator"
+      ? {
+          coordinatorProtocolVersion: COORDINATOR_PROTOCOL_VERSION,
+          seenCheckpointCount: initCheckpoints,
+          lastMemoryNudgeCount: 0
+        }
+      : {})
   });
 
   const linkedText = (project.linkedDirs || [])
@@ -292,13 +348,42 @@ function handlePreInvocation(payload) {
   }
 
   // One-shot zero-migration hot-upgrade for existing Coordinator conversations after plugin upgrade
+  let injectedFullProtocol = false;
   if (ctx.role === "coordinator" && sess.coordinatorProtocolVersion !== COORDINATOR_PROTOCOL_VERSION) {
     sess.role = "coordinator";
     sess.coordinatorProtocolVersion = COORDINATOR_PROTOCOL_VERSION;
+    sess.seenCheckpointCount = countTranscriptCheckpoints(convId, payload.transcriptPath);
     stateDirty = true;
+    injectedFullProtocol = true;
     injectMsgs.push(
       `[Project Hub 协调者协议热升级 · ${COORDINATOR_PROTOCOL_VERSION}] 本插件已升级，从本轮起请按以下最新协调者行为规范执行（覆盖此前较宽松的旧协议，仅本次一次性同步）：\n\n${COORDINATOR_PROTOCOL_TEXT}`
     );
+  }
+
+  // P2: Post-CHECKPOINT protocol freshness reminder for long-running Coordinators
+  if (ctx.role === "coordinator" && !injectedFullProtocol) {
+    const cpCount = countTranscriptCheckpoints(convId, payload.transcriptPath);
+    const prevCp = typeof sess.seenCheckpointCount === "number" ? sess.seenCheckpointCount : 0;
+    if (cpCount > prevCp) {
+      sess.seenCheckpointCount = cpCount;
+      stateDirty = true;
+      injectMsgs.push(COORDINATOR_PROTOCOL_COMPACT_REMINDER);
+    }
+  }
+
+  // P1: Gentle memory/dashboard lag nudge when >= 3 threads were resolved since last MEMORY.md update
+  if (ctx.role === "coordinator") {
+    const unsynced = countUnsyncedResolvedThreads(ctx.project.defaultDir, currentUpdatedAt);
+    if (unsynced >= 3 && sess.lastMemoryNudgeCount !== unsynced) {
+      sess.lastMemoryNudgeCount = unsynced;
+      stateDirty = true;
+      injectMsgs.push(
+        `💡 [Project Hub 记忆同步提醒] 自上次更新 MEMORY.md 以来已有 ${unsynced} 条新完工讨论串，建议在本轮处理完后顺手调用 \`hub_memory_write\` 与 \`hub_dashboard_upsert\` 做一次精炼增量同步。`
+      );
+    } else if (unsynced < 3 && sess.lastMemoryNudgeCount) {
+      sess.lastMemoryNudgeCount = 0;
+      stateDirty = true;
+    }
   }
 
   // MEMORY.md changed by another thread mid-conversation -> compute token-saving diff!
@@ -416,6 +501,40 @@ function handleStop(payload) {
   const parsed = parseTranscriptFinalReply(payload.transcriptPath);
   const { summary, waitingReason } = extractSummaryAndWaiting(parsed.text);
 
+  const hasHardEscalation =
+    reason === "ERROR" ||
+    Boolean(errMsg) ||
+    reason === "USER_CANCELED" ||
+    reason === "MAX_INVOCATIONS" ||
+    reason === "MAX_FORCED_INVOCATIONS" ||
+    reason === "MAX_TOKEN_BUDGET_EXCEEDED" ||
+    Boolean(waitingReason) ||
+    Boolean(parsed.lastAskQuestion);
+
+  // P0 Gate 1: Mid-run pauses (waiting on background commands, timers, subagents, or Swarm workers)
+  // NEVER mark ready_for_review, NEVER fire "done" toast, NEVER wake Coordinator!
+  const isMidRunPause =
+    !hasHardEscalation && (payload.fullyIdle === false || reason === "TERMINAL_CUSTOM_HOOK");
+
+  if (isMidRunPause) {
+    updateThreadRecord(project.defaultDir, thread.id, {
+      status: "working",
+      statusSummary: summary || thread.statusSummary || "仍在后台执行中…",
+      waitingReason: "",
+      unread: false,
+      model: parsed.model || thread.model,
+      tokenUsage: parsed.tokenUsage
+    });
+    addActivityLog(project.defaultDir, {
+      eventType: "thread_mid_turn_pause",
+      threadId: thread.id,
+      conversationId: convId,
+      summary: `[working · ${reason}${payload.fullyIdle === false ? " · fullyIdle=false" : ""}] ${summary}`,
+      payload: { terminationReason: reason, fullyIdle: payload.fullyIdle ?? null }
+    });
+    return {};
+  }
+
   let nextStatus = "ready_for_review";
   let nextWaiting = "";
   let notifyLevel = "done";
@@ -443,22 +562,35 @@ function handleStop(payload) {
     notifyLevel = "waiting";
   }
 
+  // P0 Gate 2: Duplicate-summary anti-spam debounce (prevents Swarm/repeated Stop from flooding Coordinator with identical summary within 2 min)
+  const threadSessPath = getSessionStatePath(convId);
+  const threadSess = readJsonSafe(threadSessPath, {}) || {};
+  const isDuplicateWake =
+    !hasHardEscalation &&
+    threadSess.lastWakeSummary === summary &&
+    threadSess.lastWakeUserTurnCount === parsed.userTurnCount &&
+    Date.now() - Number(threadSess.lastWakeAtMs || 0) < 120_000;
+
   const updated = updateThreadRecord(project.defaultDir, thread.id, {
     status: nextStatus,
     statusSummary: nextWaiting ? nextWaiting.slice(0, 120) : summary,
     waitingReason: nextWaiting,
-    unread: true,
+    unread: isDuplicateWake ? thread.unread : true,
     model: parsed.model || thread.model,
     tokenUsage: parsed.tokenUsage
   });
 
   addActivityLog(project.defaultDir, {
-    eventType: "thread_stopped",
+    eventType: isDuplicateWake ? "thread_stop_deduped" : "thread_stopped",
     threadId: thread.id,
     conversationId: convId,
-    summary: `[${nextStatus}] ${updated?.statusSummary || summary}`,
-    payload: { terminationReason: reason, error: errMsg }
+    summary: `[${nextStatus}${isDuplicateWake ? " · deduped" : ""}] ${updated?.statusSummary || summary}`,
+    payload: { terminationReason: reason, error: errMsg, fullyIdle: payload.fullyIdle ?? null }
   });
+
+  if (isDuplicateWake) {
+    return {};
+  }
 
   // Notify user via Toast + Floating Widget + Flash when waiting/error (or done if enabled)
   if (
@@ -491,9 +623,24 @@ function handleStop(payload) {
 
   // Wake up Coordinator automatically unless project is paused or canceled by user
   if (project.coordinatorConversationId && !project.paused && reason !== "USER_CANCELED") {
-    const excerpt = parsed.text
-      ? parsed.text.slice(0, 1200) + (parsed.text.length > 1200 ? "\n…(已截断，完整内容见讨论串)" : "")
-      : "(无文本输出)";
+    writeJsonAtomic(threadSessPath, {
+      ...threadSess,
+      projectKey: project.key,
+      role: "thread",
+      threadId: thread.id,
+      lastWakeSummary: summary,
+      lastWakeUserTurnCount: parsed.userTurnCount,
+      lastWakeAtMs: Date.now()
+    });
+
+    // P2: Dual-end truncation (head 700 + tail 500) so trailing risks, errors & decision options are never cut off
+    const excerpt = formatDualEndExcerpt(parsed.text, 700, 500);
+    const mem = getMemoryStatus(project.defaultDir);
+    const unsyncedResolved = countUnsyncedResolvedThreads(project.defaultDir, mem.index.updatedAt || "");
+    const lagNote =
+      unsyncedResolved >= 3
+        ? `\n💡 提示：已有 ${unsyncedResolved} 条已解决讨论串尚未同步到 \`MEMORY.md\` / 总览看板，验收本轮时请顺手做一次精炼增量更新。`
+        : "";
 
     const wakeMsg = [
       `[讨论串自动汇报] 项目：${project.name}`,
@@ -504,7 +651,7 @@ function handleStop(payload) {
       `### 讨论串最终输出节选`,
       excerpt,
       ``,
-      `请作为协调者按极简参谋长原则验收以上汇报：按需静默更新项目记忆（\`hub_memory_write\`）、讨论串状态（\`hub_thread_update\`）或看板，然后仅用 **3–5 行**向用户输出精炼汇总（核心结论 + 关键产出物/直达链接 + 是否需要用户拍板）。禁止复述讨论串全文；未经用户明确指示禁止自动续派新讨论串。`
+      `请作为协调者按极简参谋长原则验收以上汇报：执行线程通常不会主动写共享记忆，若本串交付了重要里程碑/决策/修复并准备标为 \`resolved\`，请由协调者顺手调用 \`hub_memory_write\` 与 \`hub_dashboard_upsert\` 做精炼增量更新，并按需调用 \`hub_thread_update\`；随后仅用 **3–5 行**向用户输出核心结论、产出物/直达链接与是否需拍板（禁止复述全文；未经用户明确指示禁止自动续派新讨论串）。${lagNote}`
     ].join("\n");
 
     enqueueEvent(

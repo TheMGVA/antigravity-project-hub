@@ -760,6 +760,28 @@ textarea { resize: vertical; line-height: 1.5; }
   margin-top: 2px;
   word-break: break-word;
 }
+.thread-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-3);
+  border: 1px solid var(--bd);
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--fg-2);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .thread-artifacts {
   display: flex;
   flex-wrap: wrap;
@@ -1335,6 +1357,19 @@ textarea { resize: vertical; line-height: 1.5; }
   font-weight: 500;
 }
 
+.reload-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--green-soft);
+  border-bottom: 1px solid rgba(22, 163, 74, 0.3);
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
 /* Version mismatch notice banner */
 .mismatch-banner {
   display: flex;

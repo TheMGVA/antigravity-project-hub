@@ -135,13 +135,14 @@ try {
     console.log("⚠️ Test 7 SKIP: git executable not on default PATH in this shell");
   }
 
-  // 7. Issue #1: Live MCP Server auto-reload RPC (when running inside Antigravity)
-  const mcpRes = await refreshProjectHubMcpServer();
+  // 7. Issue #1 + v1.4.0 smooth non-blocking MCP refresh action
+  const deferredAct = await handleUpdaterAction({ action: "refresh_mcp" }, { globalDataDir: isoDataDir });
   if (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN) {
-    assert.equal(mcpRes.ok, true, `Expected RefreshMcpServers ok=true, got ${JSON.stringify(mcpRes)}`);
-    console.log(`✅ Test 8 PASS: Live RefreshMcpServers RPC succeeded (HTTP ${mcpRes.status})`);
+    assert.equal(deferredAct.ok, true);
+    assert.equal(deferredAct.scheduled, true, "handleUpdaterAction(refresh_mcp) must schedule deferred reload so MCP RPC returns cleanly first");
+    console.log("✅ Test 8 PASS: Deferred RefreshMcpServers action scheduled cleanly (no mid-RPC disconnect!)");
   } else {
-    assert.equal(mcpRes.skipped, true);
+    assert.equal(deferredAct.skipped, true);
     console.log("✅ Test 8 PASS: RefreshMcpServers cleanly skips when LS env vars absent");
   }
 

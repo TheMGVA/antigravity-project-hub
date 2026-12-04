@@ -502,18 +502,20 @@ try {
     threadDefaultModel: "gemini-4-hydrogen-low"
   });
 
-  // Dispatch live thread
+  // Dispatch live thread with optional scopePaths (Issue #8 P2)
   const disp = await callMcp("hub_dispatch_thread", {
     projectKey: projKey,
     title: "E2E 面板对话与追问验证",
     prompt: "这是一次简短的自动化测试。不要调用任何工具，直接回复：已收到第一轮任务，并附带 [HUB_SUMMARY: 第一轮测试完成]。",
-    model: "gemini-4-hydrogen-low"
+    model: "gemini-4-hydrogen-low",
+    scopePaths: ["src/core", "test/"]
   });
   const threadId = disp.thread.id;
   const convId = disp.thread.conversationId;
   assert.ok(convId, "Expected live conversationId");
+  assert.deepEqual(disp.thread.scopePaths, ["src/core", "test/"]);
   createdConvIds.push(convId);
-  console.log(`  Dispatched live thread=${threadId} conv=${convId}`);
+  console.log(`  Dispatched live thread=${threadId} conv=${convId} scopePaths=${JSON.stringify(disp.thread.scopePaths)}`);
 
   // Wait for Turn 1 completion and verify app_get_thread_transcript sees clean task + assistant reply
   const turn1 = await waitFor("Turn 1 transcript reply", async () => {

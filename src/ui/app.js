@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 
-const UI_VERSION = "1.3.3";
+const UI_VERSION = "1.4.0";
 const app = new App({ name: "Project Hub", version: UI_VERSION }, {});
 
 function compareUiSemver(a, b) {
@@ -284,6 +284,7 @@ const state = {
   checkingUpdate: false,
   installingUpdate: false,
   reloadingMcp: false,
+  postUpdateReloadPending: false,
   syncingLegacy: false,
   // Collapsible left sidebar, popovers & tasteful one-shot transition animations
   railCollapsed: false,
@@ -1371,6 +1372,11 @@ function renderThreadRow(t) {
       ? t.waitingReason
       : t.statusSummary || "暂无摘要";
 
+  const scopes = (t.scopePaths || [])
+    .slice(0, 5)
+    .map((sp) => `<span class="scope-chip" title="并行负责范围：${esc(sp)}">📂 ${esc(sp)}</span>`)
+    .join("");
+
   const arts = (t.artifacts || [])
     .map(
       (a) =>
@@ -1386,6 +1392,7 @@ function renderThreadRow(t) {
           <div class="thread-title">
             <span class="name">${esc(t.title)}</span>
             ${t.model && t.model !== "inherit" ? `<span class="badge soft-gray model-pill" title="${esc(t.model)}">${esc(formatModelLabel(t.model))}</span>` : ""}
+            ${t.subagentCount > 0 ? `<span class="badge soft-blue" title="含 ${t.subagentCount} 个关联 Subagent / Swarm 子代理">🤖 +${t.subagentCount} 子代理</span>` : ""}
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
             <span class="time-ago">${relTime(t.updatedAt)}</span>
@@ -1393,6 +1400,7 @@ function renderThreadRow(t) {
           </div>
         </div>
         <div class="thread-summary">${esc(summaryLine)}</div>
+        ${scopes ? `<div class="thread-scopes">${scopes}</div>` : ""}
         ${arts ? `<div class="thread-artifacts">${arts}</div>` : ""}
         <div class="thread-actions">
           <button class="xs" data-act="open-thread" data-tid="${esc(t.id)}">查看对话 ›</button>
@@ -1607,6 +1615,8 @@ function renderThreadDetailView(proj) {
 
   const effectiveModel = detail?.transcript?.lastModel || (t.model && t.model !== "inherit" ? t.model : "");
   const tokenText = formatTokenSummary(detail?.transcript?.tokenUsage || t.tokenUsage);
+  const subCount = Number(listMatch?.subagentCount || t.subagentCount || 0);
+  const scopes = t.scopePaths || listMatch?.scopePaths || [];
   const arts = t.artifacts || [];
 
   return `
@@ -1634,9 +1644,18 @@ function renderThreadDetailView(proj) {
         <div class="tv-meta-row">
           <span id="tv-live-status">${renderThreadLiveBadge(detail || { thread: t })}</span>
           ${effectiveModel ? `<span class="badge soft-gray model-pill" title="${esc(effectiveModel)}">${esc(formatModelLabel(effectiveModel))}</span>` : ""}
+          ${subCount > 0 ? `<span class="badge soft-blue" title="含 ${subCount} 个关联 Subagent / Swarm 子代理">🤖 +${subCount} 子代理</span>` : ""}
           ${tokenText ? `<span class="badge soft-gray">${esc(tokenText)}</span>` : ""}
           <span class="time-ago">更新于 ${relTime(t.updatedAt)}</span>
         </div>
+        ${
+          scopes.length > 0
+            ? `<div class="thread-scopes" style="margin-top:2px;">${scopes
+                .slice(0, 6)
+                .map((sp) => `<span class="scope-chip">📂 ${esc(sp)}</span>`)
+                .join("")}</div>`
+            : ""
+        }
         ${
           arts.length > 0
             ? `<div class="thread-artifacts" style="margin-top:2px;">${arts
@@ -2524,13 +2543,18 @@ function render() {
           </div>
         </div>
         ${
-          hasServerMismatch
+          state.postUpdateReloadPending
             ? `
+        <div class="reload-banner">
+          <span>✅ 插件正在后台平滑热重载（约 2 秒完成，无断连报错）；请关闭并重新打开一次 Project Hub 面板以加载新版本。</span>
+        </div>`
+            : hasServerMismatch
+              ? `
         <div class="mismatch-banner">
           <span>⚠️ 前端界面已升级至 <strong>v${esc(UI_VERSION)}</strong>，但内存中的 MCP 服务端仍为 <code>v${esc(serverVersion)}</code>（新功能需重载服务端生效）。</span>
           <button class="xs primary" data-act="reload-mcp" ${state.reloadingMcp ? "disabled" : ""}>${state.reloadingMcp ? "重载中…" : "立即热重载 MCP"}</button>
         </div>`
-            : ""
+              : ""
         }
 
         <div class="tabbar">
@@ -2827,7 +2851,8 @@ document.addEventListener("click", async (e) => {
       try {
         const res = await callTool("app_updater_action", { action: "refresh_mcp" });
         if (res?.ok) {
-          showToast("已触发 MCP 服务端热重载，请关掉并重开一次面板");
+          state.postUpdateReloadPending = true;
+          showToast("已安排后台平滑热重载 MCP（约 1 秒），稍后重开面板即可");
         } else {
           showToast("请在 Antigravity 的 MCP Servers 设置中重启 project-hub_hub，或重启客户端");
         }
@@ -3138,8 +3163,16 @@ document.addEventListener("click", async (e) => {
         status: "resolved",
         unread: false
       });
+      if (res?.blockedRunning) {
+        if (state.activeThreadId === el.dataset.tid && state.threadDetail?.thread && res.thread) {
+          state.threadDetail.thread = res.thread;
+        }
+        applySnapshot(res.snapshot);
+        showToast("⚠️ 该讨论串仍在后台运行中，已自动校正为运行中（未归档）");
+        return;
+      }
       if (state.activeThreadId === el.dataset.tid && state.threadDetail?.thread) {
-        state.threadDetail.thread = { ...state.threadDetail.thread, status: "resolved", unread: false };
+        state.threadDetail.thread = res.thread || { ...state.threadDetail.thread, status: "resolved", unread: false };
       }
       applySnapshot(res.snapshot);
       showToast("已标记为已解决");
@@ -3150,9 +3183,12 @@ document.addEventListener("click", async (e) => {
         status: "idle"
       });
       if (state.activeThreadId === el.dataset.tid && state.threadDetail?.thread) {
-        state.threadDetail.thread = { ...state.threadDetail.thread, status: "idle" };
+        state.threadDetail.thread = res.thread || { ...state.threadDetail.thread, status: "idle" };
       }
       applySnapshot(res.snapshot);
+      if (res?.thread?.status === "working") {
+        showToast("已重新打开（检测到该讨论串仍在后台运行中）");
+      }
     } else if (act === "jump-instructions") {
       state.activeTab = "memory";
       state.settingsSubTab = "memory";
@@ -3454,6 +3490,9 @@ document.addEventListener("click", async (e) => {
           state.snapshot.pluginUpdate = res.pluginUpdate;
         }
         if (res?.ok && res?.updated) {
+          if (res?.restarting || res?.mcpReloadScheduled) {
+            state.postUpdateReloadPending = true;
+          }
           showToast(res.message || `已更新至 v${res.currentVersion}，重开面板即可加载新界面`);
         } else if (res?.ok && !res?.updated) {
           showToast(res.message || `当前已是最新版本 v${res.currentVersion}`);
@@ -3648,9 +3687,9 @@ app.onhostcontextchanged = (ctx) => {
     await refreshSnapshot();
   }
 
-  // Live background refresh while view is visible
+  // Live background refresh while view is visible (paused cleanly during post-update smooth MCP reload)
   setInterval(() => {
-    if (document.hidden) return;
+    if (document.hidden || state.postUpdateReloadPending) return;
     if (state.activeTab === "threads" && state.activeThreadId) {
       refreshThreadDetail(state.activeThreadId, { fromPoll: true });
       return;
