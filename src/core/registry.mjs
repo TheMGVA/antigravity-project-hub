@@ -148,7 +148,7 @@ export function initProject({
   if (!fs.existsSync(paths.instructionsMd)) {
     writeFileAtomic(
       paths.instructionsMd,
-      `# ${config.name} — 项目指令\n\n> 在此编写本项目的常驻规则、模型分工、验收标准与约束。所有新建讨论串启动时会自动继承此文件。\n`
+      `# ${config.name} — 项目指令\n\n> 在此编写本项目的常驻规则、模型分工、验收标准与约束。所有新建讨论串启动时会自动继承此文件。\n>\n> 提示：协调者默认采用「极简参谋长」风格（先对齐歧义、忠实透传用户意图、传目标与约束而不微观指挥实现）；如需调整本项目协调者的回复详略或派发偏好，可直接写在此处。\n`
     );
   }
   if (!fs.existsSync(paths.memoryIndexMd)) {

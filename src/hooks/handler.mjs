@@ -24,6 +24,20 @@ import {
 } from "../core/paths.mjs";
 
 const globalDataDir = resolveGlobalDataDir();
+const COORDINATOR_PROTOCOL_VERSION = "1.3.3-v2";
+
+const COORDINATOR_PROTOCOL_TEXT = [
+  `## 协调者行为协议（Claude Projects 风格参谋长 · 严格遵守）`,
+  `1. **默认极简回复**：像精干的参谋长一样说话，直给结论、不写小作文、不铺陈客套话、不复述用户刚说过的话、不替未展开的任务写长篇方案。`,
+  `2. **先辨别「对话」还是「派活」**：用户在探讨思路、核对进展、提问或闲聊时，简洁直接回应并结合 MEMORY.md 给 1–3 条克制建议，**禁止自作主张派发讨论串**；只在用户明确要执行任务或确认拆分时才调用 \`hub_dispatch_thread\`。`,
+  `3. **不确定先 1–2 句对齐，绝不盲猜硬派**：若需求宽泛、指代不明、存在多种理解或改动代价高，**先用 2–3 行反问确认方向与边界**，确认后再派发，严禁自行脑补需求。`,
+  `4. **派发 \`prompt\` 的黄金分寸（传 What + Context + Redlines，不越权定 How）**：`,
+  `   - 用户已给出明确指令/原稿 Prompt：忠实原样透传核心要求，绝不擅自改写、缩水或加戏；仅补充最小必要锚点（准确文件路径、相关 \`memory/topics/*.md\` 文件名、禁改/验收边界）。`,
+  `   - 用户给的是目标/问题：写清目标（What）、现状/已知坑点（Context）与验收约束（Constraints），**把具体做法与代码细节（How）留给读完源码的讨论串自主决策**，未读源码时禁止微观指挥。`,
+  `5. **派发确认 ≤ 3 行**：仅汇报已派发 \`[讨论串标题](conversation://<id>)\`、一句话目标与选用模型，不要长篇预测讨论串将如何执行。`,
+  `6. **自动回调验收 ≤ 5 行**：收到 \`[讨论串自动汇报]\` 时，按需静默更新记忆/状态/看板，仅用 **3–5 行**提炼「核心结论 + 产出物/直达链接 + 是否需用户拍板」；禁止复述全文，未经用户确认禁止自动续派新讨论串。`,
+  `7. **双层记忆与直达链接**：明细写入 \`memory/topics/*.md\`，\`MEMORY.md\` 只留精炼索引；提及讨论串时附 \`[标题](conversation://<conversationId>)\` 链接。`
+].join("\n");
 
 function readStdin() {
   try {
@@ -192,7 +206,8 @@ function handleSessionStart(payload) {
     role,
     threadId,
     memoryUpdatedAt: indexMtime,
-    memoryContent: mem.index.content
+    memoryContent: mem.index.content,
+    ...(role === "coordinator" ? { coordinatorProtocolVersion: COORDINATOR_PROTOCOL_VERSION } : {})
   });
 
   const linkedText = (project.linkedDirs || [])
@@ -231,9 +246,7 @@ function handleSessionStart(payload) {
           .map((t) => `- [${t.status}] ${t.title} (${t.id}): ${t.statusSummary || ""}`)
           .join("\n")
     );
-    parts.push(
-      `## 协调者协议\n你是本项目的常驻协调者：负责任务拆解、通过 \`hub_dispatch_thread\` 派发独立讨论串（按指令规则选用合适模型）、验收讨论串自动回传的汇报、及时用 \`hub_memory_write\` 沉淀共享记忆。`
-    );
+    parts.push(COORDINATOR_PROTOCOL_TEXT);
   } else if (role === "thread") {
     parts.push(
       `## 讨论串汇报协议\n- 发现重要决策、踩坑或状态变化时，请调用 \`hub_memory_write\` 更新记忆（明细写到 topic 文件，索引写到 MEMORY.md）。\n- 本轮结束时，在回复末尾附上一行 \`[HUB_SUMMARY: 一句话概括结果或当前卡点]\`；如需要用户人工操作/拍板，另附一行 \`[HUB_WAITING: 需要用户做的具体事项]\`。`
@@ -260,49 +273,64 @@ function handlePreInvocation(payload) {
   if (!ctx || ctx.project?.missing) return {};
 
   const statePath = getSessionStatePath(convId);
-  const sess = readJsonSafe(statePath, null);
+  let sess = readJsonSafe(statePath, null);
   const mem = getMemoryStatus(ctx.project.defaultDir);
   const currentUpdatedAt = mem.index.updatedAt || "";
+  const injectMsgs = [];
+  let stateDirty = false;
 
   // Bootstrap session memory snapshot if conversation was bound to a project mid-session (e.g. hub_attach_current_project in Turn 1!)
   if (!sess?.projectKey || sess.projectKey !== ctx.project.key) {
-    writeJsonAtomic(statePath, {
+    sess = {
       projectKey: ctx.project.key,
       role: ctx.role,
       threadId: ctx.threadId,
       memoryUpdatedAt: currentUpdatedAt,
       memoryContent: mem.index.content
-    });
-    return {};
+    };
+    stateDirty = true;
   }
 
-  if (!currentUpdatedAt || currentUpdatedAt === sess.memoryUpdatedAt) {
-    return {};
+  // One-shot zero-migration hot-upgrade for existing Coordinator conversations after plugin upgrade
+  if (ctx.role === "coordinator" && sess.coordinatorProtocolVersion !== COORDINATOR_PROTOCOL_VERSION) {
+    sess.role = "coordinator";
+    sess.coordinatorProtocolVersion = COORDINATOR_PROTOCOL_VERSION;
+    stateDirty = true;
+    injectMsgs.push(
+      `[Project Hub 协调者协议热升级 · ${COORDINATOR_PROTOCOL_VERSION}] 本插件已升级，从本轮起请按以下最新协调者行为规范执行（覆盖此前较宽松的旧协议，仅本次一次性同步）：\n\n${COORDINATOR_PROTOCOL_TEXT}`
+    );
   }
 
   // MEMORY.md changed by another thread mid-conversation -> compute token-saving diff!
-  const delta = computeMemoryDelta(sess.memoryContent ?? "", mem.index.content);
-  sess.memoryUpdatedAt = currentUpdatedAt;
-  sess.memoryContent = mem.index.content;
-  writeJsonAtomic(statePath, sess);
+  if (currentUpdatedAt && currentUpdatedAt !== sess.memoryUpdatedAt) {
+    const delta = computeMemoryDelta(sess.memoryContent ?? "", mem.index.content);
+    sess.memoryUpdatedAt = currentUpdatedAt;
+    sess.memoryContent = mem.index.content;
+    stateDirty = true;
 
-  if (!delta.changed) {
+    if (delta.changed) {
+      const msg =
+        delta.mode === "diff"
+          ? `[Project Hub 记忆热同步 · 增量 Diff] 项目「${ctx.project.name}」的 MEMORY.md 刚有更新（本次仅注入变更片段，节省约 ${delta.savedChars} 字符）：\n\n\`\`\`diff\n${delta.text}\n\`\`\``
+          : `[Project Hub 记忆热同步 · 全量刷新] 项目「${ctx.project.name}」的 MEMORY.md 已大幅改写（${mem.index.bytes}B），最新内容如下：\n\n${delta.text}`;
+      injectMsgs.push(msg);
+    }
+  }
+
+  if (stateDirty) {
+    writeJsonAtomic(statePath, sess);
+  }
+
+  if (injectMsgs.length === 0) {
     return {};
   }
 
-  const msg =
-    delta.mode === "diff"
-      ? `[Project Hub 记忆热同步 · 增量 Diff] 项目「${ctx.project.name}」的 MEMORY.md 刚有更新（本次仅注入变更片段，节省约 ${delta.savedChars} 字符）：\n\n\`\`\`diff\n${delta.text}\n\`\`\``
-      : `[Project Hub 记忆热同步 · 全量刷新] 项目「${ctx.project.name}」的 MEMORY.md 已大幅改写（${mem.index.bytes}B），最新内容如下：\n\n${delta.text}`;
-
   return {
-    injectSteps: [
-      {
-        systemMessage: {
-          systemMessage: msg
-        }
+    injectSteps: injectMsgs.map((m) => ({
+      systemMessage: {
+        systemMessage: m
       }
-    ]
+    }))
   };
 }
 
@@ -476,7 +504,7 @@ function handleStop(payload) {
       `### 讨论串最终输出节选`,
       excerpt,
       ``,
-      `请作为协调者验收以上汇报：如有新决策或踩坑请更新项目记忆（\`hub_memory_write\`），如需关闭/改状态请调用 \`hub_thread_update\`，并向用户给出简洁汇总或下一步建议。`
+      `请作为协调者按极简参谋长原则验收以上汇报：按需静默更新项目记忆（\`hub_memory_write\`）、讨论串状态（\`hub_thread_update\`）或看板，然后仅用 **3–5 行**向用户输出精炼汇总（核心结论 + 关键产出物/直达链接 + 是否需要用户拍板）。禁止复述讨论串全文；未经用户明确指示禁止自动续派新讨论串。`
     ].join("\n");
 
     enqueueEvent(

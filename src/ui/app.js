@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 
-const UI_VERSION = "1.3.2";
+const UI_VERSION = "1.3.3";
 const app = new App({ name: "Project Hub", version: UI_VERSION }, {});
 
 function compareUiSemver(a, b) {

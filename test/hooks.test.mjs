@@ -122,6 +122,8 @@ try {
   assert.ok(wakeEv, "Expected wake_coordinator event");
   assert.equal(wakeEv.coordinatorConversationId, "conv-coord-99");
   assert.equal(wakeEv.message.includes("conversation://conv-th-88"), true);
+  assert.equal(wakeEv.message.includes("3–5 行"), true);
+  assert.equal(wakeEv.message.includes("未经用户明确指示禁止自动续派新讨论串"), true);
 
   // 7. Stop hook on Coordinator itself must NOT wake itself (no infinite loop!)
   const beforeCount = listPendingEventFiles(globalDir).length;
@@ -134,7 +136,42 @@ try {
   });
   assert.equal(listPendingEventFiles(globalDir).length, beforeCount);
 
-  console.log("ALL 7 PHASE 2 HOOK TESTS PASSED!");
+  // 8. Existing (pre-v1.3.3) Coordinator conversation auto-receives ONE-SHOT protocol hot-upgrade on next PreInvocation!
+  const coordUpgrade1 = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-coord-99",
+    workspacePaths: [projDir]
+  });
+  const coordUpMsg = coordUpgrade1.injectSteps?.[0]?.systemMessage?.systemMessage || "";
+  assert.equal(coordUpMsg.includes("协调者协议热升级"), true, "Expected one-shot protocol hot-upgrade for existing Coordinator");
+  assert.equal(coordUpMsg.includes("默认极简回复"), true);
+  assert.equal(coordUpMsg.includes("传 What + Context + Redlines"), true);
+
+  // 9. Subsequent PreInvocation on the upgraded Coordinator with unchanged MEMORY.md MUST be a clean no-op (never repeats!)
+  const coordUpgrade2 = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-coord-99",
+    workspacePaths: [projDir]
+  });
+  assert.deepEqual(coordUpgrade2, {}, "Coordinator protocol hot-upgrade must only inject ONCE");
+
+  // 10. Brand-new Coordinator SessionStart injects v2 protocol & stamps version so immediate PreInvocation is a no-op
+  bindCoordinator(config.key, "conv-coord-new", null, globalDir);
+  const newCoordSs = runHook({
+    hookEventName: "SessionStart",
+    conversationId: "conv-coord-new",
+    workspacePaths: [projDir]
+  });
+  const newCoordText = newCoordSs.injectSteps?.[0]?.systemMessage?.systemMessage || "";
+  assert.equal(newCoordText.includes("协调者行为协议"), true);
+  const newCoordPre = runHook({
+    hookEventName: "PreInvocation",
+    conversationId: "conv-coord-new",
+    workspacePaths: [projDir]
+  });
+  assert.deepEqual(newCoordPre, {}, "Fresh Coordinator already got v2 in SessionStart; PreInvocation must be no-op");
+
+  console.log("ALL 10 PHASE 2 HOOK TESTS PASSED!");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

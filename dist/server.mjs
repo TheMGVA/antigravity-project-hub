@@ -28525,6 +28525,8 @@ function initProject({
     `# ${config2.name} \u2014 \u9879\u76EE\u6307\u4EE4
 
 > \u5728\u6B64\u7F16\u5199\u672C\u9879\u76EE\u7684\u5E38\u9A7B\u89C4\u5219\u3001\u6A21\u578B\u5206\u5DE5\u3001\u9A8C\u6536\u6807\u51C6\u4E0E\u7EA6\u675F\u3002\u6240\u6709\u65B0\u5EFA\u8BA8\u8BBA\u4E32\u542F\u52A8\u65F6\u4F1A\u81EA\u52A8\u7EE7\u627F\u6B64\u6587\u4EF6\u3002
+>
+> \u63D0\u793A\uFF1A\u534F\u8C03\u8005\u9ED8\u8BA4\u91C7\u7528\u300C\u6781\u7B80\u53C2\u8C0B\u957F\u300D\u98CE\u683C\uFF08\u5148\u5BF9\u9F50\u6B67\u4E49\u3001\u5FE0\u5B9E\u900F\u4F20\u7528\u6237\u610F\u56FE\u3001\u4F20\u76EE\u6807\u4E0E\u7EA6\u675F\u800C\u4E0D\u5FAE\u89C2\u6307\u6325\u5B9E\u73B0\uFF09\uFF1B\u5982\u9700\u8C03\u6574\u672C\u9879\u76EE\u534F\u8C03\u8005\u7684\u56DE\u590D\u8BE6\u7565\u6216\u6D3E\u53D1\u504F\u597D\uFF0C\u53EF\u76F4\u63A5\u5199\u5728\u6B64\u5904\u3002
 `
   ), fs3.existsSync(paths.memoryIndexMd) || writeFileAtomic(
     paths.memoryIndexMd,
@@ -31303,7 +31305,7 @@ function saveUiPrefs(patch = {}) {
 }
 var APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.3.2"
+  version: "1.3.3"
 });
 function okJson(summaryText, structured) {
   return {
@@ -31446,7 +31448,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }
   return {
-    version: "1.3.2",
+    version: "1.3.3",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -32185,11 +32187,13 @@ server.registerTool(
   "hub_dispatch_thread",
   {
     title: "Dispatch Parallel Project Thread",
-    description: "Create and track an independent persistent worker thread conversation for a project. Automatically inherits project instructions/memory context and registers it for coordinator wakeup.",
+    description: "Create and track an independent persistent worker thread conversation for a project. Automatically inherits project instructions/memory context and registers it for coordinator wakeup. Only dispatch when the user clearly wants task execution (never on casual brainstorming or ambiguous requests without clarifying in 1-2 short lines first).",
     inputSchema: {
       projectKey: external_exports.string().min(1),
-      title: external_exports.string().min(1),
-      prompt: external_exports.string().min(1),
+      title: external_exports.string().min(1).describe("Concise thread title summarizing the goal."),
+      prompt: external_exports.string().min(1).describe(
+        "Task brief for the worker thread. Faithfully preserve the user's explicit requirements/wording without rewriting or inventing scope; add only minimal essential pointers (file paths, relevant memory/topics/*.md filenames, known pitfalls, and acceptance/redline constraints \u2014 What & Constraints). Leave implementation details (How) to the worker after it reads the actual codebase."
+      ),
       model: external_exports.string().optional(),
       workDir: external_exports.string().optional(),
       existingConversationId: external_exports.string().optional()
@@ -33268,4 +33272,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.3.2 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.3.3 ready (globalDataDir=${globalDataDir})`);

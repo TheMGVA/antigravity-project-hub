@@ -81,7 +81,7 @@ try {
   // Verify open_project_hub works with empty {} input (entrypoint launch contract)
   const openRes = await rpc(5, "tools/call", { name: "open_project_hub", arguments: {} });
   assert.equal(Boolean(openRes.result?.isError), false);
-  assert.equal(openRes.result?.structuredContent?.version, "1.3.2");
+  assert.equal(openRes.result?.structuredContent?.version, "1.3.3");
   console.log("open_project_hub({}) OK!");
 
   console.log("PHASE 3 MCP APP SMOKE TEST PASSED!");

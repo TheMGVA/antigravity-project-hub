@@ -99,7 +99,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.3.2"
+  version: "1.3.3"
 });
 
 function okJson(summaryText, structured) {
@@ -285,7 +285,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   }
 
   return {
-    version: "1.3.2",
+    version: "1.3.3",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -1153,11 +1153,16 @@ server.registerTool(
   {
     title: "Dispatch Parallel Project Thread",
     description:
-      "Create and track an independent persistent worker thread conversation for a project. Automatically inherits project instructions/memory context and registers it for coordinator wakeup.",
+      "Create and track an independent persistent worker thread conversation for a project. Automatically inherits project instructions/memory context and registers it for coordinator wakeup. Only dispatch when the user clearly wants task execution (never on casual brainstorming or ambiguous requests without clarifying in 1-2 short lines first).",
     inputSchema: {
       projectKey: z.string().min(1),
-      title: z.string().min(1),
-      prompt: z.string().min(1),
+      title: z.string().min(1).describe("Concise thread title summarizing the goal."),
+      prompt: z
+        .string()
+        .min(1)
+        .describe(
+          "Task brief for the worker thread. Faithfully preserve the user's explicit requirements/wording without rewriting or inventing scope; add only minimal essential pointers (file paths, relevant memory/topics/*.md filenames, known pitfalls, and acceptance/redline constraints — What & Constraints). Leave implementation details (How) to the worker after it reads the actual codebase."
+        ),
       model: z.string().optional(),
       workDir: z.string().optional(),
       existingConversationId: z.string().optional()
@@ -2390,4 +2395,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.3.2 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.3.3 ready (globalDataDir=${globalDataDir})`);
