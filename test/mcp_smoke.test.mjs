@@ -81,7 +81,7 @@ try {
   // Verify open_project_hub works with empty {} input (entrypoint launch contract)
   const openRes = await rpc(5, "tools/call", { name: "open_project_hub", arguments: {} });
   assert.equal(Boolean(openRes.result?.isError), false);
-  assert.equal(openRes.result?.structuredContent?.version, "1.4.2");
+  assert.equal(openRes.result?.structuredContent?.version, "1.4.3");
   console.log("open_project_hub({}) OK!");
 
   // Verify Issue #9 MCP-layer cross-project guardrails end-to-end
@@ -158,6 +158,28 @@ try {
   assert.equal(attachC.result?.structuredContent?.config?.coordinatorConversationId, null);
   assert.equal(attachC.result?.structuredContent?.config?.antigravityProjectId, null);
   console.log("Issue #9 MCP cross-project isolation E2E OK!");
+
+  // Verify Issue #10: app_reconcile_resolved_archives registered & app_update_thread surfaces archiveSynced explicitly
+  assert.ok(tools.some((t) => t.name === "app_reconcile_resolved_archives"), "Missing app_reconcile_resolved_archives");
+  const { createThreadRecord } = await import("../src/core/db.mjs");
+  const fakeTh = createThreadRecord(dirB, {
+    conversationId: "conv-nonexistent-archive-check",
+    title: "Archive Failure Surfacing Test",
+    status: "idle"
+  });
+  const resolveFailRes = await rpc(11, "tools/call", {
+    name: "app_update_thread",
+    arguments: { projectKey: snapProjB.key, threadId: fakeTh.id, status: "resolved" }
+  });
+  assert.equal(Boolean(resolveFailRes.result?.isError), false);
+  assert.equal(resolveFailRes.result?.structuredContent?.thread?.status, "resolved");
+  assert.equal(
+    resolveFailRes.result?.structuredContent?.archiveSynced,
+    false,
+    "When native archive sync cannot succeed, app_update_thread must explicitly return archiveSynced=false"
+  );
+  assert.ok(resolveFailRes.result?.structuredContent?.archiveError, "Must include archiveError reason");
+  console.log("Issue #10 archiveSynced failure surfacing OK!");
 
   console.log("PHASE 3 MCP APP SMOKE TEST PASSED!");
 } finally {

@@ -14,11 +14,12 @@ import {
 } from "../src/core/updater.mjs";
 import vm from "node:vm";
 import {
+  reconcileResolvedThreadArchives,
   scanExistingProjectDocs,
   syncExistingProjectConversations
 } from "../src/core/upgrade.mjs";
 import { initProject } from "../src/core/registry.mjs";
-import { listThreads } from "../src/core/db.mjs";
+import { createThreadRecord, getThreadByConversationId, listThreads } from "../src/core/db.mjs";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "project-hub-v11-test-"));
 const isoDataDir = path.join(tmpRoot, "data");
@@ -158,7 +159,100 @@ try {
   assert.equal(jxaSrc.includes("setAttributesRange"), true, "menubar.jxa must use NSMutableAttributedString.setAttributesRange");
   console.log("✅ Test 9 PASS: macOS HIG native NSStatusBar JXA helper syntax & Issue #5/#7 regression checks verified");
 
-  console.log("\nALL 9/9 UPGRADE + HOT-UPDATER + CROSS-PLATFORM TESTS PASSED!");
+  // 10. Issue #10: Imported overdue unarchived threads sync native archive + reconcileResolvedThreadArchives repairs missed ones & protects running threads
+  const issue10Dir = path.join(tmpRoot, "issue10-archive-sync");
+  fs.mkdirSync(issue10Dir, { recursive: true });
+  const { config: i10Cfg } = initProject(
+    {
+      name: "Issue10 Sync Test",
+      defaultDir: issue10Dir,
+      antigravityProjectId: "native-proj-i10"
+    },
+    isoDataDir
+  );
+  const oldIso = new Date(Date.now() - 30 * 86400000).toISOString();
+  const freshIso = new Date(Date.now() - 1 * 86400000).toISOString();
+  const mockStore = new Map([
+    ["conv-overdue-ok", { id: "conv-overdue-ok", annotations: { title: "Old OK", archived: false }, state: { updateTime: oldIso, runState: "RUN_STATE_IDLE" } }],
+    ["conv-overdue-fail", { id: "conv-overdue-fail", annotations: { title: "Old Fail First", archived: false }, state: { updateTime: oldIso, runState: "RUN_STATE_IDLE" } }],
+    ["conv-already-arch", { id: "conv-already-arch", annotations: { title: "Already Archived", archived: true }, state: { updateTime: oldIso, runState: "RUN_STATE_IDLE" } }],
+    ["conv-recent-idle", { id: "conv-recent-idle", annotations: { title: "Recent Active", archived: false }, state: { updateTime: freshIso, runState: "RUN_STATE_IDLE" } }],
+    ["conv-running-guard", { id: "conv-running-guard", annotations: { title: "Still Running", archived: false }, state: { updateTime: oldIso, runState: "RUN_STATE_RUNNING" } }]
+  ]);
+  const updatedIds = [];
+  let failOnce = true;
+  const mockApi = {
+    async listConversations({ includeArchived = false } = {}) {
+      return [...mockStore.values()].filter((c) => includeArchived || !c.annotations.archived);
+    },
+    async getConversation(id) {
+      const hit = mockStore.get(id);
+      if (!hit) throw new Error("HTTP 404 not_found");
+      return hit;
+    },
+    async updateConversation(id, patch) {
+      if (id === "conv-overdue-fail" && failOnce) {
+        failOnce = false;
+        throw new Error("Simulated transient daemon timeout");
+      }
+      const hit = mockStore.get(id);
+      if (!hit) throw new Error("HTTP 404 not_found");
+      if (patch.archived !== undefined) hit.annotations.archived = Boolean(patch.archived);
+      updatedIds.push({ id, archived: hit.annotations.archived });
+      return hit;
+    }
+  };
+
+  const i10Sync = await syncExistingProjectConversations(
+    {
+      projectKey: i10Cfg.key,
+      includeArchived: true,
+      archiveOlderThanDays: 14,
+      archiveImportedResolved: true,
+      writeLegacyDigestTopic: false,
+      conversationApi: mockApi
+    },
+    isoDataDir
+  );
+  assert.equal(i10Sync.importedCount, 5);
+  assert.equal(i10Sync.archivedNativeCount, 1, "Must natively archive conv-overdue-ok during import");
+  assert.equal(i10Sync.archiveFailedCount, 1, "Must record transient failure for conv-overdue-fail without aborting import");
+  assert.equal(mockStore.get("conv-overdue-ok").annotations.archived, true);
+  assert.equal(mockStore.get("conv-overdue-fail").annotations.archived, false);
+  assert.equal(mockStore.get("conv-recent-idle").annotations.archived, false, "Recent idle thread must stay unarchived");
+  assert.equal(updatedIds.some((u) => u.id === "conv-already-arch"), false, "Already-archived thread must not trigger redundant update");
+
+  // Also simulate a resolved thread that is actually still RUN_STATE_RUNNING
+  createThreadRecord(issue10Dir, {
+    conversationId: "conv-running-guard-res",
+    title: "Stale Resolved But Running",
+    status: "resolved"
+  });
+  mockStore.set("conv-running-guard-res", {
+    id: "conv-running-guard-res",
+    annotations: { title: "Stale Resolved But Running", archived: false },
+    state: { updateTime: oldIso, runState: "RUN_STATE_RUNNING" }
+  });
+
+  const rec = await reconcileResolvedThreadArchives(
+    { projectKey: i10Cfg.key, conversationApi: mockApi },
+    isoDataDir
+  );
+  assert.equal(rec.ok, true);
+  assert.equal(rec.archivedCount, 1, "Reconcile must catch and archive conv-overdue-fail");
+  assert.equal(rec.alreadyArchivedCount, 2, "conv-overdue-ok and conv-already-arch already archived");
+  assert.equal(rec.skippedRunningCount, 1, "Running thread must NOT be archived");
+  assert.equal(rec.failedCount, 0);
+  assert.equal(mockStore.get("conv-overdue-fail").annotations.archived, true);
+  assert.equal(mockStore.get("conv-running-guard-res").annotations.archived, false);
+  assert.equal(
+    getThreadByConversationId(issue10Dir, "conv-running-guard-res")?.status,
+    "working",
+    "Reconcile must restore still-running resolved thread back to working"
+  );
+  console.log("✅ Test 10 PASS: Issue #10 overdue import auto-archive + reconcileResolvedThreadArchives + running-guard verified");
+
+  console.log("\nALL 10/10 UPGRADE + HOT-UPDATER + CROSS-PLATFORM TESTS PASSED!");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

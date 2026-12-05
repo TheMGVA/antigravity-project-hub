@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 
-const UI_VERSION = "1.4.2";
+const UI_VERSION = "1.4.3";
 const app = new App({ name: "Project Hub", version: UI_VERSION }, {});
 
 function compareUiSemver(a, b) {
@@ -287,6 +287,9 @@ const state = {
   reloadingMcp: false,
   postUpdateReloadPending: false,
   syncingLegacy: false,
+  reconcilingArchives: false,
+  busyThreadIds: new Set(),
+  snapshotEpoch: 0,
   // Collapsible left sidebar, popovers & tasteful one-shot transition animations
   railCollapsed: false,
   railPrefsLoaded: false,
@@ -336,13 +339,14 @@ function renderToast() {
   el.innerHTML = state.toast ? `<div class="toast-msg">${esc(state.toast)}</div>` : "";
 }
 
-function showToast(msg) {
+function showToast(msg, durationMs = null) {
   state.toast = msg;
   clearTimeout(state.toastTimer);
+  const ms = durationMs ?? (String(msg || "").startsWith("⚠️") ? 4500 : 2800);
   state.toastTimer = setTimeout(() => {
     state.toast = "";
     renderToast();
-  }, 2800);
+  }, ms);
   renderToast();
 }
 
@@ -539,28 +543,90 @@ function daysUntil(dateStr) {
   return diff;
 }
 
-async function callTool(name, args = {}) {
-  try {
-    const res = await app.callServerTool({ name, arguments: args });
-    if (res?.isError) {
-      const errText = res.content?.[0]?.text || "Tool call failed";
-      if (/not found on mcp server/i.test(errText)) {
-        throw new Error("MCP 服务端尚未重载至最新版本，请点击顶部「立即热重载 MCP」或在 Antigravity 设置中重启 project-hub_hub");
+const MAX_CONCURRENT_TOOL_CALLS = 3;
+const READ_ONLY_APP_TOOLS = new Set([
+  "app_snapshot",
+  "app_get_dashboard",
+  "app_browse_folder",
+  "app_read_file_preview",
+  "app_read_memory",
+  "app_get_thread_transcript",
+  "app_get_project_usage",
+  "app_get_composer_completions",
+  "app_detect_current_session"
+]);
+let activeToolCalls = 0;
+let activeWriteToolCalls = 0;
+const pendingToolQueue = [];
+
+function pumpToolQueue() {
+  while (activeToolCalls < MAX_CONCURRENT_TOOL_CALLS && pendingToolQueue.length > 0) {
+    const job = pendingToolQueue.shift();
+    activeToolCalls++;
+    (async () => {
+      try {
+        const res = await app.callServerTool({ name: job.name, arguments: job.args });
+        if (res?.isError) {
+          const errText = res.content?.[0]?.text || "Tool call failed";
+          if (/not found on mcp server/i.test(errText)) {
+            throw new Error("MCP 服务端尚未重载至最新版本，请点击顶部「立即热重载 MCP」或在 Antigravity 设置中重启 project-hub_hub");
+          }
+          throw new Error(errText);
+        }
+        if (res?.structuredContent) {
+          job.resolve(res.structuredContent);
+          return;
+        }
+        const txt = res?.content?.[0]?.text;
+        try {
+          job.resolve(txt ? JSON.parse(txt) : {});
+        } catch {
+          job.resolve({ text: txt });
+        }
+      } catch (e) {
+        if (/not found on mcp server/i.test(String(e?.message || ""))) {
+          job.reject(new Error("MCP 服务端尚未重载至最新版本，请点击顶部「立即热重载 MCP」或在 Antigravity 设置中重启 project-hub_hub"));
+        } else {
+          job.reject(e);
+        }
+      } finally {
+        activeToolCalls = Math.max(0, activeToolCalls - 1);
+        if (job.isWrite) {
+          activeWriteToolCalls = Math.max(0, activeWriteToolCalls - 1);
+        }
+        pumpToolQueue();
       }
-      throw new Error(errText);
+    })();
+  }
+}
+
+function callTool(name, args = {}, { priority = "normal", isWrite = null } = {}) {
+  const writeOp = isWrite !== null ? Boolean(isWrite) : !READ_ONLY_APP_TOOLS.has(name);
+  if (writeOp) {
+    activeWriteToolCalls++;
+    state.snapshotEpoch++;
+  }
+  return new Promise((resolve, reject) => {
+    const job = { name, args, priority, isWrite: writeOp, resolve, reject };
+    if (priority === "low") {
+      pendingToolQueue.push(job);
+    } else {
+      // Insert normal/high priority user requests ahead of queued low-priority background polls
+      const lowIdx = pendingToolQueue.findIndex((x) => x.priority === "low");
+      if (lowIdx >= 0) pendingToolQueue.splice(lowIdx, 0, job);
+      else pendingToolQueue.push(job);
     }
-    if (res?.structuredContent) return res.structuredContent;
-    const txt = res?.content?.[0]?.text;
-    try {
-      return txt ? JSON.parse(txt) : {};
-    } catch {
-      return { text: txt };
-    }
-  } catch (e) {
-    if (/not found on mcp server/i.test(String(e?.message || ""))) {
-      throw new Error("MCP 服务端尚未重载至最新版本，请点击顶部「立即热重载 MCP」或在 Antigravity 设置中重启 project-hub_hub");
-    }
-    throw e;
+    pumpToolQueue();
+  });
+}
+
+function patchThreadInLocalSnapshot(updatedThread) {
+  const list = state.snapshot?.activeProject?.threads;
+  if (!updatedThread?.id || !Array.isArray(list)) return;
+  const idx = list.findIndex((x) => x.id === updatedThread.id);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], ...updatedThread };
+    state.lastSnapSig = JSON.stringify(state.snapshot);
   }
 }
 
@@ -638,9 +704,19 @@ async function attachFileToContext(filePath) {
 }
 
 async function refreshSnapshot(selectKey = null, { fromPoll = false } = {}) {
+  if (fromPoll && (activeWriteToolCalls > 0 || state.busyThreadIds.size > 0 || activeToolCalls >= 2)) {
+    return;
+  }
+  const epochBefore = state.snapshotEpoch;
   try {
     const key = selectKey || state.activeKey || undefined;
-    const snap = await callTool("app_snapshot", key ? { projectKey: key } : {});
+    const snap = await callTool("app_snapshot", key ? { projectKey: key } : {}, {
+      priority: fromPoll ? "low" : "normal",
+      isWrite: false
+    });
+    if (fromPoll && (epochBefore !== state.snapshotEpoch || activeWriteToolCalls > 0 || state.busyThreadIds.size > 0)) {
+      return;
+    }
     applySnapshot(snap, { fromPoll });
   } catch (e) {
     console.error("refreshSnapshot failed:", e);
@@ -1024,11 +1100,16 @@ async function refreshProjectUsage() {
 
 async function refreshThreadDetail(threadId, { fromPoll = false, scrollToBottom = false } = {}) {
   if (!threadId || !state.activeKey) return;
+  if (fromPoll && (activeWriteToolCalls > 0 || state.busyThreadIds.has(threadId) || activeToolCalls >= 2)) return;
   try {
-    const res = await callTool("app_get_thread_transcript", {
-      projectKey: state.activeKey,
-      threadId
-    });
+    const res = await callTool(
+      "app_get_thread_transcript",
+      {
+        projectKey: state.activeKey,
+        threadId
+      },
+      { priority: fromPoll ? "low" : "normal", isWrite: false }
+    );
     // Ignore stale response if user already navigated away or switched threads
     if (state.activeThreadId !== threadId) return;
 
@@ -1466,6 +1547,8 @@ function renderThreadRow(t) {
     )
     .join("");
 
+  const isBusy = state.busyThreadIds.has(t.id);
+
   return `
     <div class="thread-row" data-act="open-thread" data-tid="${esc(t.id)}" title="点击在面板内查看完整对话与直接追问">
       <div class="thread-icon ${iconCls}">${iconGlyph}</div>
@@ -1493,13 +1576,13 @@ function renderThreadRow(t) {
           }
           ${
             t.unread
-              ? `<button class="xs" data-act="thread-read" data-tid="${esc(t.id)}">标为已读</button>`
+              ? `<button class="xs" data-act="thread-read" data-tid="${esc(t.id)}" ${isBusy ? "disabled" : ""}>标为已读</button>`
               : ""
           }
           ${
             t.status !== "resolved"
-              ? `<button class="xs" data-act="thread-resolve" data-tid="${esc(t.id)}">标记已解决</button>`
-              : `<button class="xs" data-act="thread-reopen" data-tid="${esc(t.id)}">重新打开</button>`
+              ? `<button class="xs" data-act="thread-resolve" data-tid="${esc(t.id)}" ${isBusy ? "disabled" : ""}>${isBusy ? "处理中…" : "标记已解决"}</button>`
+              : `<button class="xs" data-act="thread-reopen" data-tid="${esc(t.id)}" ${isBusy ? "disabled" : ""}>${isBusy ? "处理中…" : "重新打开"}</button>`
           }
         </div>
       </div>
@@ -1720,8 +1803,8 @@ function renderThreadDetailView(proj) {
             }
             ${
               t.status !== "resolved"
-                ? `<button class="xs" data-act="thread-resolve" data-tid="${esc(t.id)}">标记已解决</button>`
-                : `<button class="xs" data-act="thread-reopen" data-tid="${esc(t.id)}">重新打开</button>`
+                ? `<button class="xs" data-act="thread-resolve" data-tid="${esc(t.id)}" ${state.busyThreadIds.has(t.id) ? "disabled" : ""}>${state.busyThreadIds.has(t.id) ? "处理中…" : "标记已解决"}</button>`
+                : `<button class="xs" data-act="thread-reopen" data-tid="${esc(t.id)}" ${state.busyThreadIds.has(t.id) ? "disabled" : ""}>${state.busyThreadIds.has(t.id) ? "处理中…" : "重新打开"}</button>`
             }
           </div>
         </div>
@@ -2292,7 +2375,14 @@ function renderMemoryAndSettingsTab(proj) {
           <span>已解决讨论串自动归档（保持左侧原生列表清爽）</span>
           <button class="xs ${cfg.archiveResolvedThreads !== false ? "primary" : ""}" data-act="toggle-archive-resolved">${cfg.archiveResolvedThreads !== false ? "已开启" : "已关闭"}</button>
         </div>
-        <div class="tiny">开启后，标记「已解决」的讨论串会自动归档隐藏，左侧原生项目下只保留置顶协调者与活跃讨论串；重新打开会自动恢复。</div>
+        <div class="tiny" style="margin-bottom:${cfg.archiveResolvedThreads !== false ? "8px" : "0"};">开启后，标记「已解决」的讨论串会自动归档隐藏，左侧原生项目下只保留置顶协调者与活跃讨论串；重新打开会自动恢复。</div>
+        ${
+          cfg.archiveResolvedThreads !== false
+            ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">
+                <button class="xs" data-act="reconcile-resolved-archives" ${state.reconcilingArchives ? "disabled" : ""}>${state.reconcilingArchives ? "正在对齐原生归档…" : "🗂️ 对齐已解决原生归档"}</button>
+              </div>`
+            : ""
+        }
       </div>
 
       <div class="card">
@@ -2346,6 +2436,11 @@ function renderMemoryAndSettingsTab(proj) {
         <div style="display:flex;flex-wrap:wrap;gap:6px;">
           <button class="xs" data-act="sync-native-threads" ${state.syncingLegacy ? "disabled" : ""}>${state.syncingLegacy ? "正在导入…" : "🔄 仅导入历史对话"}</button>
           <button class="xs primary" data-act="sync-native-and-summarize" ${state.syncingLegacy ? "disabled" : ""}>${state.syncingLegacy ? "正在导入…" : "✨ 导入并让协调者提炼 MEMORY.md"}</button>
+          ${
+            cfg.archiveResolvedThreads !== false
+              ? `<button class="xs" data-act="reconcile-resolved-archives" ${state.reconcilingArchives ? "disabled" : ""}>${state.reconcilingArchives ? "正在对齐…" : "🗂️ 对齐已解决归档"}</button>`
+              : ""
+          }
         </div>
       </div>`
           : ""
@@ -3251,44 +3346,102 @@ document.addEventListener("click", async (e) => {
         showToast(`conversation://${el.dataset.cid}`);
       }
     } else if (act === "thread-read") {
-      const res = await callTool("app_update_thread", {
-        projectKey: state.activeKey,
-        threadId: el.dataset.tid,
-        unread: false
-      });
-      applySnapshot(res.snapshot);
+      const tid = el.dataset.tid;
+      if (!tid || state.busyThreadIds.has(tid)) return;
+      state.busyThreadIds.add(tid);
+      render();
+      try {
+        const res = await callTool("app_update_thread", {
+          projectKey: state.activeKey,
+          threadId: tid,
+          unread: false
+        });
+        if (res?.thread) patchThreadInLocalSnapshot(res.thread);
+        if (state.busyThreadIds.size <= 1) applySnapshot(res.snapshot);
+      } finally {
+        state.busyThreadIds.delete(tid);
+        render();
+      }
     } else if (act === "thread-resolve") {
-      const res = await callTool("app_update_thread", {
-        projectKey: state.activeKey,
-        threadId: el.dataset.tid,
-        status: "resolved",
-        unread: false
-      });
-      if (res?.blockedRunning) {
-        if (state.activeThreadId === el.dataset.tid && state.threadDetail?.thread && res.thread) {
-          state.threadDetail.thread = res.thread;
+      const tid = el.dataset.tid;
+      if (!tid || state.busyThreadIds.has(tid)) return;
+      const hadSiblings = state.busyThreadIds.size > 0;
+      state.busyThreadIds.add(tid);
+      render();
+      try {
+        const res = await callTool("app_update_thread", {
+          projectKey: state.activeKey,
+          threadId: tid,
+          status: "resolved",
+          unread: false
+        });
+        state.busyThreadIds.delete(tid);
+        if (res?.blockedRunning) {
+          if (state.activeThreadId === tid && state.threadDetail?.thread && res.thread) {
+            state.threadDetail.thread = res.thread;
+          }
+          if (res?.thread) patchThreadInLocalSnapshot(res.thread);
+          if (state.busyThreadIds.size === 0) applySnapshot(res.snapshot);
+          else render();
+          showToast("⚠️ 该讨论串仍在后台运行中，已自动校正为运行中（未归档）");
+          return;
         }
-        applySnapshot(res.snapshot);
-        showToast("⚠️ 该讨论串仍在后台运行中，已自动校正为运行中（未归档）");
-        return;
+        const nextThread = res?.thread || { id: tid, status: "resolved", unread: false };
+        if (state.activeThreadId === tid && state.threadDetail?.thread) {
+          state.threadDetail.thread = { ...state.threadDetail.thread, ...nextThread };
+        }
+        patchThreadInLocalSnapshot(nextThread);
+        if (state.busyThreadIds.size === 0) {
+          applySnapshot(res.snapshot);
+          if (hadSiblings) refreshSnapshot();
+        } else {
+          render();
+        }
+        if (res?.archiveSynced === false) {
+          showToast("⚠️ 已标记为已解决，但原生侧边栏归档未同步（可在设置中点「对齐已解决归档」或稍后重试）");
+        } else {
+          showToast("已标记为已解决");
+        }
+      } catch (err) {
+        state.busyThreadIds.delete(tid);
+        render();
+        throw err;
       }
-      if (state.activeThreadId === el.dataset.tid && state.threadDetail?.thread) {
-        state.threadDetail.thread = res.thread || { ...state.threadDetail.thread, status: "resolved", unread: false };
-      }
-      applySnapshot(res.snapshot);
-      showToast("已标记为已解决");
     } else if (act === "thread-reopen") {
-      const res = await callTool("app_update_thread", {
-        projectKey: state.activeKey,
-        threadId: el.dataset.tid,
-        status: "idle"
-      });
-      if (state.activeThreadId === el.dataset.tid && state.threadDetail?.thread) {
-        state.threadDetail.thread = res.thread || { ...state.threadDetail.thread, status: "idle" };
-      }
-      applySnapshot(res.snapshot);
-      if (res?.thread?.status === "working") {
-        showToast("已重新打开（检测到该讨论串仍在后台运行中）");
+      const tid = el.dataset.tid;
+      if (!tid || state.busyThreadIds.has(tid)) return;
+      const hadSiblings = state.busyThreadIds.size > 0;
+      state.busyThreadIds.add(tid);
+      render();
+      try {
+        const res = await callTool("app_update_thread", {
+          projectKey: state.activeKey,
+          threadId: tid,
+          status: "idle"
+        });
+        state.busyThreadIds.delete(tid);
+        const nextThread = res?.thread || { id: tid, status: "idle" };
+        if (state.activeThreadId === tid && state.threadDetail?.thread) {
+          state.threadDetail.thread = { ...state.threadDetail.thread, ...nextThread };
+        }
+        patchThreadInLocalSnapshot(nextThread);
+        if (state.busyThreadIds.size === 0) {
+          applySnapshot(res.snapshot);
+          if (hadSiblings) refreshSnapshot();
+        } else {
+          render();
+        }
+        if (res?.archiveSynced === false) {
+          showToast("⚠️ 已重新打开，但原生侧边栏取消归档未同步（可稍后重试）");
+        } else if (res?.thread?.status === "working") {
+          showToast("已重新打开（检测到该讨论串仍在后台运行中）");
+        } else {
+          showToast("已重新打开讨论串");
+        }
+      } catch (err) {
+        state.busyThreadIds.delete(tid);
+        render();
+        throw err;
       }
     } else if (act === "jump-instructions") {
       state.activeTab = "memory";
@@ -3534,14 +3687,50 @@ document.addEventListener("click", async (e) => {
         });
         applySnapshot(res.snapshot);
         if (res.importedCount > 0) {
+          const archMsg =
+            res.archivedNativeCount > 0
+              ? `，同步归档 ${res.archivedNativeCount} 条超期旧对话`
+              : "";
+          const failMsg =
+            res.archiveFailedCount > 0
+              ? `（⚠️ ${res.archiveFailedCount} 条超期对话原生归档失败，可点「对齐已解决归档」补齐）`
+              : "";
           showToast(
-            `已收编 ${res.importedCount} 条历史对话${wakeSummarize ? "，已通知协调者提炼 MEMORY.md" : ""}`
+            `${res.archiveFailedCount > 0 ? "⚠️ " : ""}已收编 ${res.importedCount} 条历史对话${archMsg}${wakeSummarize ? "，已通知协调者提炼 MEMORY.md" : ""}${failMsg}`
           );
         } else {
           showToast(`未发现新的未纳管对话（已跳过 ${res.skippedExistingCount || 0} 条已纳管对话）`);
         }
       } finally {
         state.syncingLegacy = false;
+        render();
+      }
+    } else if (act === "reconcile-resolved-archives") {
+      if (state.reconcilingArchives || !state.activeKey) return;
+      state.reconcilingArchives = true;
+      render();
+      try {
+        const res = await callTool("app_reconcile_resolved_archives", {
+          projectKey: state.activeKey
+        });
+        if (res?.snapshot) applySnapshot(res.snapshot);
+        if (res?.skippedReason === "auto_archive_disabled") {
+          showToast(res.message || "本项目已关闭自动归档");
+        } else if (res?.failedCount > 0) {
+          showToast(
+            `⚠️ 已补齐归档 ${res.archivedCount || 0} 条，仍有 ${res.failedCount} 条归档失败（请稍后重试）`
+          );
+        } else if (res?.archivedCount > 0 || res?.skippedRunningCount > 0) {
+          const parts = [];
+          if (res.archivedCount > 0) parts.push(`补齐原生归档 ${res.archivedCount} 条`);
+          if (res.skippedRunningCount > 0) parts.push(`${res.skippedRunningCount} 条仍在运行已自动恢复为运行中`);
+          if (res.alreadyArchivedCount > 0) parts.push(`${res.alreadyArchivedCount} 条原本已对齐`);
+          showToast(`已完成对齐：${parts.join("，")}`);
+        } else {
+          showToast(`全部 ${res?.totalResolved || 0} 条已解决讨论串均已与原生侧边栏对齐`);
+        }
+      } finally {
+        state.reconcilingArchives = false;
         render();
       }
     } else if (act === "open-update-card") {
@@ -3790,9 +3979,10 @@ app.onhostcontextchanged = (ctx) => {
     await refreshSnapshot();
   }
 
-  // Live background refresh while view is visible (paused cleanly during post-update smooth MCP reload)
+  // Live background refresh while view is visible (paused cleanly during post-update smooth MCP reload or active writes)
   setInterval(() => {
     if (document.hidden || state.postUpdateReloadPending) return;
+    if (activeWriteToolCalls > 0 || state.busyThreadIds.size > 0 || activeToolCalls >= 2) return;
     if (state.activeTab === "threads" && state.activeThreadId) {
       refreshThreadDetail(state.activeThreadId, { fromPoll: true });
       return;

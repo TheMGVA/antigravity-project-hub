@@ -29487,8 +29487,10 @@ async function syncExistingProjectConversations({
   projectKey,
   includeArchived = !1,
   archiveOlderThanDays = 14,
+  archiveImportedResolved = !0,
   writeLegacyDigestTopic = !0,
-  maxImport = 50
+  maxImport = 50,
+  conversationApi = null
 }, globalDataDir2) {
   let dataDir = resolveGlobalDataDir(globalDataDir2), proj = getProject(projectKey, dataDir);
   if (!proj || proj.missing)
@@ -29497,11 +29499,15 @@ async function syncExistingProjectConversations({
     throw new Error(
       `Project '${proj.name}' is not linked to a native Antigravity projectId yet. Run hub_attach_current_project from inside a conversation belonging to that native project first.`
     );
-  let nativeConvs = await listAllProjectNativeConversations(proj.antigravityProjectId, {
+  let listFn = conversationApi?.listConversations || listConversations, updateFn = conversationApi?.updateConversation || updateConversation, canArchiveNative = !!(archiveImportedResolved && proj.archiveResolvedThreads !== !1 && (conversationApi?.updateConversation || isConversationApiAvailable(dataDir))), nativeConvs = conversationApi?.listConversations ? await listFn({
+    projectId: proj.antigravityProjectId,
+    includeArchived: !!includeArchived,
+    pageSize: Math.min(100, Math.max(1, maxImport))
+  }) : await listAllProjectNativeConversations(proj.antigravityProjectId, {
     includeArchived,
     maxItems: Math.min(100, Math.max(1, maxImport))
-  }), existingThreads = listThreads(proj.defaultDir, { includeResolved: !0 }), existingConvIds = new Set(existingThreads.map((t) => t.conversationId).filter(Boolean)), coordId = proj.coordinatorConversationId || null, registry2 = loadRegistry(dataDir), cutoffMs = archiveOlderThanDays > 0 ? Date.now() - archiveOlderThanDays * 864e5 : 0, imported = [], skippedExisting = 0, skippedCoordinator = 0, skippedOtherProject = 0;
-  for (let conv of nativeConvs) {
+  }), existingThreads = listThreads(proj.defaultDir, { includeResolved: !0 }), existingConvIds = new Set(existingThreads.map((t) => t.conversationId).filter(Boolean)), coordId = proj.coordinatorConversationId || null, registry2 = loadRegistry(dataDir), cutoffMs = archiveOlderThanDays > 0 ? Date.now() - archiveOlderThanDays * 864e5 : 0, imported = [], skippedExisting = 0, skippedCoordinator = 0, skippedOtherProject = 0, archivedNativeCount = 0, archiveFailedCount = 0;
+  for (let conv of nativeConvs || []) {
     let cid = conv?.id;
     if (!cid) continue;
     if (coordId && cid === coordId) {
@@ -29519,6 +29525,13 @@ async function syncExistingProjectConversations({
     }
     let title = (conv.annotations?.title || "").trim() || (conv.state?.summary || "").trim().slice(0, 64) || `\u5386\u53F2\u5BF9\u8BDD ${cid.slice(0, 8)}`, digest = extractTranscriptDigest(cid), updatedIso = conv.state?.updateTime || conv.metadata?.createTime || nowIso(), updatedMs = new Date(updatedIso).getTime() || Date.now(), runState = conv.state?.runState || "RUN_STATE_IDLE", isArchived = !!conv.annotations?.archived, status = "idle";
     runState === "RUN_STATE_RUNNING" ? status = "working" : (isArchived || cutoffMs > 0 && updatedMs < cutoffMs) && (status = "resolved");
+    let nativeArchiveSynced = null;
+    if (status === "resolved" && !isArchived && canArchiveNative)
+      try {
+        await updateFn(cid, { archived: !0 }), archivedNativeCount++, nativeArchiveSynced = !0;
+      } catch (archErr) {
+        archiveFailedCount++, nativeArchiveSynced = !1, console.error(`[project-hub] archive imported overdue thread ${cid} failed:`, archErr.message);
+      }
     let summary = summarizeLine(
       digest.lastReplyText || conv.state?.summary || digest.firstUserText,
       "\u4ECE\u539F\u751F\u9879\u76EE\u6536\u7F16\u7684\u5386\u53F2\u8BA8\u8BBA\u4E32"
@@ -29537,6 +29550,7 @@ async function syncExistingProjectConversations({
       conversationId: cid,
       title,
       status,
+      nativeArchiveSynced,
       model: digest.model || "inherit",
       updatedAt: updatedIso,
       turnCount: digest.turnCount,
@@ -29578,11 +29592,11 @@ async function syncExistingProjectConversations({
   }
   addActivityLog(proj.defaultDir, {
     eventType: "project_upgraded_sync",
-    summary: `Imported ${imported.length} native thread(s) (skipped ${skippedExisting} existing)`
+    summary: `Imported ${imported.length} native thread(s) (skipped ${skippedExisting} existing${archivedNativeCount > 0 ? `, archived ${archivedNativeCount} overdue` : ""})`
   });
   let digestForCoordinator = [
     `[Project Hub \u65E7\u9879\u76EE\u5347\u7EA7\u5B8C\u6210] \u9879\u76EE\u300C${proj.name}\u300D\u5DF2\u5347\u7EA7\u4E3A\u534F\u8C03\u8005\u9879\u76EE\uFF1A`,
-    `- \u65B0\u6536\u7F16\u5386\u53F2\u8BA8\u8BBA\u4E32\uFF1A${imported.length} \u6761\uFF08\u8DF3\u8FC7\u5DF2\u7EB3\u7BA1 ${skippedExisting} \u6761\uFF09`,
+    `- \u65B0\u6536\u7F16\u5386\u53F2\u8BA8\u8BBA\u4E32\uFF1A${imported.length} \u6761\uFF08\u8DF3\u8FC7\u5DF2\u7EB3\u7BA1 ${skippedExisting} \u6761${archivedNativeCount > 0 ? `\uFF0C\u540C\u6B65\u5F52\u6863\u8D85\u671F\u65E7\u5BF9\u8BDD ${archivedNativeCount} \u6761` : ""}\uFF09`,
     `- \u68C0\u6D4B\u5230\u672C\u5730\u6587\u6863\uFF1A${detectedDocs.map((d) => d.name).join(", ") || "\u65E0"}`,
     legacyTopicPath ? "- \u5386\u53F2\u660E\u7EC6\u5DF2\u5199\u5165\u4E13\u9898\u8BB0\u5FC6\uFF1A`memory/topics/legacy-history.md`" : "",
     "",
@@ -29603,15 +29617,118 @@ async function syncExistingProjectConversations({
     projectKey: proj.key,
     projectName: proj.name,
     antigravityProjectId: proj.antigravityProjectId,
-    totalNativeCount: nativeConvs.length,
+    totalNativeCount: (nativeConvs || []).length,
     importedCount: imported.length,
     skippedExistingCount: skippedExisting,
     skippedCoordinatorCount: skippedCoordinator,
     skippedOtherProjectCount: skippedOtherProject,
+    archivedNativeCount,
+    archiveFailedCount,
     importedThreads: imported,
     detectedDocs: detectedDocs.map((d) => ({ name: d.name, path: d.path, bytes: d.bytes })),
     legacyTopicPath,
     coordinatorBootstrapPrompt: digestForCoordinator
+  };
+}
+async function reconcileResolvedThreadArchives({ projectKey, limit = 150, conversationApi = null }, globalDataDir2) {
+  let dataDir = resolveGlobalDataDir(globalDataDir2), proj = getProject(projectKey, dataDir);
+  if (!proj || proj.missing)
+    throw new Error(`Project not found or missing on disk: ${projectKey}`);
+  if (proj.archiveResolvedThreads === !1)
+    return {
+      ok: !1,
+      skippedReason: "auto_archive_disabled",
+      projectKey: proj.key,
+      totalResolved: 0,
+      archivedCount: 0,
+      alreadyArchivedCount: 0,
+      skippedRunningCount: 0,
+      missingCount: 0,
+      failedCount: 0,
+      failedIds: [],
+      message: "\u672C\u9879\u76EE\u5DF2\u5173\u95ED\u300C\u5DF2\u89E3\u51B3\u8BA8\u8BBA\u4E32\u81EA\u52A8\u5F52\u6863\u300D\uFF0C\u8BF7\u5148\u5F00\u542F\u540E\u518D\u6267\u884C\u5BF9\u9F50\u3002"
+    };
+  if (!!!conversationApi && !isConversationApiAvailable(dataDir))
+    throw new Error("Antigravity ConversationService \u5F53\u524D\u4E0D\u53EF\u7528\uFF0C\u8BF7\u786E\u8BA4\u5B88\u62A4\u8FDB\u7A0B\u6B63\u5E38\u8FD0\u884C\u540E\u91CD\u8BD5\u3002");
+  let listFn = conversationApi?.listConversations || listConversations, getFn = conversationApi?.getConversation || getConversation, updateFn = conversationApi?.updateConversation || updateConversation, coordId = proj.coordinatorConversationId || null, resolvedThreads = listThreads(proj.defaultDir, { status: "resolved", includeResolved: !0 }).filter((t) => t.conversationId && t.conversationId !== coordId).slice(0, Math.max(1, limit));
+  if (resolvedThreads.length === 0)
+    return {
+      ok: !0,
+      projectKey: proj.key,
+      totalResolved: 0,
+      archivedCount: 0,
+      alreadyArchivedCount: 0,
+      skippedRunningCount: 0,
+      missingCount: 0,
+      failedCount: 0,
+      failedIds: []
+    };
+  let nativeUnarchivedMap = null, nativeListComplete = !1;
+  if (proj.antigravityProjectId && proj.antigravityProjectId !== "outside-of-project")
+    try {
+      let items = await listFn({
+        projectId: proj.antigravityProjectId,
+        includeArchived: !1,
+        pageSize: 200
+      });
+      if (Array.isArray(items)) {
+        nativeUnarchivedMap = /* @__PURE__ */ new Map();
+        for (let c of items)
+          c?.id && nativeUnarchivedMap.set(c.id, c);
+        nativeListComplete = items.length < 200;
+      }
+    } catch {
+      nativeUnarchivedMap = null;
+    }
+  let archivedCount = 0, alreadyArchivedCount = 0, skippedRunningCount = 0, missingCount = 0, failedCount = 0, failedIds = [];
+  for (let th of resolvedThreads) {
+    let cid = th.conversationId, conv = null;
+    if (nativeUnarchivedMap) {
+      if (nativeUnarchivedMap.has(cid))
+        conv = nativeUnarchivedMap.get(cid);
+      else if (nativeListComplete) {
+        alreadyArchivedCount++;
+        continue;
+      }
+    }
+    if (!conv)
+      try {
+        conv = await getFn(cid);
+      } catch (e) {
+        if (/HTTP 404|not_found/i.test(String(e?.message || ""))) {
+          missingCount++;
+          continue;
+        }
+        failedCount++, failedIds.push(cid);
+        continue;
+      }
+    if (conv?.annotations?.archived) {
+      alreadyArchivedCount++;
+      continue;
+    }
+    if (conv?.state?.runState === "RUN_STATE_RUNNING") {
+      updateThreadRecord(proj.defaultDir, th.id, { status: "working", waitingReason: "" }), skippedRunningCount++;
+      continue;
+    }
+    try {
+      await updateFn(cid, { archived: !0 }), archivedCount++;
+    } catch (e) {
+      console.error(`[project-hub] reconcile archive ${cid} failed:`, e.message), failedCount++, failedIds.push(cid);
+    }
+  }
+  return archivedCount > 0 && addActivityLog(proj.defaultDir, {
+    eventType: "resolved_archives_reconciled",
+    summary: `Reconciled native archive for ${archivedCount} resolved thread(s)`
+  }), {
+    ok: !0,
+    projectKey: proj.key,
+    totalResolved: resolvedThreads.length,
+    archivedCount,
+    alreadyArchivedCount,
+    skippedRunningCount,
+    missingCount,
+    failedCount,
+    failedIds
   };
 }
 
@@ -31580,7 +31697,7 @@ function saveUiPrefs(patch = {}) {
 }
 var APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.4.2"
+  version: "1.4.3"
 });
 function okJson(summaryText, structured) {
   return {
@@ -31645,13 +31762,18 @@ async function detectCurrentNativeSession() {
   };
 }
 async function syncNativeArchiveOnStatusChange(proj, thread, newStatus) {
-  if (!thread?.conversationId || proj.archiveResolvedThreads === !1 || !isConversationApiAvailable(globalDataDir) || newStatus !== "resolved" && newStatus !== "idle" && newStatus !== "working") return !1;
+  if (!thread?.conversationId) return { attempted: !1, synced: null, reason: "no_conversation_id" };
+  if (proj.archiveResolvedThreads === !1) return { attempted: !1, synced: null, reason: "auto_archive_disabled" };
+  if (newStatus !== "resolved" && newStatus !== "idle" && newStatus !== "working")
+    return { attempted: !1, synced: null, reason: "status_not_archive_mapped" };
+  if (!isConversationApiAvailable(globalDataDir))
+    return { attempted: !0, synced: !1, error: "ConversationService unavailable" };
   try {
     return await updateConversation(thread.conversationId, {
       archived: newStatus === "resolved"
-    }), !0;
+    }), { attempted: !0, synced: !0, error: null };
   } catch (e) {
-    return console.error("[project-hub] archive sync warning:", e.message), !1;
+    return console.error("[project-hub] archive sync warning:", e.message), { attempted: !0, synced: !1, error: e.message || "UpdateConversation failed" };
   }
 }
 async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { force = !1 } = {}) {
@@ -31672,15 +31794,23 @@ async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { fo
     return {
       blockedRunning: !0,
       liveRunState,
+      archiveSynced: null,
+      archiveError: null,
       thread: corrected || existing,
       message: `\u8BA8\u8BBA\u4E32\u300C${existing.title}\u300D\u5F53\u524D\u4ECD\u5728\u540E\u53F0\u8FD0\u884C\u4E2D\uFF08RUN_STATE_RUNNING\uFF09\uFF0C\u5DF2\u81EA\u52A8\u6821\u6B63\u72B6\u6001\u4E3A working\uFF0C\u7981\u6B62\u6807\u4E3A\u5DF2\u89E3\u51B3\u5E76\u5F52\u6863\u3002\u5982\u9700\u5F3A\u5236\u5F52\u6863\u8BF7\u4F20 force=true\u3002`
     };
   }
   existing.status === "resolved" && effectivePatch.status === "idle" && liveRunState === "RUN_STATE_RUNNING" && (effectivePatch.status = "working");
-  let updated = updateThreadRecord(proj.defaultDir, existing.id, effectivePatch);
-  return updated && effectivePatch.status && await syncNativeArchiveOnStatusChange(proj, updated, effectivePatch.status), {
+  let updated = updateThreadRecord(proj.defaultDir, existing.id, effectivePatch), archiveSynced = null, archiveError = null;
+  if (updated && effectivePatch.status) {
+    let archRes = await syncNativeArchiveOnStatusChange(proj, updated, effectivePatch.status);
+    archiveSynced = archRes.synced, archiveError = archRes.error || null;
+  }
+  return {
     blockedRunning: !1,
     liveRunState,
+    archiveSynced,
+    archiveError,
     thread: updated
   };
 }
@@ -31775,7 +31905,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }
   return {
-    version: "1.4.2",
+    version: "1.4.3",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -32135,17 +32265,24 @@ server.registerTool(
       projectKey: external_exports.string().min(1),
       includeArchived: external_exports.boolean().optional(),
       archiveOlderThanDays: external_exports.number().int().min(0).max(3650).optional(),
+      archiveImportedResolved: external_exports.boolean().optional(),
       writeLegacyDigestTopic: external_exports.boolean().optional()
     }
   },
-  async ({ projectKey, includeArchived = !1, archiveOlderThanDays = 14, writeLegacyDigestTopic = !0 }) => {
+  async ({
+    projectKey,
+    includeArchived = !1,
+    archiveOlderThanDays = 14,
+    archiveImportedResolved = !0,
+    writeLegacyDigestTopic = !0
+  }) => {
     try {
       let res = await syncExistingProjectConversations(
-        { projectKey, includeArchived, archiveOlderThanDays, writeLegacyDigestTopic },
+        { projectKey, includeArchived, archiveOlderThanDays, archiveImportedResolved, writeLegacyDigestTopic },
         globalDataDir
       );
       return okJson(
-        `Synced native project '${res.projectName}': imported ${res.importedCount} conversation(s), skipped ${res.skippedExistingCount} already tracked.`,
+        `Synced native project '${res.projectName}': imported ${res.importedCount} conversation(s), skipped ${res.skippedExistingCount} already tracked${res.archivedNativeCount > 0 ? `, archived ${res.archivedNativeCount} overdue native conversation(s)` : ""}.`,
         res
       );
     } catch (e) {
@@ -32630,7 +32767,14 @@ server.registerTool(
   async ({ projectKey, threadIdOrConversationId, force = !1, ...patch }) => {
     try {
       let proj = requireProject(projectKey), res = await updateThreadWithRunStateGuard(proj, threadIdOrConversationId, patch, { force });
-      return res.notFound ? errText(`Thread not found: ${threadIdOrConversationId}`) : res.blockedRunning ? errText(res.message) : okJson(`Updated thread '${res.thread.title}' -> ${res.thread.status}`, { thread: res.thread });
+      if (res.notFound) return errText(`Thread not found: ${threadIdOrConversationId}`);
+      if (res.blockedRunning) return errText(res.message);
+      let archNote = res.archiveSynced === !1 ? ` (warning: native sidebar archive sync failed: ${res.archiveError || "unknown"})` : "";
+      return okJson(`Updated thread '${res.thread.title}' -> ${res.thread.status}${archNote}`, {
+        thread: res.thread,
+        archiveSynced: res.archiveSynced,
+        archiveError: res.archiveError
+      });
     } catch (e) {
       return errText(e.message);
     }
@@ -33042,7 +33186,13 @@ server.registerTool(
         message: res.message,
         thread: res.thread,
         snapshot: buildAppSnapshot(projectKey)
-      }) : appOk({ ok: !0, thread: res.thread, snapshot: buildAppSnapshot(projectKey) });
+      }) : appOk({
+        ok: !0,
+        thread: res.thread,
+        archiveSynced: res.archiveSynced,
+        archiveError: res.archiveError,
+        snapshot: buildAppSnapshot(projectKey)
+      });
     } catch (e) {
       return errText(e.message);
     }
@@ -33451,14 +33601,21 @@ server.registerTool(
       projectKey: external_exports.string().min(1),
       includeArchived: external_exports.boolean().optional(),
       archiveOlderThanDays: external_exports.number().int().min(0).max(3650).optional(),
+      archiveImportedResolved: external_exports.boolean().optional(),
       wakeCoordinatorToSummarize: external_exports.boolean().optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey, includeArchived = !1, archiveOlderThanDays = 14, wakeCoordinatorToSummarize = !1 }) => {
+  async ({
+    projectKey,
+    includeArchived = !1,
+    archiveOlderThanDays = 14,
+    archiveImportedResolved = !0,
+    wakeCoordinatorToSummarize = !1
+  }) => {
     try {
       let proj = requireProject(projectKey), res = await syncExistingProjectConversations(
-        { projectKey, includeArchived, archiveOlderThanDays, writeLegacyDigestTopic: !0 },
+        { projectKey, includeArchived, archiveOlderThanDays, archiveImportedResolved, writeLegacyDigestTopic: !0 },
         globalDataDir
       );
       return wakeCoordinatorToSummarize && proj.coordinatorConversationId && (res.importedCount > 0 || res.detectedDocs.length > 0) && enqueueEvent(
@@ -33474,6 +33631,28 @@ server.registerTool(
         globalDataDir
       ), appOk({
         ok: !0,
+        ...res,
+        snapshot: buildAppSnapshot(projectKey)
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+server.registerTool(
+  "app_reconcile_resolved_archives",
+  {
+    title: "App Reconcile Native Sidebar Archives for Resolved Threads",
+    description: "Scan all resolved threads of a project and archive any that are still unarchived in the native Antigravity sidebar (preserving running threads).",
+    inputSchema: {
+      projectKey: external_exports.string().min(1)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey }) => {
+    try {
+      let res = await reconcileResolvedThreadArchives({ projectKey }, globalDataDir);
+      return appOk({
         ...res,
         snapshot: buildAppSnapshot(projectKey)
       });
@@ -33695,4 +33874,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.4.2 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.4.3 ready (globalDataDir=${globalDataDir})`);

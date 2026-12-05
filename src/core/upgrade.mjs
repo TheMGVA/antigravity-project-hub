@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { listConversations } from "./conversation_client.mjs";
+import {
+  getConversation,
+  isConversationApiAvailable,
+  listConversations,
+  updateConversation
+} from "./conversation_client.mjs";
 import { createThreadRecord, listThreads, addActivityLog, updateThreadRecord } from "./db.mjs";
 import { writeMemory } from "./memory.mjs";
 import { getProject, loadRegistry, registerThreadConversation } from "./registry.mjs";
@@ -147,8 +152,10 @@ export async function syncExistingProjectConversations(
     projectKey,
     includeArchived = false,
     archiveOlderThanDays = 14,
+    archiveImportedResolved = true,
     writeLegacyDigestTopic = true,
-    maxImport = 50
+    maxImport = 50,
+    conversationApi = null
   },
   globalDataDir
 ) {
@@ -163,10 +170,24 @@ export async function syncExistingProjectConversations(
     );
   }
 
-  const nativeConvs = await listAllProjectNativeConversations(proj.antigravityProjectId, {
-    includeArchived,
-    maxItems: Math.min(100, Math.max(1, maxImport))
-  });
+  const listFn = conversationApi?.listConversations || listConversations;
+  const updateFn = conversationApi?.updateConversation || updateConversation;
+  const canArchiveNative = Boolean(
+    archiveImportedResolved &&
+      proj.archiveResolvedThreads !== false &&
+      (conversationApi?.updateConversation || isConversationApiAvailable(dataDir))
+  );
+
+  const nativeConvs = conversationApi?.listConversations
+    ? await listFn({
+        projectId: proj.antigravityProjectId,
+        includeArchived: Boolean(includeArchived),
+        pageSize: Math.min(100, Math.max(1, maxImport))
+      })
+    : await listAllProjectNativeConversations(proj.antigravityProjectId, {
+        includeArchived,
+        maxItems: Math.min(100, Math.max(1, maxImport))
+      });
 
   const existingThreads = listThreads(proj.defaultDir, { includeResolved: true });
   const existingConvIds = new Set(existingThreads.map((t) => t.conversationId).filter(Boolean));
@@ -180,8 +201,10 @@ export async function syncExistingProjectConversations(
   let skippedExisting = 0;
   let skippedCoordinator = 0;
   let skippedOtherProject = 0;
+  let archivedNativeCount = 0;
+  let archiveFailedCount = 0;
 
-  for (const conv of nativeConvs) {
+  for (const conv of nativeConvs || []) {
     const cid = conv?.id;
     if (!cid) continue;
     if (coordId && cid === coordId) {
@@ -220,6 +243,20 @@ export async function syncExistingProjectConversations(
       status = "resolved";
     }
 
+    // Issue #10: Keep Antigravity native sidebar in sync when overdue unarchived threads are imported as resolved
+    let nativeArchiveSynced = null;
+    if (status === "resolved" && !isArchived && canArchiveNative) {
+      try {
+        await updateFn(cid, { archived: true });
+        archivedNativeCount++;
+        nativeArchiveSynced = true;
+      } catch (archErr) {
+        archiveFailedCount++;
+        nativeArchiveSynced = false;
+        console.error(`[project-hub] archive imported overdue thread ${cid} failed:`, archErr.message);
+      }
+    }
+
     const summary = summarizeLine(
       digest.lastReplyText || conv.state?.summary || digest.firstUserText,
       "从原生项目收编的历史讨论串"
@@ -247,6 +284,7 @@ export async function syncExistingProjectConversations(
       conversationId: cid,
       title,
       status,
+      nativeArchiveSynced,
       model: digest.model || "inherit",
       updatedAt: updatedIso,
       turnCount: digest.turnCount,
@@ -300,12 +338,12 @@ export async function syncExistingProjectConversations(
 
   addActivityLog(proj.defaultDir, {
     eventType: "project_upgraded_sync",
-    summary: `Imported ${imported.length} native thread(s) (skipped ${skippedExisting} existing)`
+    summary: `Imported ${imported.length} native thread(s) (skipped ${skippedExisting} existing${archivedNativeCount > 0 ? `, archived ${archivedNativeCount} overdue` : ""})`
   });
 
   const digestForCoordinator = [
     `[Project Hub 旧项目升级完成] 项目「${proj.name}」已升级为协调者项目：`,
-    `- 新收编历史讨论串：${imported.length} 条（跳过已纳管 ${skippedExisting} 条）`,
+    `- 新收编历史讨论串：${imported.length} 条（跳过已纳管 ${skippedExisting} 条${archivedNativeCount > 0 ? `，同步归档超期旧对话 ${archivedNativeCount} 条` : ""}）`,
     `- 检测到本地文档：${detectedDocs.map((d) => d.name).join(", ") || "无"}`,
     legacyTopicPath ? `- 历史明细已写入专题记忆：\`memory/topics/legacy-history.md\`` : "",
     ``,
@@ -333,14 +371,167 @@ export async function syncExistingProjectConversations(
     projectKey: proj.key,
     projectName: proj.name,
     antigravityProjectId: proj.antigravityProjectId,
-    totalNativeCount: nativeConvs.length,
+    totalNativeCount: (nativeConvs || []).length,
     importedCount: imported.length,
     skippedExistingCount: skippedExisting,
     skippedCoordinatorCount: skippedCoordinator,
     skippedOtherProjectCount: skippedOtherProject,
+    archivedNativeCount,
+    archiveFailedCount,
     importedThreads: imported,
     detectedDocs: detectedDocs.map((d) => ({ name: d.name, path: d.path, bytes: d.bytes })),
     legacyTopicPath,
     coordinatorBootstrapPrompt: digestForCoordinator
+  };
+}
+
+export async function reconcileResolvedThreadArchives(
+  { projectKey, limit = 150, conversationApi = null },
+  globalDataDir
+) {
+  const dataDir = resolveGlobalDataDir(globalDataDir);
+  const proj = getProject(projectKey, dataDir);
+  if (!proj || proj.missing) {
+    throw new Error(`Project not found or missing on disk: ${projectKey}`);
+  }
+  if (proj.archiveResolvedThreads === false) {
+    return {
+      ok: false,
+      skippedReason: "auto_archive_disabled",
+      projectKey: proj.key,
+      totalResolved: 0,
+      archivedCount: 0,
+      alreadyArchivedCount: 0,
+      skippedRunningCount: 0,
+      missingCount: 0,
+      failedCount: 0,
+      failedIds: [],
+      message: "本项目已关闭「已解决讨论串自动归档」，请先开启后再执行对齐。"
+    };
+  }
+
+  const hasCustomApi = Boolean(conversationApi);
+  if (!hasCustomApi && !isConversationApiAvailable(dataDir)) {
+    throw new Error("Antigravity ConversationService 当前不可用，请确认守护进程正常运行后重试。");
+  }
+
+  const listFn = conversationApi?.listConversations || listConversations;
+  const getFn = conversationApi?.getConversation || getConversation;
+  const updateFn = conversationApi?.updateConversation || updateConversation;
+
+  const coordId = proj.coordinatorConversationId || null;
+  const resolvedThreads = listThreads(proj.defaultDir, { status: "resolved", includeResolved: true })
+    .filter((t) => t.conversationId && t.conversationId !== coordId)
+    .slice(0, Math.max(1, limit));
+
+  if (resolvedThreads.length === 0) {
+    return {
+      ok: true,
+      projectKey: proj.key,
+      totalResolved: 0,
+      archivedCount: 0,
+      alreadyArchivedCount: 0,
+      skippedRunningCount: 0,
+      missingCount: 0,
+      failedCount: 0,
+      failedIds: []
+    };
+  }
+
+  // Fast-path: when linked to a native antigravityProjectId, fetch all currently unarchived conversations in 1 RPC
+  let nativeUnarchivedMap = null;
+  let nativeListComplete = false;
+  if (proj.antigravityProjectId && proj.antigravityProjectId !== "outside-of-project") {
+    try {
+      const pageSize = 200;
+      const items = await listFn({
+        projectId: proj.antigravityProjectId,
+        includeArchived: false,
+        pageSize
+      });
+      if (Array.isArray(items)) {
+        nativeUnarchivedMap = new Map();
+        for (const c of items) {
+          if (c?.id) nativeUnarchivedMap.set(c.id, c);
+        }
+        nativeListComplete = items.length < pageSize;
+      }
+    } catch {
+      nativeUnarchivedMap = null;
+    }
+  }
+
+  let archivedCount = 0;
+  let alreadyArchivedCount = 0;
+  let skippedRunningCount = 0;
+  let missingCount = 0;
+  let failedCount = 0;
+  const failedIds = [];
+
+  for (const th of resolvedThreads) {
+    const cid = th.conversationId;
+    let conv = null;
+
+    if (nativeUnarchivedMap) {
+      if (nativeUnarchivedMap.has(cid)) {
+        conv = nativeUnarchivedMap.get(cid);
+      } else if (nativeListComplete) {
+        alreadyArchivedCount++;
+        continue;
+      }
+    }
+
+    if (!conv) {
+      try {
+        conv = await getFn(cid);
+      } catch (e) {
+        if (/HTTP 404|not_found/i.test(String(e?.message || ""))) {
+          missingCount++;
+          continue;
+        }
+        failedCount++;
+        failedIds.push(cid);
+        continue;
+      }
+    }
+
+    if (conv?.annotations?.archived) {
+      alreadyArchivedCount++;
+      continue;
+    }
+    if (conv?.state?.runState === "RUN_STATE_RUNNING") {
+      // Respect Issue #8 guardrail: restore still-running thread to working instead of archiving it
+      updateThreadRecord(proj.defaultDir, th.id, { status: "working", waitingReason: "" });
+      skippedRunningCount++;
+      continue;
+    }
+
+    try {
+      await updateFn(cid, { archived: true });
+      archivedCount++;
+    } catch (e) {
+      console.error(`[project-hub] reconcile archive ${cid} failed:`, e.message);
+      failedCount++;
+      failedIds.push(cid);
+    }
+  }
+
+  if (archivedCount > 0) {
+    addActivityLog(proj.defaultDir, {
+      eventType: "resolved_archives_reconciled",
+      summary: `Reconciled native archive for ${archivedCount} resolved thread(s)`
+    });
+  }
+
+  return {
+    ok: true,
+    projectKey: proj.key,
+    totalResolved: resolvedThreads.length,
+    archivedCount,
+    alreadyArchivedCount,
+    skippedRunningCount,
+    missingCount,
+    failedCount,
+    failedIds
   };
 }

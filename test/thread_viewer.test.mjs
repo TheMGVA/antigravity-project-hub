@@ -465,10 +465,11 @@ async function callMcp(name, args = {}) {
 try {
   await client.connect(transport);
 
-  // Verify 66 tools including thread viewer, Coordinator follow-up/read, usage, composer, native OS folder picker & UI prefs tools
+  // Verify 67 tools including thread viewer, Coordinator follow-up/read, usage, composer, native OS folder picker, archive reconcile & UI prefs tools
   const { tools } = await client.listTools();
   const names = new Set(tools.map((t) => t.name));
-  assert.equal(tools.length, 66, `Expected 66 MCP tools, got ${tools.length}`);
+  assert.equal(tools.length, 67, `Expected 67 MCP tools, got ${tools.length}`);
+  assert.ok(names.has("app_reconcile_resolved_archives"), "Missing app_reconcile_resolved_archives");
   assert.ok(names.has("hub_send_thread_message"), "Missing hub_send_thread_message");
   assert.ok(names.has("hub_thread_read"), "Missing hub_thread_read");
   assert.ok(names.has("app_get_thread_transcript"), "Missing app_get_thread_transcript");
@@ -533,8 +534,9 @@ try {
   assert.equal(coordReadRes.transcript.exists, true);
   console.log(`  Turn 1 verified in panel transcript & hub_thread_read (${turn1.transcript.items.length} items)`);
 
-  // Resolve thread (triggers auto-archive)
-  await callMcp("app_update_thread", { projectKey: projKey, threadId, status: "resolved" });
+  // Resolve thread (triggers auto-archive and surfaces archiveSynced=true)
+  const resolveRes = await callMcp("app_update_thread", { projectKey: projKey, threadId, status: "resolved" });
+  assert.equal(resolveRes?.archiveSynced, true, "Expected archiveSynced=true on live resolve");
   const convArchived = await getConversation(convId);
   assert.equal(Boolean(convArchived?.annotations?.archived), true, "Expected native conv to be archived on resolve");
 

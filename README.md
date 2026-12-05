@@ -80,7 +80,7 @@
 
 ```text
 Antigravity App
-├── Project Hub MCP App UI (dist/app.html) ──▶ MCP Server (dist/server.mjs, 66 tools)
+├── Project Hub MCP App UI (dist/app.html) ──▶ MCP Server (dist/server.mjs, 67 tools)
 │                                                    │
 │                                     (no-CSRF proxy via atomic file queue)
 │                                                    ▼
