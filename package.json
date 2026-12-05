@@ -1,6 +1,6 @@
 {
   "name": "antigravity-project-hub",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "type": "module",
   "description": "Claude-style Coordinator Project workspace plugin for Google Antigravity",

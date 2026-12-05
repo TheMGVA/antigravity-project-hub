@@ -4,7 +4,7 @@ import path from "node:path";
 import { listConversations } from "./conversation_client.mjs";
 import { createThreadRecord, listThreads, addActivityLog, updateThreadRecord } from "./db.mjs";
 import { writeMemory } from "./memory.mjs";
-import { getProject, registerThreadConversation } from "./registry.mjs";
+import { getProject, loadRegistry, registerThreadConversation } from "./registry.mjs";
 import { nowIso, resolveGlobalDataDir } from "./paths.mjs";
 
 const BRAIN_ROOT = path.join(os.homedir(), ".gemini", "antigravity", "brain");
@@ -171,6 +171,7 @@ export async function syncExistingProjectConversations(
   const existingThreads = listThreads(proj.defaultDir, { includeResolved: true });
   const existingConvIds = new Set(existingThreads.map((t) => t.conversationId).filter(Boolean));
   const coordId = proj.coordinatorConversationId || null;
+  const registry = loadRegistry(dataDir);
 
   const cutoffMs =
     archiveOlderThanDays > 0 ? Date.now() - archiveOlderThanDays * 86400000 : 0;
@@ -178,6 +179,7 @@ export async function syncExistingProjectConversations(
   const imported = [];
   let skippedExisting = 0;
   let skippedCoordinator = 0;
+  let skippedOtherProject = 0;
 
   for (const conv of nativeConvs) {
     const cid = conv?.id;
@@ -188,6 +190,15 @@ export async function syncExistingProjectConversations(
     }
     if (existingConvIds.has(cid)) {
       skippedExisting++;
+      continue;
+    }
+    const existingOwner = registry.conversationMap?.[cid];
+    if (
+      existingOwner?.projectKey &&
+      existingOwner.projectKey !== proj.key &&
+      registry.projects?.[existingOwner.projectKey]
+    ) {
+      skippedOtherProject++;
       continue;
     }
 
@@ -326,6 +337,7 @@ export async function syncExistingProjectConversations(
     importedCount: imported.length,
     skippedExistingCount: skippedExisting,
     skippedCoordinatorCount: skippedCoordinator,
+    skippedOtherProjectCount: skippedOtherProject,
     importedThreads: imported,
     detectedDocs: detectedDocs.map((d) => ({ name: d.name, path: d.path, bytes: d.bytes })),
     legacyTopicPath,

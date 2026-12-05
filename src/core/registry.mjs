@@ -11,7 +11,7 @@ import {
   writeFileAtomic,
   writeJsonAtomic
 } from "./paths.mjs";
-import { initProjectDb } from "./db.mjs";
+import { getThreadByConversationId, initProjectDb } from "./db.mjs";
 
 export function getRegistryPath(globalDataDir) {
   const dir = resolveGlobalDataDir(globalDataDir);
@@ -54,6 +54,96 @@ export function writeProjectConfig(defaultDir, config) {
   return config;
 }
 
+export function findBindingConflicts(
+  {
+    projectKey = null,
+    defaultDir = null,
+    antigravityProjectId = null,
+    coordinatorConversationId = null
+  } = {},
+  globalDataDir
+) {
+  const registry = loadRegistry(globalDataDir);
+  const normDir = defaultDir ? normalizePathWin(defaultDir) : null;
+  const selfKey =
+    projectKey ||
+    (normDir
+      ? Object.values(registry.projects || {}).find(
+          (p) => p?.defaultDir && normalizePathWin(p.defaultDir) === normDir
+        )?.key || null
+      : null);
+
+  const conflicts = [];
+  const normNativeId =
+    antigravityProjectId && antigravityProjectId !== "outside-of-project"
+      ? String(antigravityProjectId).trim()
+      : null;
+  const normCoordId = coordinatorConversationId ? String(coordinatorConversationId).trim() : null;
+
+  for (const other of Object.values(registry.projects || {})) {
+    if (!other) continue;
+    if (selfKey && other.key === selfKey) continue;
+    if (normDir && other.defaultDir && normalizePathWin(other.defaultDir) === normDir) continue;
+
+    if (normNativeId && other.antigravityProjectId === normNativeId) {
+      conflicts.push({
+        field: "antigravityProjectId",
+        value: normNativeId,
+        ownerKey: other.key,
+        ownerName: other.name,
+        ownerDir: other.defaultDir,
+        message: `原生项目 ID 已被已有项目「${other.name}」(${other.key}) 占用`
+      });
+    }
+    if (normCoordId && other.coordinatorConversationId === normCoordId) {
+      conflicts.push({
+        field: "coordinatorConversationId",
+        value: normCoordId,
+        ownerKey: other.key,
+        ownerName: other.name,
+        ownerDir: other.defaultDir,
+        message: `协调者会话已被已有项目「${other.name}」(${other.key}) 占用`
+      });
+    }
+  }
+
+  if (normCoordId) {
+    const mapped = registry.conversationMap?.[normCoordId];
+    if (mapped?.projectKey && mapped.projectKey !== selfKey) {
+      const owner = registry.projects?.[mapped.projectKey];
+      if (
+        owner &&
+        !conflicts.some(
+          (c) =>
+            (c.field === "coordinatorConversationId" || c.field === "conversationId") &&
+            c.ownerKey === owner.key
+        )
+      ) {
+        conflicts.push({
+          field: "conversationId",
+          value: normCoordId,
+          ownerKey: owner.key,
+          ownerName: owner.name,
+          ownerDir: owner.defaultDir,
+          role: mapped.role || "thread",
+          message: `会话 ${normCoordId.slice(0, 8)} 已归属项目「${owner.name}」(${owner.key}, ${mapped.role || "thread"})`
+        });
+      }
+    }
+  }
+
+  return { ok: conflicts.length === 0, conflicts };
+}
+
+function assertNoBindingConflicts(params, globalDataDir) {
+  const check = findBindingConflicts(params, globalDataDir);
+  if (!check.ok) {
+    throw new Error(
+      `跨项目绑定冲突，已拦截：${check.conflicts.map((c) => c.message).join("；")}。请勿将已有项目的原生项目 ID 或协调者对话复用给不同目录的新项目。`
+    );
+  }
+}
+
 export function initProject({
   name,
   defaultDir,
@@ -68,6 +158,43 @@ export function initProject({
 }, globalDataDir) {
   if (!defaultDir) throw new Error("defaultDir is required");
   const resolvedDir = path.resolve(defaultDir);
+  const registry = loadRegistry(globalDataDir);
+  const normDir = normalizePathWin(resolvedDir);
+
+  // Reuse existing key if this directory is already registered
+  let existingKey = Object.values(registry.projects).find(
+    (proj) => proj?.defaultDir && normalizePathWin(proj.defaultDir) === normDir
+  )?.key;
+
+  if (!existingKey && key && registry.projects[key]) {
+    const holder = registry.projects[key];
+    if (!holder.defaultDir || normalizePathWin(holder.defaultDir) !== normDir) {
+      throw new Error(
+        `项目 Key「${key}」已被已有项目「${holder.name}」(${holder.defaultDir}) 占用，请更换项目 Key`
+      );
+    }
+    existingKey = key;
+  }
+
+  let projectKey = existingKey || key || slugifyKey(name || path.basename(resolvedDir));
+  if (!existingKey && !key && registry.projects[projectKey]) {
+    const baseKey = projectKey;
+    let suffix = 2;
+    while (registry.projects[`${baseKey}-${suffix}`]) suffix++;
+    projectKey = `${baseKey}-${suffix}`;
+  }
+
+  // Enforce strict cross-project uniqueness BEFORE creating .project-hub/ or mutating registry
+  assertNoBindingConflicts(
+    {
+      projectKey,
+      defaultDir: resolvedDir,
+      antigravityProjectId,
+      coordinatorConversationId
+    },
+    globalDataDir
+  );
+
   ensureDir(resolvedDir);
 
   const paths = getProjectHubPaths(resolvedDir);
@@ -79,18 +206,27 @@ export function initProject({
   ensureDir(paths.uploadsDir);
   ensureDir(paths.dashboardsDir);
 
-  const registry = loadRegistry(globalDataDir);
-  const normDir = normalizePathWin(resolvedDir);
-
-  // Reuse existing key if this directory is already registered
-  let existingKey = Object.values(registry.projects).find(
-    (proj) => normalizePathWin(proj.defaultDir) === normDir
-  )?.key;
-
-  const projectKey = existingKey || key || slugifyKey(name || path.basename(resolvedDir));
   const now = nowIso();
 
   const existingCfg = readJsonSafe(paths.projectJson, null);
+  // If an existing on-disk project.json carried stale/polluted IDs now owned by another active project, strip them cleanly
+  let safeExistingNativeId = existingCfg?.antigravityProjectId ?? null;
+  if (safeExistingNativeId) {
+    const chk = findBindingConflicts(
+      { projectKey, defaultDir: resolvedDir, antigravityProjectId: safeExistingNativeId },
+      globalDataDir
+    );
+    if (!chk.ok) safeExistingNativeId = null;
+  }
+  let safeExistingCoordId = existingCfg?.coordinatorConversationId ?? null;
+  if (safeExistingCoordId) {
+    const chk = findBindingConflicts(
+      { projectKey, defaultDir: resolvedDir, coordinatorConversationId: safeExistingCoordId },
+      globalDataDir
+    );
+    if (!chk.ok) safeExistingCoordId = null;
+  }
+
   const normalizedLinked = [
     { path: resolvedDir, label: path.basename(resolvedDir), isDefault: true },
     ...linkedDirs
@@ -108,8 +244,8 @@ export function initProject({
         key: projectKey,
         name: name || existingCfg.name,
         description: description !== "" ? description : existingCfg.description || "",
-        antigravityProjectId: antigravityProjectId ?? existingCfg.antigravityProjectId ?? null,
-        coordinatorConversationId: coordinatorConversationId ?? existingCfg.coordinatorConversationId ?? null,
+        antigravityProjectId: antigravityProjectId ?? safeExistingNativeId,
+        coordinatorConversationId: coordinatorConversationId ?? safeExistingCoordId,
         updatedAt: now
       }
     : {
@@ -214,13 +350,63 @@ export function unregisterProject(projectKey, globalDataDir) {
     throw new Error(`Project not found: ${projectKey}`);
   }
   delete registry.projects[projectKey];
+
+  // Self-healing cleanup: before deleting conversationMap entries tagged with removed projectKey,
+  // check if any surviving project still genuinely owns that conversation (e.g., repairing legacy cross-binding).
+  const survivingProjects = Object.values(registry.projects || {}).map((entry) => {
+    const cfg = entry?.defaultDir ? readProjectConfig(entry.defaultDir) : null;
+    const dbExists = Boolean(entry?.defaultDir && fs.existsSync(getProjectHubPaths(entry.defaultDir).stateDb));
+    return {
+      key: entry.key,
+      name: cfg?.name || entry.name,
+      defaultDir: entry.defaultDir,
+      coordinatorConversationId: cfg?.coordinatorConversationId || entry.coordinatorConversationId || null,
+      dbExists
+    };
+  });
+
+  let repairedMappings = 0;
   for (const [cid, meta] of Object.entries(registry.conversationMap || {})) {
-    if (meta?.projectKey === projectKey) {
+    if (meta?.projectKey !== projectKey) continue;
+
+    let restored = false;
+    const coordOwner = survivingProjects.find((p) => p.coordinatorConversationId === cid);
+    if (coordOwner) {
+      registry.conversationMap[cid] = {
+        projectKey: coordOwner.key,
+        role: "coordinator",
+        title: coordOwner.name,
+        registeredAt: nowIso()
+      };
+      repairedMappings++;
+      restored = true;
+    } else {
+      for (const other of survivingProjects) {
+        if (!other.dbExists) continue;
+        try {
+          const th = getThreadByConversationId(other.defaultDir, cid);
+          if (th) {
+            registry.conversationMap[cid] = {
+              projectKey: other.key,
+              role: "thread",
+              threadId: th.id,
+              title: th.title || other.name,
+              registeredAt: nowIso()
+            };
+            repairedMappings++;
+            restored = true;
+            break;
+          }
+        } catch {}
+      }
+    }
+
+    if (!restored) {
       delete registry.conversationMap[cid];
     }
   }
   saveRegistry(registry, globalDataDir);
-  return { ok: true, removedKey: projectKey };
+  return { ok: true, removedKey: projectKey, repairedMappings };
 }
 
 export function findProjectByDir(dirPath, globalDataDir) {
@@ -252,13 +438,39 @@ export function findProjectByConversation(conversationId, globalDataDir) {
   return { project, mapping };
 }
 
-export function bindCoordinator(projectKey, coordinatorConversationId, antigravityProjectId = null, globalDataDir) {
+export function bindCoordinator(
+  projectKey,
+  coordinatorConversationId,
+  antigravityProjectId = null,
+  globalDataDir,
+  { force = false } = {}
+) {
   const registry = loadRegistry(globalDataDir);
   const entry = registry.projects[projectKey];
   if (!entry) throw new Error(`Unknown project: ${projectKey}`);
 
   const cfg = readProjectConfig(entry.defaultDir);
   if (!cfg) throw new Error(`Project config missing at ${entry.defaultDir}`);
+
+  if (!force) {
+    assertNoBindingConflicts(
+      {
+        projectKey,
+        defaultDir: entry.defaultDir,
+        antigravityProjectId: antigravityProjectId || null,
+        coordinatorConversationId
+      },
+      globalDataDir
+    );
+  }
+
+  const prevCoordId = cfg.coordinatorConversationId || entry.coordinatorConversationId;
+  if (prevCoordId && prevCoordId !== coordinatorConversationId) {
+    const prevMap = registry.conversationMap?.[prevCoordId];
+    if (prevMap?.projectKey === projectKey && prevMap?.role === "coordinator") {
+      delete registry.conversationMap[prevCoordId];
+    }
+  }
 
   cfg.coordinatorConversationId = coordinatorConversationId;
   if (antigravityProjectId) cfg.antigravityProjectId = antigravityProjectId;
@@ -281,6 +493,15 @@ export function bindCoordinator(projectKey, coordinatorConversationId, antigravi
 
 export function registerThreadConversation(projectKey, threadId, conversationId, title, globalDataDir) {
   const registry = loadRegistry(globalDataDir);
+  const existing = registry.conversationMap?.[conversationId];
+  if (existing?.projectKey && existing.projectKey !== projectKey) {
+    const owner = registry.projects?.[existing.projectKey];
+    if (owner) {
+      throw new Error(
+        `跨项目会话冲突：对话 ${conversationId} 已归属项目「${owner.name}」(${owner.key}, ${existing.role || "thread"})，禁止覆盖至「${projectKey}」。`
+      );
+    }
+  }
   registry.conversationMap[conversationId] = {
     projectKey,
     role: "thread",
@@ -298,6 +519,19 @@ export function updateProjectSettings(projectKey, patch, globalDataDir) {
   const cfg = readProjectConfig(entry.defaultDir);
   if (!cfg) throw new Error(`Project config missing at ${entry.defaultDir}`);
 
+  if (patch.antigravityProjectId || patch.coordinatorConversationId) {
+    assertNoBindingConflicts(
+      {
+        projectKey,
+        defaultDir: entry.defaultDir,
+        antigravityProjectId: patch.antigravityProjectId || null,
+        coordinatorConversationId: patch.coordinatorConversationId || null
+      },
+      globalDataDir
+    );
+  }
+
+  const prevCoordId = cfg.coordinatorConversationId || entry.coordinatorConversationId;
   const allowed = [
     "name",
     "description",
@@ -331,6 +565,24 @@ export function updateProjectSettings(projectKey, patch, globalDataDir) {
   entry.antigravityProjectId = cfg.antigravityProjectId;
   entry.coordinatorConversationId = cfg.coordinatorConversationId;
   entry.updatedAt = nowIso();
+
+  if (patch.coordinatorConversationId !== undefined) {
+    if (prevCoordId && prevCoordId !== cfg.coordinatorConversationId) {
+      const prevMap = registry.conversationMap?.[prevCoordId];
+      if (prevMap?.projectKey === projectKey && prevMap?.role === "coordinator") {
+        delete registry.conversationMap[prevCoordId];
+      }
+    }
+    if (cfg.coordinatorConversationId) {
+      registry.conversationMap[cfg.coordinatorConversationId] = {
+        projectKey,
+        role: "coordinator",
+        title: cfg.name,
+        registeredAt: nowIso()
+      };
+    }
+  }
+
   saveRegistry(registry, globalDataDir);
   return cfg;
 }

@@ -28475,6 +28475,57 @@ function writeProjectConfig(defaultDir, config2) {
   let p = getProjectHubPaths(defaultDir);
   return config2.updatedAt = nowIso(), writeJsonAtomic(p.projectJson, config2), config2;
 }
+function findBindingConflicts({
+  projectKey = null,
+  defaultDir = null,
+  antigravityProjectId = null,
+  coordinatorConversationId = null
+} = {}, globalDataDir2) {
+  let registry2 = loadRegistry(globalDataDir2), normDir = defaultDir ? normalizePathWin(defaultDir) : null, selfKey = projectKey || normDir && Object.values(registry2.projects || {}).find(
+    (p) => p?.defaultDir && normalizePathWin(p.defaultDir) === normDir
+  )?.key || null, conflicts = [], normNativeId = antigravityProjectId && antigravityProjectId !== "outside-of-project" ? String(antigravityProjectId).trim() : null, normCoordId = coordinatorConversationId ? String(coordinatorConversationId).trim() : null;
+  for (let other of Object.values(registry2.projects || {}))
+    other && (selfKey && other.key === selfKey || normDir && other.defaultDir && normalizePathWin(other.defaultDir) === normDir || (normNativeId && other.antigravityProjectId === normNativeId && conflicts.push({
+      field: "antigravityProjectId",
+      value: normNativeId,
+      ownerKey: other.key,
+      ownerName: other.name,
+      ownerDir: other.defaultDir,
+      message: `\u539F\u751F\u9879\u76EE ID \u5DF2\u88AB\u5DF2\u6709\u9879\u76EE\u300C${other.name}\u300D(${other.key}) \u5360\u7528`
+    }), normCoordId && other.coordinatorConversationId === normCoordId && conflicts.push({
+      field: "coordinatorConversationId",
+      value: normCoordId,
+      ownerKey: other.key,
+      ownerName: other.name,
+      ownerDir: other.defaultDir,
+      message: `\u534F\u8C03\u8005\u4F1A\u8BDD\u5DF2\u88AB\u5DF2\u6709\u9879\u76EE\u300C${other.name}\u300D(${other.key}) \u5360\u7528`
+    })));
+  if (normCoordId) {
+    let mapped = registry2.conversationMap?.[normCoordId];
+    if (mapped?.projectKey && mapped.projectKey !== selfKey) {
+      let owner = registry2.projects?.[mapped.projectKey];
+      owner && !conflicts.some(
+        (c) => (c.field === "coordinatorConversationId" || c.field === "conversationId") && c.ownerKey === owner.key
+      ) && conflicts.push({
+        field: "conversationId",
+        value: normCoordId,
+        ownerKey: owner.key,
+        ownerName: owner.name,
+        ownerDir: owner.defaultDir,
+        role: mapped.role || "thread",
+        message: `\u4F1A\u8BDD ${normCoordId.slice(0, 8)} \u5DF2\u5F52\u5C5E\u9879\u76EE\u300C${owner.name}\u300D(${owner.key}, ${mapped.role || "thread"})`
+      });
+    }
+  }
+  return { ok: conflicts.length === 0, conflicts };
+}
+function assertNoBindingConflicts(params, globalDataDir2) {
+  let check2 = findBindingConflicts(params, globalDataDir2);
+  if (!check2.ok)
+    throw new Error(
+      `\u8DE8\u9879\u76EE\u7ED1\u5B9A\u51B2\u7A81\uFF0C\u5DF2\u62E6\u622A\uFF1A${check2.conflicts.map((c) => c.message).join("\uFF1B")}\u3002\u8BF7\u52FF\u5C06\u5DF2\u6709\u9879\u76EE\u7684\u539F\u751F\u9879\u76EE ID \u6216\u534F\u8C03\u8005\u5BF9\u8BDD\u590D\u7528\u7ED9\u4E0D\u540C\u76EE\u5F55\u7684\u65B0\u9879\u76EE\u3002`
+    );
+}
 function initProject({
   name,
   defaultDir,
@@ -28488,13 +28539,45 @@ function initProject({
   models = {}
 }, globalDataDir2) {
   if (!defaultDir) throw new Error("defaultDir is required");
-  let resolvedDir = path2.resolve(defaultDir);
-  ensureDir(resolvedDir);
+  let resolvedDir = path2.resolve(defaultDir), registry2 = loadRegistry(globalDataDir2), normDir = normalizePathWin(resolvedDir), existingKey = Object.values(registry2.projects).find(
+    (proj) => proj?.defaultDir && normalizePathWin(proj.defaultDir) === normDir
+  )?.key;
+  if (!existingKey && key && registry2.projects[key]) {
+    let holder = registry2.projects[key];
+    if (!holder.defaultDir || normalizePathWin(holder.defaultDir) !== normDir)
+      throw new Error(
+        `\u9879\u76EE Key\u300C${key}\u300D\u5DF2\u88AB\u5DF2\u6709\u9879\u76EE\u300C${holder.name}\u300D(${holder.defaultDir}) \u5360\u7528\uFF0C\u8BF7\u66F4\u6362\u9879\u76EE Key`
+      );
+    existingKey = key;
+  }
+  let projectKey = existingKey || key || slugifyKey(name || path2.basename(resolvedDir));
+  if (!existingKey && !key && registry2.projects[projectKey]) {
+    let baseKey = projectKey, suffix = 2;
+    for (; registry2.projects[`${baseKey}-${suffix}`]; ) suffix++;
+    projectKey = `${baseKey}-${suffix}`;
+  }
+  assertNoBindingConflicts(
+    {
+      projectKey,
+      defaultDir: resolvedDir,
+      antigravityProjectId,
+      coordinatorConversationId
+    },
+    globalDataDir2
+  ), ensureDir(resolvedDir);
   let paths = getProjectHubPaths(resolvedDir);
   ensureDir(paths.hubDir), ensureDir(paths.memoryDir), ensureDir(paths.memoryTopicsDir), ensureDir(paths.libraryDir), ensureDir(paths.artifactsDir), ensureDir(paths.uploadsDir), ensureDir(paths.dashboardsDir);
-  let registry2 = loadRegistry(globalDataDir2), normDir = normalizePathWin(resolvedDir), projectKey = Object.values(registry2.projects).find(
-    (proj) => normalizePathWin(proj.defaultDir) === normDir
-  )?.key || key || slugifyKey(name || path2.basename(resolvedDir)), now = nowIso(), existingCfg = readJsonSafe(paths.projectJson, null), normalizedLinked = [
+  let now = nowIso(), existingCfg = readJsonSafe(paths.projectJson, null), safeExistingNativeId = existingCfg?.antigravityProjectId ?? null;
+  safeExistingNativeId && (findBindingConflicts(
+    { projectKey, defaultDir: resolvedDir, antigravityProjectId: safeExistingNativeId },
+    globalDataDir2
+  ).ok || (safeExistingNativeId = null));
+  let safeExistingCoordId = existingCfg?.coordinatorConversationId ?? null;
+  safeExistingCoordId && (findBindingConflicts(
+    { projectKey, defaultDir: resolvedDir, coordinatorConversationId: safeExistingCoordId },
+    globalDataDir2
+  ).ok || (safeExistingCoordId = null));
+  let normalizedLinked = [
     { path: resolvedDir, label: path2.basename(resolvedDir), isDefault: !0 },
     ...linkedDirs.filter((d) => d && normalizePathWin(typeof d == "string" ? d : d.path) !== normDir).map(
       (d) => typeof d == "string" ? { path: path2.resolve(d), label: path2.basename(d), isDefault: !1 } : { path: path2.resolve(d.path), label: d.label || path2.basename(d.path), isDefault: !1 }
@@ -28504,8 +28587,8 @@ function initProject({
     key: projectKey,
     name: name || existingCfg.name,
     description: description !== "" ? description : existingCfg.description || "",
-    antigravityProjectId: antigravityProjectId ?? existingCfg.antigravityProjectId ?? null,
-    coordinatorConversationId: coordinatorConversationId ?? existingCfg.coordinatorConversationId ?? null,
+    antigravityProjectId: antigravityProjectId ?? safeExistingNativeId,
+    coordinatorConversationId: coordinatorConversationId ?? safeExistingCoordId,
     updatedAt: now
   } : {
     key: projectKey,
@@ -28592,9 +28675,46 @@ function unregisterProject(projectKey, globalDataDir2) {
   if (!!!registry2.projects[projectKey])
     throw new Error(`Project not found: ${projectKey}`);
   delete registry2.projects[projectKey];
-  for (let [cid, meta3] of Object.entries(registry2.conversationMap || {}))
-    meta3?.projectKey === projectKey && delete registry2.conversationMap[cid];
-  return saveRegistry(registry2, globalDataDir2), { ok: !0, removedKey: projectKey };
+  let survivingProjects = Object.values(registry2.projects || {}).map((entry) => {
+    let cfg = entry?.defaultDir ? readProjectConfig(entry.defaultDir) : null, dbExists = !!(entry?.defaultDir && fs3.existsSync(getProjectHubPaths(entry.defaultDir).stateDb));
+    return {
+      key: entry.key,
+      name: cfg?.name || entry.name,
+      defaultDir: entry.defaultDir,
+      coordinatorConversationId: cfg?.coordinatorConversationId || entry.coordinatorConversationId || null,
+      dbExists
+    };
+  }), repairedMappings = 0;
+  for (let [cid, meta3] of Object.entries(registry2.conversationMap || {})) {
+    if (meta3?.projectKey !== projectKey) continue;
+    let restored = !1, coordOwner = survivingProjects.find((p) => p.coordinatorConversationId === cid);
+    if (coordOwner)
+      registry2.conversationMap[cid] = {
+        projectKey: coordOwner.key,
+        role: "coordinator",
+        title: coordOwner.name,
+        registeredAt: nowIso()
+      }, repairedMappings++, restored = !0;
+    else
+      for (let other of survivingProjects)
+        if (other.dbExists)
+          try {
+            let th = getThreadByConversationId(other.defaultDir, cid);
+            if (th) {
+              registry2.conversationMap[cid] = {
+                projectKey: other.key,
+                role: "thread",
+                threadId: th.id,
+                title: th.title || other.name,
+                registeredAt: nowIso()
+              }, repairedMappings++, restored = !0;
+              break;
+            }
+          } catch {
+          }
+    restored || delete registry2.conversationMap[cid];
+  }
+  return saveRegistry(registry2, globalDataDir2), { ok: !0, removedKey: projectKey, repairedMappings };
 }
 function findProjectByDir(dirPath, globalDataDir2) {
   if (!dirPath) return null;
@@ -28618,11 +28738,25 @@ function findProjectByConversation(conversationId, globalDataDir2) {
   let project = getProject(mapping.projectKey, globalDataDir2);
   return !project || project.missing ? null : { project, mapping };
 }
-function bindCoordinator(projectKey, coordinatorConversationId, antigravityProjectId = null, globalDataDir2) {
+function bindCoordinator(projectKey, coordinatorConversationId, antigravityProjectId = null, globalDataDir2, { force = !1 } = {}) {
   let registry2 = loadRegistry(globalDataDir2), entry = registry2.projects[projectKey];
   if (!entry) throw new Error(`Unknown project: ${projectKey}`);
   let cfg = readProjectConfig(entry.defaultDir);
   if (!cfg) throw new Error(`Project config missing at ${entry.defaultDir}`);
+  force || assertNoBindingConflicts(
+    {
+      projectKey,
+      defaultDir: entry.defaultDir,
+      antigravityProjectId: antigravityProjectId || null,
+      coordinatorConversationId
+    },
+    globalDataDir2
+  );
+  let prevCoordId = cfg.coordinatorConversationId || entry.coordinatorConversationId;
+  if (prevCoordId && prevCoordId !== coordinatorConversationId) {
+    let prevMap = registry2.conversationMap?.[prevCoordId];
+    prevMap?.projectKey === projectKey && prevMap?.role === "coordinator" && delete registry2.conversationMap[prevCoordId];
+  }
   return cfg.coordinatorConversationId = coordinatorConversationId, antigravityProjectId && (cfg.antigravityProjectId = antigravityProjectId), writeProjectConfig(entry.defaultDir, cfg), entry.coordinatorConversationId = coordinatorConversationId, antigravityProjectId && (entry.antigravityProjectId = antigravityProjectId), entry.updatedAt = nowIso(), registry2.conversationMap[coordinatorConversationId] = {
     projectKey,
     role: "coordinator",
@@ -28631,7 +28765,14 @@ function bindCoordinator(projectKey, coordinatorConversationId, antigravityProje
   }, saveRegistry(registry2, globalDataDir2), cfg;
 }
 function registerThreadConversation(projectKey, threadId, conversationId, title, globalDataDir2) {
-  let registry2 = loadRegistry(globalDataDir2);
+  let registry2 = loadRegistry(globalDataDir2), existing = registry2.conversationMap?.[conversationId];
+  if (existing?.projectKey && existing.projectKey !== projectKey) {
+    let owner = registry2.projects?.[existing.projectKey];
+    if (owner)
+      throw new Error(
+        `\u8DE8\u9879\u76EE\u4F1A\u8BDD\u51B2\u7A81\uFF1A\u5BF9\u8BDD ${conversationId} \u5DF2\u5F52\u5C5E\u9879\u76EE\u300C${owner.name}\u300D(${owner.key}, ${existing.role || "thread"})\uFF0C\u7981\u6B62\u8986\u76D6\u81F3\u300C${projectKey}\u300D\u3002`
+      );
+  }
   registry2.conversationMap[conversationId] = {
     projectKey,
     role: "thread",
@@ -28645,7 +28786,16 @@ function updateProjectSettings(projectKey, patch, globalDataDir2) {
   if (!entry) throw new Error(`Unknown project: ${projectKey}`);
   let cfg = readProjectConfig(entry.defaultDir);
   if (!cfg) throw new Error(`Project config missing at ${entry.defaultDir}`);
-  let allowed = [
+  (patch.antigravityProjectId || patch.coordinatorConversationId) && assertNoBindingConflicts(
+    {
+      projectKey,
+      defaultDir: entry.defaultDir,
+      antigravityProjectId: patch.antigravityProjectId || null,
+      coordinatorConversationId: patch.coordinatorConversationId || null
+    },
+    globalDataDir2
+  );
+  let prevCoordId = cfg.coordinatorConversationId || entry.coordinatorConversationId, allowed = [
     "name",
     "description",
     "icon",
@@ -28662,7 +28812,19 @@ function updateProjectSettings(projectKey, patch, globalDataDir2) {
   ];
   for (let k of allowed)
     patch[k] !== void 0 && (k === "models" || k === "memoryConfig" || k === "notifications" ? cfg[k] = { ...cfg[k] || {}, ...patch[k] } : cfg[k] = patch[k]);
-  return writeProjectConfig(entry.defaultDir, cfg), entry.name = cfg.name, entry.icon = cfg.icon, entry.color = cfg.color, entry.paused = !!cfg.paused, entry.antigravityProjectId = cfg.antigravityProjectId, entry.coordinatorConversationId = cfg.coordinatorConversationId, entry.updatedAt = nowIso(), saveRegistry(registry2, globalDataDir2), cfg;
+  if (writeProjectConfig(entry.defaultDir, cfg), entry.name = cfg.name, entry.icon = cfg.icon, entry.color = cfg.color, entry.paused = !!cfg.paused, entry.antigravityProjectId = cfg.antigravityProjectId, entry.coordinatorConversationId = cfg.coordinatorConversationId, entry.updatedAt = nowIso(), patch.coordinatorConversationId !== void 0) {
+    if (prevCoordId && prevCoordId !== cfg.coordinatorConversationId) {
+      let prevMap = registry2.conversationMap?.[prevCoordId];
+      prevMap?.projectKey === projectKey && prevMap?.role === "coordinator" && delete registry2.conversationMap[prevCoordId];
+    }
+    cfg.coordinatorConversationId && (registry2.conversationMap[cfg.coordinatorConversationId] = {
+      projectKey,
+      role: "coordinator",
+      title: cfg.name,
+      registeredAt: nowIso()
+    });
+  }
+  return saveRegistry(registry2, globalDataDir2), cfg;
 }
 
 // src/core/memory.mjs
@@ -29338,7 +29500,7 @@ async function syncExistingProjectConversations({
   let nativeConvs = await listAllProjectNativeConversations(proj.antigravityProjectId, {
     includeArchived,
     maxItems: Math.min(100, Math.max(1, maxImport))
-  }), existingThreads = listThreads(proj.defaultDir, { includeResolved: !0 }), existingConvIds = new Set(existingThreads.map((t) => t.conversationId).filter(Boolean)), coordId = proj.coordinatorConversationId || null, cutoffMs = archiveOlderThanDays > 0 ? Date.now() - archiveOlderThanDays * 864e5 : 0, imported = [], skippedExisting = 0, skippedCoordinator = 0;
+  }), existingThreads = listThreads(proj.defaultDir, { includeResolved: !0 }), existingConvIds = new Set(existingThreads.map((t) => t.conversationId).filter(Boolean)), coordId = proj.coordinatorConversationId || null, registry2 = loadRegistry(dataDir), cutoffMs = archiveOlderThanDays > 0 ? Date.now() - archiveOlderThanDays * 864e5 : 0, imported = [], skippedExisting = 0, skippedCoordinator = 0, skippedOtherProject = 0;
   for (let conv of nativeConvs) {
     let cid = conv?.id;
     if (!cid) continue;
@@ -29348,6 +29510,11 @@ async function syncExistingProjectConversations({
     }
     if (existingConvIds.has(cid)) {
       skippedExisting++;
+      continue;
+    }
+    let existingOwner = registry2.conversationMap?.[cid];
+    if (existingOwner?.projectKey && existingOwner.projectKey !== proj.key && registry2.projects?.[existingOwner.projectKey]) {
+      skippedOtherProject++;
       continue;
     }
     let title = (conv.annotations?.title || "").trim() || (conv.state?.summary || "").trim().slice(0, 64) || `\u5386\u53F2\u5BF9\u8BDD ${cid.slice(0, 8)}`, digest = extractTranscriptDigest(cid), updatedIso = conv.state?.updateTime || conv.metadata?.createTime || nowIso(), updatedMs = new Date(updatedIso).getTime() || Date.now(), runState = conv.state?.runState || "RUN_STATE_IDLE", isArchived = !!conv.annotations?.archived, status = "idle";
@@ -29440,6 +29607,7 @@ async function syncExistingProjectConversations({
     importedCount: imported.length,
     skippedExistingCount: skippedExisting,
     skippedCoordinatorCount: skippedCoordinator,
+    skippedOtherProjectCount: skippedOtherProject,
     importedThreads: imported,
     detectedDocs: detectedDocs.map((d) => ({ name: d.name, path: d.path, bytes: d.bytes })),
     legacyTopicPath,
@@ -31412,7 +31580,7 @@ function saveUiPrefs(patch = {}) {
 }
 var APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.4.1"
+  version: "1.4.2"
 });
 function okJson(summaryText, structured) {
   return {
@@ -31439,6 +31607,16 @@ function errText(message) {
     content: [{ type: "text", text: `Error: ${message}` }]
   };
 }
+function isDirMatchingSession(targetDir, sessLike) {
+  if (!targetDir || !sessLike) return !1;
+  let normTarget = normalizePathWin(targetDir);
+  return [
+    sessLike.defaultDir,
+    ...Array.isArray(sessLike.linkedDirs) ? sessLike.linkedDirs : [],
+    ...Array.isArray(sessLike.workspacePaths) ? sessLike.workspacePaths : [],
+    sessLike.cwd
+  ].filter(Boolean).map((d) => normalizePathWin(d)).includes(normTarget);
+}
 async function detectCurrentNativeSession() {
   let sess = readJsonSafe(path13.join(globalDataDir, "last-active-session.json"), null);
   if (!sess?.conversationId) return null;
@@ -31449,7 +31627,7 @@ async function detectCurrentNativeSession() {
       pid && pid !== "outside-of-project" && (antigravityProjectId = pid), convTitle = conv?.annotations?.title || conv?.state?.summary || "";
     } catch {
     }
-  let workspaces = Array.isArray(sess.workspacePaths) ? sess.workspacePaths.filter(Boolean) : [], defaultDir = workspaces[0] || sess.cwd || "", linkedDirs = workspaces.slice(1);
+  let workspaces = Array.isArray(sess.workspacePaths) ? sess.workspacePaths.filter(Boolean) : [], defaultDir = workspaces[0] || sess.cwd || "", linkedDirs = workspaces.slice(1), allProjects = listProjects(globalDataDir).filter((p) => !p.missing), normDefault = defaultDir ? normalizePathWin(defaultDir) : "", dirOwner = normDefault && allProjects.find((p) => p.defaultDir && normalizePathWin(p.defaultDir) === normDefault) || null, nativeOwner = antigravityProjectId && allProjects.find((p) => p.antigravityProjectId === antigravityProjectId) || null, convOwner = findProjectByConversation(sess.conversationId, globalDataDir)?.project || null, existingOwner = dirOwner || nativeOwner || convOwner || null;
   return {
     conversationId: sess.conversationId,
     antigravityProjectId,
@@ -31457,7 +31635,13 @@ async function detectCurrentNativeSession() {
     defaultDir,
     linkedDirs,
     suggestedName: defaultDir ? path13.basename(defaultDir) : convTitle || "\u65B0\u534F\u8C03\u8005\u9879\u76EE",
-    updatedAt: sess.updatedAt
+    updatedAt: sess.updatedAt,
+    alreadyRegisteredProject: existingOwner ? {
+      key: existingOwner.key,
+      name: existingOwner.name,
+      defaultDir: existingOwner.defaultDir
+    } : null,
+    isCurrentDirRegistered: !!dirOwner
   };
 }
 async function syncNativeArchiveOnStatusChange(proj, thread, newStatus) {
@@ -31591,7 +31775,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }
   return {
-    version: "1.4.1",
+    version: "1.4.2",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -31863,13 +32047,13 @@ server.registerTool(
         return errText(
           "Could not auto-detect a local workspace folder. Open a conversation inside a native Antigravity Project or pass defaultDir explicitly."
         );
-      let res = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path13.basename(targetDir),
+      let matchesDetected = !!(detected && (!defaultDir || isDirMatchingSession(targetDir, detected))), res = await attachNativeProjectCore({
+        name: name || (matchesDetected ? detected?.suggestedName : null) || path13.basename(targetDir),
         defaultDir: targetDir,
-        linkedDirs: detected?.linkedDirs || [],
-        antigravityProjectId: detected?.antigravityProjectId || null,
-        coordinatorConversationId: detected?.conversationId || null,
-        bindAsCoordinator: !!detected?.conversationId,
+        linkedDirs: matchesDetected ? detected?.linkedDirs || [] : [],
+        antigravityProjectId: matchesDetected && detected?.antigravityProjectId || null,
+        coordinatorConversationId: matchesDetected && detected?.conversationId || null,
+        bindAsCoordinator: !!(matchesDetected && detected?.conversationId),
         coordinatorModel,
         threadDefaultModel
       });
@@ -31910,13 +32094,13 @@ server.registerTool(
         return errText(
           "Could not auto-detect a local workspace folder. Open a conversation inside the existing Antigravity project or pass defaultDir explicitly."
         );
-      let attached = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path13.basename(targetDir),
+      let matchesDetected = !!(detected && (!defaultDir || isDirMatchingSession(targetDir, detected))), attached = await attachNativeProjectCore({
+        name: name || (matchesDetected ? detected?.suggestedName : null) || path13.basename(targetDir),
         defaultDir: targetDir,
-        linkedDirs: detected?.linkedDirs || [],
-        antigravityProjectId: detected?.antigravityProjectId || null,
-        coordinatorConversationId: detected?.conversationId || null,
-        bindAsCoordinator: !!detected?.conversationId,
+        linkedDirs: matchesDetected ? detected?.linkedDirs || [] : [],
+        antigravityProjectId: matchesDetected && detected?.antigravityProjectId || null,
+        coordinatorConversationId: matchesDetected && detected?.conversationId || null,
+        bindAsCoordinator: !!(matchesDetected && detected?.conversationId),
         coordinatorModel,
         threadDefaultModel
       }), syncRes = null;
@@ -32740,6 +32924,25 @@ server.registerTool(
   },
   async (args) => {
     try {
+      if (args.coordinatorConversationId || args.antigravityProjectId) {
+        let lastSess = readJsonSafe(path13.join(globalDataDir, "last-active-session.json"), null), lastSessDirs = [
+          ...Array.isArray(lastSess?.workspacePaths) ? lastSess.workspacePaths : [],
+          lastSess?.cwd
+        ].filter(Boolean);
+        if (lastSessDirs.length > 0 && !isDirMatchingSession(args.defaultDir, lastSess)) {
+          let sameConv = !!(args.coordinatorConversationId && lastSess?.conversationId === args.coordinatorConversationId), sameNativeProj = !1;
+          if (!sameConv && args.antigravityProjectId)
+            try {
+              let det = await detectCurrentNativeSession();
+              sameNativeProj = !!(det?.antigravityProjectId && det.antigravityProjectId === args.antigravityProjectId);
+            } catch {
+            }
+          if (sameConv || sameNativeProj)
+            return errText(
+              `\u76EE\u5F55\u4E0D\u4E00\u81F4\uFF0C\u5DF2\u62E6\u622A\u8DE8\u9879\u76EE\u7ED1\u5B9A\uFF1A\u4F20\u5165\u7684\u539F\u751F\u9879\u76EE/\u534F\u8C03\u8005\u4F1A\u8BDD\u5C5E\u4E8E\u300C${lastSessDirs[0]}\u300D\uFF0C\u4E0E\u76EE\u6807\u76EE\u5F55\u300C${args.defaultDir}\u300D\u4E0D\u5339\u914D\u3002\u8BF7\u53D6\u6D88\u5173\u8054\u65E7\u4F1A\u8BDD\u540E\u72EC\u7ACB\u521B\u5EFA\uFF0C\u6216\u5728\u5DE6\u4FA7\u5207\u6362\u81F3\u76EE\u6807\u539F\u751F\u9879\u76EE\u3002`
+            );
+        }
+      }
       let res = await attachNativeProjectCore({
         name: args.name,
         defaultDir: args.defaultDir,
@@ -33492,4 +33695,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.4.1 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.4.2 ready (globalDataDir=${globalDataDir})`);

@@ -66,7 +66,7 @@ import {
   isConversationApiAvailable,
   updateConversation
 } from "../core/conversation_client.mjs";
-import { readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
+import { normalizePathWin, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
 import { syncExistingProjectConversations } from "../core/upgrade.mjs";
 import { handleUpdaterAction, readPersistedUpdateStatus } from "../core/updater.mjs";
 import { readThreadTranscript } from "../core/transcript.mjs";
@@ -100,7 +100,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.4.1"
+  version: "1.4.2"
 });
 
 function okJson(summaryText, structured) {
@@ -129,6 +129,20 @@ function errText(message) {
   };
 }
 
+function isDirMatchingSession(targetDir, sessLike) {
+  if (!targetDir || !sessLike) return false;
+  const normTarget = normalizePathWin(targetDir);
+  const dirs = [
+    sessLike.defaultDir,
+    ...(Array.isArray(sessLike.linkedDirs) ? sessLike.linkedDirs : []),
+    ...(Array.isArray(sessLike.workspacePaths) ? sessLike.workspacePaths : []),
+    sessLike.cwd
+  ]
+    .filter(Boolean)
+    .map((d) => normalizePathWin(d));
+  return dirs.includes(normTarget);
+}
+
 async function detectCurrentNativeSession() {
   const sess = readJsonSafe(path.join(globalDataDir, "last-active-session.json"), null);
   if (!sess?.conversationId) return null;
@@ -145,6 +159,18 @@ async function detectCurrentNativeSession() {
   const workspaces = Array.isArray(sess.workspacePaths) ? sess.workspacePaths.filter(Boolean) : [];
   const defaultDir = workspaces[0] || sess.cwd || "";
   const linkedDirs = workspaces.slice(1);
+
+  const allProjects = listProjects(globalDataDir).filter((p) => !p.missing);
+  const normDefault = defaultDir ? normalizePathWin(defaultDir) : "";
+  const dirOwner = normDefault
+    ? allProjects.find((p) => p.defaultDir && normalizePathWin(p.defaultDir) === normDefault) || null
+    : null;
+  const nativeOwner = antigravityProjectId
+    ? allProjects.find((p) => p.antigravityProjectId === antigravityProjectId) || null
+    : null;
+  const convOwner = findProjectByConversation(sess.conversationId, globalDataDir)?.project || null;
+  const existingOwner = dirOwner || nativeOwner || convOwner || null;
+
   return {
     conversationId: sess.conversationId,
     antigravityProjectId,
@@ -152,7 +178,15 @@ async function detectCurrentNativeSession() {
     defaultDir,
     linkedDirs,
     suggestedName: defaultDir ? path.basename(defaultDir) : convTitle || "新协调者项目",
-    updatedAt: sess.updatedAt
+    updatedAt: sess.updatedAt,
+    alreadyRegisteredProject: existingOwner
+      ? {
+          key: existingOwner.key,
+          name: existingOwner.name,
+          defaultDir: existingOwner.defaultDir
+        }
+      : null,
+    isCurrentDirRegistered: Boolean(dirOwner)
   };
 }
 
@@ -349,7 +383,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   }
 
   return {
-    version: "1.4.1",
+    version: "1.4.2",
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -711,13 +745,14 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside a native Antigravity Project or pass defaultDir explicitly."
         );
       }
+      const matchesDetected = Boolean(detected && (!defaultDir || isDirMatchingSession(targetDir, detected)));
       const res = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path.basename(targetDir),
+        name: name || (matchesDetected ? detected?.suggestedName : null) || path.basename(targetDir),
         defaultDir: targetDir,
-        linkedDirs: detected?.linkedDirs || [],
-        antigravityProjectId: detected?.antigravityProjectId || null,
-        coordinatorConversationId: detected?.conversationId || null,
-        bindAsCoordinator: Boolean(detected?.conversationId),
+        linkedDirs: matchesDetected ? detected?.linkedDirs || [] : [],
+        antigravityProjectId: matchesDetected ? detected?.antigravityProjectId || null : null,
+        coordinatorConversationId: matchesDetected ? detected?.conversationId || null : null,
+        bindAsCoordinator: Boolean(matchesDetected && detected?.conversationId),
         coordinatorModel,
         threadDefaultModel
       });
@@ -762,13 +797,14 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside the existing Antigravity project or pass defaultDir explicitly."
         );
       }
+      const matchesDetected = Boolean(detected && (!defaultDir || isDirMatchingSession(targetDir, detected)));
       const attached = await attachNativeProjectCore({
-        name: name || detected?.suggestedName || path.basename(targetDir),
+        name: name || (matchesDetected ? detected?.suggestedName : null) || path.basename(targetDir),
         defaultDir: targetDir,
-        linkedDirs: detected?.linkedDirs || [],
-        antigravityProjectId: detected?.antigravityProjectId || null,
-        coordinatorConversationId: detected?.conversationId || null,
-        bindAsCoordinator: Boolean(detected?.conversationId),
+        linkedDirs: matchesDetected ? detected?.linkedDirs || [] : [],
+        antigravityProjectId: matchesDetected ? detected?.antigravityProjectId || null : null,
+        coordinatorConversationId: matchesDetected ? detected?.conversationId || null : null,
+        bindAsCoordinator: Boolean(matchesDetected && detected?.conversationId),
         coordinatorModel,
         threadDefaultModel
       });
@@ -1714,6 +1750,32 @@ server.registerTool(
   },
   async (args) => {
     try {
+      // Backend directory-consistency guardrail against stale frontend native-session caches (Issue #9)
+      if (args.coordinatorConversationId || args.antigravityProjectId) {
+        const lastSess = readJsonSafe(path.join(globalDataDir, "last-active-session.json"), null);
+        const lastSessDirs = [
+          ...(Array.isArray(lastSess?.workspacePaths) ? lastSess.workspacePaths : []),
+          lastSess?.cwd
+        ].filter(Boolean);
+        if (lastSessDirs.length > 0 && !isDirMatchingSession(args.defaultDir, lastSess)) {
+          const sameConv = Boolean(
+            args.coordinatorConversationId && lastSess?.conversationId === args.coordinatorConversationId
+          );
+          let sameNativeProj = false;
+          if (!sameConv && args.antigravityProjectId) {
+            try {
+              const det = await detectCurrentNativeSession();
+              sameNativeProj = Boolean(det?.antigravityProjectId && det.antigravityProjectId === args.antigravityProjectId);
+            } catch {}
+          }
+          if (sameConv || sameNativeProj) {
+            return errText(
+              `目录不一致，已拦截跨项目绑定：传入的原生项目/协调者会话属于「${lastSessDirs[0]}」，与目标目录「${args.defaultDir}」不匹配。请取消关联旧会话后独立创建，或在左侧切换至目标原生项目。`
+            );
+          }
+        }
+      }
+
       const res = await attachNativeProjectCore({
         name: args.name,
         defaultDir: args.defaultDir,
@@ -2570,4 +2632,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.4.1 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v1.4.2 ready (globalDataDir=${globalDataDir})`);

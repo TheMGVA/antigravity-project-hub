@@ -81,8 +81,83 @@ try {
   // Verify open_project_hub works with empty {} input (entrypoint launch contract)
   const openRes = await rpc(5, "tools/call", { name: "open_project_hub", arguments: {} });
   assert.equal(Boolean(openRes.result?.isError), false);
-  assert.equal(openRes.result?.structuredContent?.version, "1.4.1");
+  assert.equal(openRes.result?.structuredContent?.version, "1.4.2");
   console.log("open_project_hub({}) OK!");
+
+  // Verify Issue #9 MCP-layer cross-project guardrails end-to-end
+  const dirA = path.join(tmpData, "workspace-a");
+  const dirB = path.join(tmpData, "workspace-b");
+  const dirC = path.join(tmpData, "workspace-c");
+  fs.mkdirSync(dirA, { recursive: true });
+  fs.mkdirSync(dirB, { recursive: true });
+  fs.mkdirSync(dirC, { recursive: true });
+  fs.writeFileSync(
+    path.join(tmpData, "last-active-session.json"),
+    JSON.stringify({
+      conversationId: "conv-smoke-coord-a",
+      workspacePaths: [dirA],
+      cwd: dirA,
+      updatedAt: new Date().toISOString()
+    }),
+    "utf8"
+  );
+
+  // 1) Init Project A matching active session
+  const initA = await rpc(6, "tools/call", {
+    name: "app_init_project",
+    arguments: {
+      name: "Project A",
+      defaultDir: dirA,
+      antigravityProjectId: "native-proj-a",
+      coordinatorConversationId: "conv-smoke-coord-a",
+      bindAsCoordinator: true
+    }
+  });
+  assert.equal(Boolean(initA.result?.isError), false, "Project A init must succeed");
+  const keyA = initA.result?.structuredContent?.projectKey;
+  assert.ok(keyA);
+
+  // 2) Detect session now flags alreadyRegisteredProject = Project A
+  const detRes = await rpc(7, "tools/call", { name: "app_detect_current_session", arguments: {} });
+  assert.equal(detRes.result?.structuredContent?.detected?.alreadyRegisteredProject?.key, keyA);
+  assert.equal(detRes.result?.structuredContent?.detected?.isCurrentDirRegistered, true);
+
+  // 3) Stale frontend passing Project A's session IDs to dirB MUST be rejected
+  const staleB = await rpc(8, "tools/call", {
+    name: "app_init_project",
+    arguments: {
+      name: "Project B",
+      defaultDir: dirB,
+      antigravityProjectId: "native-proj-a",
+      coordinatorConversationId: "conv-smoke-coord-a",
+      bindAsCoordinator: true
+    }
+  });
+  assert.equal(Boolean(staleB.result?.isError), true, "Mismatched dir + stale native IDs must be rejected");
+  assert.equal(fs.existsSync(path.join(dirB, ".project-hub")), false);
+
+  // 4) Clean standalone init of Project B succeeds with null native/coordinator IDs
+  const cleanB = await rpc(9, "tools/call", {
+    name: "app_init_project",
+    arguments: {
+      name: "Project B",
+      defaultDir: dirB
+    }
+  });
+  assert.equal(Boolean(cleanB.result?.isError), false, "Clean standalone Project B init must succeed");
+  const snapProjB = cleanB.result?.structuredContent?.snapshot?.activeProject?.config;
+  assert.equal(snapProjB?.antigravityProjectId, null);
+  assert.equal(snapProjB?.coordinatorConversationId, null);
+
+  // 5) hub_attach_current_project with explicit different defaultDir must NOT hijack Project A's session
+  const attachC = await rpc(10, "tools/call", {
+    name: "hub_attach_current_project",
+    arguments: { name: "Project C", defaultDir: dirC }
+  });
+  assert.equal(Boolean(attachC.result?.isError), false, "Explicit dirC attach must succeed cleanly");
+  assert.equal(attachC.result?.structuredContent?.config?.coordinatorConversationId, null);
+  assert.equal(attachC.result?.structuredContent?.config?.antigravityProjectId, null);
+  console.log("Issue #9 MCP cross-project isolation E2E OK!");
 
   console.log("PHASE 3 MCP APP SMOKE TEST PASSED!");
 } finally {

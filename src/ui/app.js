@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 
-const UI_VERSION = "1.4.1";
+const UI_VERSION = "1.4.2";
 const app = new App({ name: "Project Hub", version: UI_VERSION }, {});
 
 function compareUiSemver(a, b) {
@@ -281,6 +281,7 @@ const state = {
   editingRoutineId: null,
   confirmUnregisterKey: null,
   detectedNative: null,
+  lastAutoNpName: "",
   checkingUpdate: false,
   installingUpdate: false,
   reloadingMcp: false,
@@ -1289,50 +1290,131 @@ function renderUsagePopover(proj) {
   `;
 }
 
+function normalizeUiPath(p) {
+  if (!p) return "";
+  let s = String(p).trim().replace(/\\/g, "/");
+  if (s.length > 1) s = s.replace(/\/+$/, "");
+  if (/^[a-zA-Z]:\//.test(s) || /^\/\//.test(s)) s = s.toLowerCase();
+  return s;
+}
+
+function pathBaseName(p) {
+  const clean = String(p || "").trim().replace(/[\\/]+$/, "");
+  if (!clean) return "";
+  const parts = clean.split(/[\\/]/);
+  return parts[parts.length - 1] || "";
+}
+
+function isDetectedNativeBoundToDir(det, dirVal) {
+  if (!det || det.alreadyRegisteredProject) return false;
+  if (!det.defaultDir || !dirVal) return false;
+  const normTarget = normalizeUiPath(dirVal);
+  if (!normTarget) return false;
+  const allowedDirs = [det.defaultDir, ...(det.linkedDirs || [])]
+    .map(normalizeUiPath)
+    .filter(Boolean);
+  return allowedDirs.includes(normTarget);
+}
+
+function syncNewProjectDirBinding(dirVal, { autoUpdateName = false } = {}) {
+  const det = state.detectedNative;
+  const matched = isDetectedNativeBoundToDir(det, dirVal);
+  const optsWrap = document.getElementById("np-native-options");
+  const bindCb = document.getElementById("np-bind-coord");
+  const importCb = document.getElementById("np-import-legacy");
+  const badgeEl = document.getElementById("np-detect-badge");
+  const linkedInp = document.getElementById("np-linked");
+  const nameInp = document.getElementById("np-name");
+
+  if (optsWrap) {
+    optsWrap.style.display = matched ? "flex" : "none";
+  }
+
+  if (!matched) {
+    if (bindCb) bindCb.checked = false;
+    if (importCb) importCb.checked = false;
+    const oldLinkedStr = (det?.linkedDirs || []).join(", ");
+    if (linkedInp && oldLinkedStr && linkedInp.value.trim() === oldLinkedStr) {
+      linkedInp.value = "";
+    }
+    if (autoUpdateName && dirVal && nameInp) {
+      const base = pathBaseName(dirVal);
+      const curName = nameInp.value.trim();
+      if (base && (!curName || curName === det?.suggestedName || curName === state.lastAutoNpName)) {
+        nameInp.value = base;
+        state.lastAutoNpName = base;
+      }
+    }
+    if (badgeEl) {
+      if (String(dirVal || "").trim()) {
+        badgeEl.innerHTML = `<span class="badge soft-gray">独立目录（将以新项目接入，不关联旧会话）</span>`;
+      } else if (det?.alreadyRegisteredProject) {
+        badgeEl.innerHTML = `<span class="tiny" style="color:var(--orange,#d97706);">当前会话已属于「${esc(det.alreadyRegisteredProject.name)}」，请选择独立目录新建</span>`;
+      } else {
+        badgeEl.innerHTML = `<span class="tiny">可直接「📂 选择」本机文件夹，或在左侧打开未接入原生项目后读取</span>`;
+      }
+    }
+  } else if (badgeEl) {
+    badgeEl.innerHTML = det?.antigravityProjectId
+      ? `<span class="badge soft-green">已识别未接入原生项目</span>`
+      : `<span class="tiny">已读当前目录（未关联原生项目 ID）</span>`;
+  }
+}
+
 function renderNewProjectForm() {
   if (!state.showNewProject) return "";
   const det = state.detectedNative;
+  const canUseDetected = Boolean(det && !det.alreadyRegisteredProject);
+  const badgeHtml = det?.alreadyRegisteredProject
+    ? `<span class="tiny" style="color:var(--orange,#d97706);">当前会话已属于「${esc(det.alreadyRegisteredProject.name)}」，请选择独立目录新建</span>`
+    : canUseDetected && det?.antigravityProjectId
+      ? `<span class="badge soft-green">已识别未接入原生项目</span>`
+      : canUseDetected
+        ? `<span class="tiny">已读当前目录（未关联原生项目 ID）</span>`
+        : `<span class="tiny">可直接「📂 选择」本机文件夹，或在左侧打开未接入原生项目后读取</span>`;
+
   return `
     <div class="drawer">
       <div class="card-title">
         <span>接入 / 升级协调者项目（写入本地 .project-hub 隐藏目录）</span>
         <button class="xs ghost" data-act="toggle-new-proj">✕</button>
       </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
         <button class="xs" data-act="detect-native">⚡ 一键读取当前 Antigravity 原生项目</button>
-        ${
-          det?.antigravityProjectId
-            ? `<span class="badge soft-green">已识别原生项目</span>`
-            : det
-              ? `<span class="tiny">已读当前目录（未关联原生项目 ID）</span>`
-              : `<span class="tiny">建议先在左侧原生项目里开一个对话</span>`
-        }
+        <span id="np-detect-badge">${badgeHtml}</span>
       </div>
       <div class="row">
-        <input type="text" id="np-name" value="${esc(det?.suggestedName || "")}" placeholder="项目名称，如：前端重构 / 论文写作" />
+        <input type="text" id="np-name" value="${esc(canUseDetected ? det?.suggestedName || "" : "")}" placeholder="项目名称，如：前端重构 / 论文写作" />
         ${renderModelPicker("np-model", "np-model-custom", "", "讨论串默认模型：继承当前")}
       </div>
       <div class="row">
-        <input type="text" id="np-dir" value="${esc(det?.defaultDir || "")}" placeholder="默认本地文件夹绝对路径，如：/path/to/my-project 或 E:\\MyProject" />
+        <input type="text" id="np-dir" value="${esc(canUseDetected ? det?.defaultDir || "" : "")}" placeholder="默认本地文件夹绝对路径，如：/path/to/my-project 或 E:\\MyProject" />
         <button style="flex:0 0 auto;" data-act="browse-native-input" data-target="np-dir" data-title="选择项目默认本地文件夹">📂 选择</button>
       </div>
-      <input type="text" id="np-linked" value="${esc((det?.linkedDirs || []).join(", "))}" placeholder="可选：其他关联文件夹（英文逗号分隔）" />
+      <input type="text" id="np-linked" value="${esc(canUseDetected ? (det?.linkedDirs || []).join(", ") : "")}" placeholder="可选：其他关联文件夹（英文逗号分隔）" />
       ${
-        det?.conversationId
+        canUseDetected && (det?.conversationId || det?.antigravityProjectId)
           ? `
-        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-          <input type="checkbox" id="np-bind-coord" checked />
-          <span>同时将当前对话绑定并置顶为项目「协调者」</span>
-        </label>`
-          : ""
-      }
-      ${
-        det?.antigravityProjectId
-          ? `
-        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-          <input type="checkbox" id="np-import-legacy" checked />
-          <span>同时收编该原生项目已有历史对话成为讨论串（升级旧项目）</span>
-        </label>`
+        <div id="np-native-options" style="display:flex;flex-direction:column;gap:6px;">
+          ${
+            det?.conversationId
+              ? `
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+              <input type="checkbox" id="np-bind-coord" checked />
+              <span>同时将当前对话绑定并置顶为项目「协调者」</span>
+            </label>`
+              : ""
+          }
+          ${
+            det?.antigravityProjectId
+              ? `
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+              <input type="checkbox" id="np-import-legacy" checked />
+              <span>同时收编该原生项目已有历史对话成为讨论串（升级旧项目）</span>
+            </label>`
+              : ""
+          }
+        </div>`
           : ""
       }
       <div class="row">
@@ -2757,6 +2839,8 @@ document.addEventListener("input", (e) => {
   } else if (e.target.id === "thread-followup-input") {
     state.threadDraft = e.target.value;
     detectComposerTrigger(e.target);
+  } else if (e.target.id === "np-dir") {
+    syncNewProjectDirBinding(e.target.value, { autoUpdateName: false });
   }
 });
 
@@ -2979,6 +3063,9 @@ document.addEventListener("click", async (e) => {
         showToast(`打开文件夹选择器失败：${res.error}`);
       } else if (!res?.cancelled && res?.path && inp) {
         inp.value = res.path;
+        if (targetId === "np-dir") {
+          syncNewProjectDirBinding(res.path, { autoUpdateName: true });
+        }
         inp.focus();
       }
     } else if (act === "insert-at-trigger" || act === "insert-slash-trigger") {
@@ -3069,29 +3156,37 @@ document.addEventListener("click", async (e) => {
       showToast("已刷新");
     } else if (act === "toggle-new-proj") {
       state.showNewProject = !state.showNewProject;
-      if (state.showNewProject && !state.detectedNative) {
+      state.lastAutoNpName = "";
+      if (state.showNewProject) {
+        state.detectedNative = null;
         try {
           const detRes = await callTool("app_detect_current_session", {});
           state.detectedNative = detRes?.detected || null;
         } catch {}
+      } else {
+        state.detectedNative = null;
       }
       render();
     } else if (act === "detect-native") {
+      state.lastAutoNpName = "";
       const detRes = await callTool("app_detect_current_session", {});
       state.detectedNative = detRes?.detected || null;
       render();
       showToast(
-        state.detectedNative?.defaultDir
-          ? `已读取当前目录：${state.detectedNative.defaultDir}`
-          : "未检测到活跃的原生项目文件夹，请先在左侧原生项目里发一条消息或手动填路径"
+        state.detectedNative?.alreadyRegisteredProject
+          ? `当前活跃会话已属于项目「${state.detectedNative.alreadyRegisteredProject.name}」，不能重复绑定；请点击「📂 选择」独立新建，或先在左侧切到未接入的原生项目`
+          : state.detectedNative?.defaultDir
+            ? `已读取未接入目录：${state.detectedNative.defaultDir}`
+            : "未检测到活跃的原生项目文件夹，请先在左侧原生项目里发一条消息或点击「📂 选择」"
       );
     } else if (act === "submit-new-proj") {
       const name = document.getElementById("np-name")?.value.trim();
       const defaultDir = document.getElementById("np-dir")?.value.trim();
       const linkedRaw = document.getElementById("np-linked")?.value.trim();
       const threadDefaultModel = readModelPickerValue("np-model", "np-model-custom", "inherit");
-      const bindAsCoordinator = Boolean(document.getElementById("np-bind-coord")?.checked);
-      const importExistingThreads = Boolean(document.getElementById("np-import-legacy")?.checked);
+      const allowNativeBind = isDetectedNativeBoundToDir(state.detectedNative, defaultDir);
+      const bindAsCoordinator = allowNativeBind && Boolean(document.getElementById("np-bind-coord")?.checked);
+      const importExistingThreads = allowNativeBind && Boolean(document.getElementById("np-import-legacy")?.checked);
       if (!name || !defaultDir) {
         showToast("请填写项目名称和默认本地文件夹路径");
         return;
@@ -3101,14 +3196,15 @@ document.addEventListener("click", async (e) => {
         name,
         defaultDir,
         linkedDirs,
-        antigravityProjectId: state.detectedNative?.antigravityProjectId || undefined,
-        coordinatorConversationId: state.detectedNative?.conversationId || undefined,
+        antigravityProjectId: allowNativeBind ? state.detectedNative?.antigravityProjectId || undefined : undefined,
+        coordinatorConversationId: allowNativeBind ? state.detectedNative?.conversationId || undefined : undefined,
         bindAsCoordinator,
         importExistingThreads,
         threadDefaultModel
       });
       state.showNewProject = false;
       state.detectedNative = null;
+      state.lastAutoNpName = "";
       applySnapshot(res.snapshot);
       showToast(
         `已接入项目「${name}」${res.pinned ? "并置顶协调者" : ""}${res.importedCount > 0 ? `，导入 ${res.importedCount} 条历史对话` : ""}`
@@ -3529,7 +3625,9 @@ document.addEventListener("click", async (e) => {
       state.activeKey = null;
       state.activeTab = "threads";
       applySnapshot(res.snapshot);
-      showToast(`已移除项目「${removedName}」（本地文件未删除）`);
+      showToast(
+        `已移除项目「${removedName}」（本地文件未删除${res?.repairedMappings > 0 ? `，并自动修复 ${res.repairedMappings} 条已有项目会话映射` : ""}）`
+      );
     } else if (act === "toggle-tab-menu") {
       const closed = (state.snapshot?.activeProject?.dashboards || []).filter((d) => !d.pinned);
       if (closed.length === 0) {
