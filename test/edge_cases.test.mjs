@@ -114,9 +114,15 @@ try {
   bindCoordinator(midCfg.key, midConvId, null, isoGlobal);
   writeMemory(midProjDir, { target: "index", content: "# Mid\n- FACT_1=INIT" });
 
-  // Turn 2 PreInvocation bootstraps session snapshot cleanly
+  // Turn 2 PreInvocation bootstraps session snapshot AND injects full context + Coordinator protocol ONCE
   const preBoot = runHook({ hookEventName: "PreInvocation", conversationId: midConvId, workspacePaths: [midProjDir] }, isoGlobal);
-  assert.deepEqual(preBoot, {}, "First PreInvocation after mid-session bind bootstraps snapshot");
+  const bootMsg = preBoot.injectSteps?.[0]?.systemMessage?.systemMessage || "";
+  assert.equal(bootMsg.includes("FACT_1=INIT"), true, "First PreInvocation after mid-session bind must inject initial MEMORY.md");
+  assert.equal(bootMsg.includes("协调者行为协议"), true, "First PreInvocation after mid-session bind must inject Coordinator protocol");
+
+  // Immediate no-change PreInvocation must be a clean no-op
+  const preNoop = runHook({ hookEventName: "PreInvocation", conversationId: midConvId, workspacePaths: [midProjDir] }, isoGlobal);
+  assert.deepEqual(preNoop, {}, "Second unchanged PreInvocation must be a no-op");
 
   // Now another thread mutates MEMORY.md -> Turn 3 PreInvocation MUST inject compact diff!
   await new Promise((r) => setTimeout(r, 30));

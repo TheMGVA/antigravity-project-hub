@@ -1,5 +1,6 @@
 ﻿param(
-  [Parameter(Mandatory=$true)][string]$DataDir
+  [Parameter(Mandatory=$true)][string]$DataDir,
+  [int]$ParentPid = 0
 )
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -107,20 +108,45 @@ public static class HubTrayNative {
 $statePath = Join-Path $DataDir "overlay-state.json"
 $prefsPath = Join-Path $DataDir "overlay-prefs.json"
 
-function Get-AntigravityHwnd {
-  $p = Get-Process | Where-Object {
-    $_.MainWindowHandle -ne [IntPtr]::Zero -and (
-      $_.ProcessName -match 'antigravity' -or $_.MainWindowTitle -match 'Antigravity'
-    )
-  } | Select-Object -First 1
-  if ($p) { return $p.MainWindowHandle }
-  return [IntPtr]::Zero
+function Get-AntigravityHwnds {
+  $all = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
+  $exact = @($all | Where-Object { $_.ProcessName -match '^antigravity$' })
+  if ($exact.Count -gt 0) {
+    return @($exact | ForEach-Object { $_.MainWindowHandle })
+  }
+  $fallback = @($all | Where-Object { $_.ProcessName -match 'antigravity' -or $_.MainWindowTitle -match 'Antigravity' })
+  return @($fallback | ForEach-Object { $_.MainWindowHandle })
+}
+
+function Get-NormalizedPrefs($raw) {
+  $vis = $true
+  $mut = $false
+  if ($raw) {
+    if ($null -ne $raw.PSObject.Properties['visible']) { $vis = [bool]$raw.visible }
+    if ($null -ne $raw.PSObject.Properties['muted']) { $mut = [bool]$raw.muted }
+  }
+  return [PSCustomObject]@{ visible = $vis; muted = $mut }
+}
+
+function Truncate-Safe([string]$text, [int]$maxLen) {
+  if (-not $text) { return "" }
+  if ($text.Length -le $maxLen) { return $text }
+  $cut = [Math]::Max(0, $maxLen - 3)
+  if ($cut -gt 0 -and [char]::IsHighSurrogate($text[$cut - 1])) { $cut -= 1 }
+  return $text.Substring(0, $cut) + "..."
 }
 
 function Save-Json($path, $obj) {
   try {
-    $obj | ConvertTo-Json -Depth 4 | Set-Content -Path $path -Encoding UTF8
-  } catch {}
+    $json = ($obj | ConvertTo-Json -Depth 4) + "`n"
+    $tmp = "$path.tmp.$PID.$([System.Guid]::NewGuid().ToString('N').Substring(0,6))"
+    [System.IO.File]::WriteAllText($tmp, $json, [System.Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $tmp -Destination $path -Force
+  } catch {
+    try {
+      if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    } catch {}
+  }
 }
 
 function Load-Json($path) {
@@ -134,12 +160,31 @@ function Load-Json($path) {
 
 $tray = New-Object System.Windows.Forms.NotifyIcon
 $tray.Visible = $true
-$script:currentIcon = [HubTrayNative]::CreateBadgeIcon(
-  [System.Drawing.Color]::FromArgb(39, 39, 42),
-  [System.Drawing.Color]::FromArgb(148, 163, 184),
-  "P"
-)
-$tray.Icon = $script:currentIcon
+$script:iconCache = @{}
+$script:currentIcon = $null
+
+function Set-TrayIcon($bg, $ring, $badge) {
+  $key = "$($bg.ToArgb())|$($ring.ToArgb())|$badge"
+  if (-not $script:iconCache.ContainsKey($key)) {
+    if ($script:iconCache.Count -ge 24) {
+      foreach ($k in @($script:iconCache.Keys)) {
+        $ic = $script:iconCache[$k]
+        if ($ic -and ($ic -ne $script:currentIcon)) {
+          try { $ic.Dispose() } catch {}
+          $script:iconCache.Remove($k)
+        }
+      }
+    }
+    $script:iconCache[$key] = [HubTrayNative]::CreateBadgeIcon($bg, $ring, $badge)
+  }
+  $next = $script:iconCache[$key]
+  if ($script:currentIcon -ne $next) {
+    $tray.Icon = $next
+    $script:currentIcon = $next
+  }
+}
+
+Set-TrayIcon ([System.Drawing.Color]::FromArgb(39, 39, 42)) ([System.Drawing.Color]::FromArgb(148, 163, 184)) "P"
 $tray.Text = "Project Hub · 空闲"
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -154,8 +199,10 @@ $tray.ContextMenuStrip = $menu
 $appCtx = New-Object System.Windows.Forms.ApplicationContext
 
 $activateAction = {
-  $hwnd = Get-AntigravityHwnd
-  if ($hwnd -ne [IntPtr]::Zero) { [HubTrayNative]::ActivateHwnd($hwnd) }
+  $hwnds = Get-AntigravityHwnds
+  if ($hwnds.Count -gt 0 -and $hwnds[0] -ne [IntPtr]::Zero) {
+    [HubTrayNative]::ActivateHwnd($hwnds[0])
+  }
 }
 
 $miOpen.Add_Click($activateAction)
@@ -167,35 +214,36 @@ $tray.Add_MouseClick({
 })
 
 $miMute.Add_Click({
-  $prefs = Load-Json $prefsPath
-  if (-not $prefs) { $prefs = [PSCustomObject]@{ visible = $true; muted = $false } }
+  $prefs = Get-NormalizedPrefs (Load-Json $prefsPath)
   $prefs.muted = -not [bool]$prefs.muted
   Save-Json $prefsPath $prefs
   $miMute.Text = if ($prefs.muted) { "恢复提示音" } else { "静音提示音" }
 })
 
 $miHide.Add_Click({
-  $prefs = Load-Json $prefsPath
-  if (-not $prefs) { $prefs = [PSCustomObject]@{ visible = $true; muted = $false } }
+  $prefs = Get-NormalizedPrefs (Load-Json $prefsPath)
   $prefs.visible = $false
   Save-Json $prefsPath $prefs
   $tray.Visible = $false
   $appCtx.ExitThread()
 })
 
-function Set-TrayIcon($bg, $ring, $badge) {
-  $next = [HubTrayNative]::CreateBadgeIcon($bg, $ring, $badge)
-  $old = $script:currentIcon
-  $tray.Icon = $next
-  $script:currentIcon = $next
-  if ($old) { $old.Dispose() }
-}
-
 $initState = Load-Json $statePath
-$script:lastFlashSeq = if ($initState -and $initState.flashSeq) { [int]$initState.flashSeq } else { 0 }
-$script:lastBalloonSeq = if ($initState -and $initState.balloonSeq) { [int]$initState.balloonSeq } else { 0 }
+$initFresh = $false
+if ($initState -and $initState.updatedAt) {
+  try {
+    $dt = [DateTimeOffset]::Parse([string]$initState.updatedAt)
+    $ageMs = ([DateTimeOffset]::UtcNow - $dt).TotalMilliseconds
+    if ($ageMs -ge -5000 -and $ageMs -le 5000) { $initFresh = $true }
+  } catch {}
+}
+$rawFlashSeq = if ($initState -and $initState.flashSeq) { [int]$initState.flashSeq } else { 0 }
+$rawBalloonSeq = if ($initState -and $initState.balloonSeq) { [int]$initState.balloonSeq } else { 0 }
+$script:lastFlashSeq = if ($initFresh -and $rawFlashSeq -gt 0) { $rawFlashSeq - 1 } else { $rawFlashSeq }
+$script:lastBalloonSeq = if ($initFresh -and $rawBalloonSeq -gt 0) { $rawBalloonSeq - 1 } else { $rawBalloonSeq }
 $script:lastSig = ""
 $script:pulseTick = $false
+$script:tickCounter = 0
 $script:scriptPath = $MyInvocation.MyCommand.Path
 $script:scriptMtime = if ($script:scriptPath -and (Test-Path $script:scriptPath)) { (Get-Item $script:scriptPath).LastWriteTimeUtc.Ticks } else { 0 }
 
@@ -203,6 +251,18 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 900
 
 $timer.Add_Tick({
+  $script:tickCounter += 1
+
+  # Exit cleanly if parent hub-daemon process died unexpectedly (prevents orphan tray icon)
+  if ($ParentPid -gt 1 -and ($script:tickCounter % 5 -eq 0)) {
+    $parentAlive = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
+    if (-not $parentAlive) {
+      $tray.Visible = $false
+      $appCtx.ExitThread()
+      return
+    }
+  }
+
   # Self-exit cleanly if overlay.ps1 was updated on disk so daemon restarts the newest version
   if ($script:scriptPath -and (Test-Path $script:scriptPath)) {
     $curMtime = (Get-Item $script:scriptPath).LastWriteTimeUtc.Ticks
@@ -213,15 +273,14 @@ $timer.Add_Tick({
     }
   }
 
-  $prefs = Load-Json $prefsPath
-  if ($prefs -and ($prefs.visible -eq $false)) {
+  $prefsRaw = Load-Json $prefsPath
+  $prefs = Get-NormalizedPrefs $prefsRaw
+  if ($prefsRaw -and ($prefs.visible -eq $false)) {
     $tray.Visible = $false
     $appCtx.ExitThread()
     return
   }
-  if ($prefs) {
-    $miMute.Text = if ($prefs.muted) { "恢复提示音" } else { "静音提示音" }
-  }
+  $miMute.Text = if ($prefs.muted) { "恢复提示音" } else { "静音提示音" }
 
   $st = Load-Json $statePath
   if (-not $st) { return }
@@ -236,27 +295,31 @@ $timer.Add_Tick({
 
   if ($flashSeq -gt $script:lastFlashSeq) {
     $script:lastFlashSeq = $flashSeq
-    $hwnd = Get-AntigravityHwnd
-    if ($hwnd -ne [IntPtr]::Zero) {
-      $forceFg = [bool]$st.forceFlash
-      [HubTrayNative]::FlashHwnd($hwnd, 6, $forceFg)
+    $hwnds = Get-AntigravityHwnds
+    $forceFg = [bool]$st.forceFlash
+    foreach ($hwnd in $hwnds) {
+      if ($hwnd -ne [IntPtr]::Zero) {
+        [HubTrayNative]::FlashHwnd($hwnd, 6, $forceFg)
+      }
     }
   }
 
   if ($balloonSeq -gt $script:lastBalloonSeq) {
     $script:lastBalloonSeq = $balloonSeq
-    $bTitle = if ($st.balloonTitle) { [string]$st.balloonTitle } else { "Project Hub" }
-    $bBody = if ($st.balloonBody) { [string]$st.balloonBody } else { "有新的项目状态提醒" }
-    $bIcon = if ($st.balloonLevel -eq "error") {
-      [System.Windows.Forms.ToolTipIcon]::Error
-    } elseif ($st.balloonLevel -eq "waiting") {
-      [System.Windows.Forms.ToolTipIcon]::Warning
-    } else {
-      [System.Windows.Forms.ToolTipIcon]::Info
+    if (-not $prefs.muted) {
+      $bTitle = if ($st.balloonTitle) { [string]$st.balloonTitle } else { "Project Hub" }
+      $bBody = if ($st.balloonBody) { [string]$st.balloonBody } else { "有新的项目状态提醒" }
+      $bIcon = if ($st.balloonLevel -eq "error") {
+        [System.Windows.Forms.ToolTipIcon]::Error
+      } elseif ($st.balloonLevel -eq "waiting") {
+        [System.Windows.Forms.ToolTipIcon]::Warning
+      } else {
+        [System.Windows.Forms.ToolTipIcon]::Info
+      }
+      try {
+        $tray.ShowBalloonTip(5000, $bTitle, $bBody, $bIcon)
+      } catch {}
     }
-    try {
-      $tray.ShowBalloonTip(5000, $bTitle, $bBody, $bIcon)
-    } catch {}
   }
 
   $script:pulseTick = -not $script:pulseTick
@@ -273,7 +336,7 @@ $timer.Add_Tick({
       $hl = if ($st.highlightText) { $st.highlightText } else { "有讨论串等待您处理" }
       $tip = if ($waiting -gt 0) { "Project Hub · 待处理 $waiting · $hl" } else { "Project Hub · 测试提醒 · $hl" }
       $statusLine = if ($waiting -gt 0) { "⚠ 待处理 $waiting · $hl" } else { "🔔 测试提醒 · $hl" }
-      $miStatus.Text = $statusLine.Substring(0, [Math]::Min(60, $statusLine.Length))
+      $miStatus.Text = Truncate-Safe $statusLine 60
     } elseif ($working -gt 0) {
       $bg = [System.Drawing.Color]::FromArgb(37, 99, 235)
       $ring = [System.Drawing.Color]::FromArgb(147, 197, 253)
@@ -295,9 +358,8 @@ $timer.Add_Tick({
       $tip = "Project Hub · 空闲"
       $miStatus.Text = "状态：Project Hub · 空闲"
     }
-    # NotifyIcon.Text limit is 63 chars on Windows
-    if ($tip.Length -gt 63) { $tip = $tip.Substring(0, 60) + "..." }
-    $tray.Text = $tip
+    # NotifyIcon.Text limit is 63 chars on Windows (avoid splitting UTF-16 surrogate pairs)
+    $tray.Text = Truncate-Safe $tip 63
   }
 })
 
@@ -306,9 +368,16 @@ try {
   [System.Windows.Forms.Application]::Run($appCtx)
 } finally {
   $timer.Stop()
+  $timer.Dispose()
   $tray.Visible = $false
+  $tray.ContextMenuStrip = $null
   $tray.Dispose()
-  if ($script:currentIcon) { $script:currentIcon.Dispose() }
+  $menu.Dispose()
+  foreach ($ic in @($script:iconCache.Values)) {
+    try { if ($ic) { $ic.Dispose() } } catch {}
+  }
+  $script:iconCache.Clear()
+  $appCtx.Dispose()
   try { $mutex.ReleaseMutex() } catch {}
   $mutex.Dispose()
 }

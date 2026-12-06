@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -18,13 +19,14 @@ import {
 import { getProject, listProjects, registerThreadConversation } from "../core/registry.mjs";
 import {
   addActivityLog,
+  claimRoutineSlot,
   createThreadRecord,
   getRoutineById,
   listRoutines,
   listThreads,
-  markRoutineRan
+  markRoutineRan,
+  updateThreadRecord
 } from "../core/db.mjs";
-import { getMemoryStatus, readInstructions } from "../core/memory.mjs";
 import { matchesCron, minuteSlotKey } from "../core/cron.mjs";
 import { nowIso, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
 import {
@@ -34,6 +36,9 @@ import {
   refreshProjectHubMcpServer,
   registerHotRestartHandler
 } from "../core/updater.mjs";
+
+const UUID_EXTRACT_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const MAX_WIN_CMD_MSG_CHARS = 22000;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const globalDataDir = resolveGlobalDataDir();
@@ -51,13 +56,23 @@ function findAgentApi() {
   const cmd = process.platform === "win32" ? "where.exe" : "which";
   const res = spawnSync(cmd, ["agentapi"], { encoding: "utf8", timeout: 5000 });
   if (res.status === 0 && res.stdout.trim()) {
-    const first = res.stdout.trim().split(/\r?\n/)[0].trim();
-    return { found: true, path: first, prefixArgs: [] };
+    const candidates = res.stdout
+      .trim()
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const preferred =
+      process.platform === "win32"
+        ? candidates.find((p) => /\.exe$/i.test(p)) || candidates[0]
+        : candidates[0];
+    if (preferred) {
+      return { found: true, path: preferred, prefixArgs: [] };
+    }
   }
   return { found: false, path: null, prefixArgs: [] };
 }
 
-function runAgentApi(apiInfo, args, timeoutMs = 30000) {
+function runAgentApiSync(apiInfo, args, timeoutMs = 5000) {
   const exe = apiInfo.path || "agentapi";
   const fullArgs = [...(apiInfo.prefixArgs || []), ...args];
   const isBatch = /\.(cmd|bat)$/i.test(exe);
@@ -73,6 +88,69 @@ function runAgentApi(apiInfo, args, timeoutMs = 30000) {
     stderr: (res.stderr || "").trim(),
     error: res.error ? res.error.message : null
   };
+}
+
+function runAgentApiAsync(apiInfo, args, timeoutMs = 45000) {
+  return new Promise((resolve) => {
+    const exe = apiInfo.path || "agentapi";
+    const fullArgs = [...(apiInfo.prefixArgs || []), ...args];
+    const isBatch = /\.(cmd|bat)$/i.test(exe);
+    let settled = false;
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+
+    // Never pass untrusted multiline message strings through cmd.exe shell interpolation:
+    // if exe is a .cmd/.bat wrapper, sanitize control/shell metacharacters and flatten newlines defensively.
+    const spawnExe = isBatch && process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : exe;
+    const spawnArgs =
+      isBatch && process.platform === "win32"
+        ? [
+            "/d",
+            "/s",
+            "/c",
+            `"${exe}" ${fullArgs
+              .map((a) => `"${String(a).replace(/[\r\n]+/g, " ").replace(/["%^&|<>!]/g, " ")}"`)
+              .join(" ")}`
+          ]
+        : fullArgs;
+
+    const child = spawn(spawnExe, spawnArgs, {
+      stdio: ["ignore", "pipe", "pipe"],
+      shell: false,
+      windowsHide: true
+    });
+
+    const finish = (status, error = null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({
+        status,
+        stdout: stdout.trim(),
+        stderr: stderr.trim(),
+        error
+      });
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill(); } catch {}
+      finish(null, `agentapi timed out after ${timeoutMs}ms`);
+    }, timeoutMs);
+    timer.unref?.();
+
+    child.stdout?.on("data", (chunk) => {
+      if (stdout.length < 65536) stdout += chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk) => {
+      if (stderr.length < 65536) stderr += chunk.toString("utf8");
+    });
+    child.on("error", (err) => finish(null, err?.message || "spawn error"));
+    child.on("close", (code) => {
+      if (!timedOut) finish(code, null);
+    });
+  });
 }
 
 function loadOverlayPrefs() {
@@ -97,7 +175,7 @@ const powershellExe = path.join(
   "powershell.exe"
 );
 
-function fireOsNotification(title, body, silent = false) {
+function fireOsNotification(title, body, silent = false, level = "waiting") {
   const prefs = loadOverlayPrefs();
   const isSilent = Boolean(silent || prefs.muted);
   const safeTitle = String(title || "Project Hub").slice(0, 120);
@@ -105,6 +183,7 @@ function fireOsNotification(title, body, silent = false) {
 
   if (process.platform === "win32") {
     if (!fs.existsSync(toastScript)) return;
+    const scenario = level === "waiting" || level === "error" ? "reminder" : "default";
     const args = [
       "-NoProfile",
       "-NonInteractive",
@@ -117,7 +196,9 @@ function fireOsNotification(title, body, silent = false) {
       "-Title",
       safeTitle,
       "-Body",
-      safeBody
+      safeBody,
+      "-Scenario",
+      scenario
     ];
     if (isSilent) args.push("-Silent");
     const child = spawn(powershellExe, args, {
@@ -132,17 +213,29 @@ function fireOsNotification(title, body, silent = false) {
   }
 
   if (process.platform === "darwin") {
-    const escApple = (s) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, " ");
-    const soundPart = isSilent ? "" : ' sound name "Glass"';
-    const script = `display notification "${escApple(safeBody)}" with title "${escApple(safeTitle)}"${soundPart}`;
-    const child = spawn("osascript", ["-e", script], { detached: true, stdio: "ignore" });
+    const appleScript = isSilent
+      ? [
+          "on run argv",
+          "  display notification (item 2 of argv) with title (item 1 of argv)",
+          "end run"
+        ].join("\n")
+      : [
+          "on run argv",
+          '  display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"',
+          "end run"
+        ].join("\n");
+    const child = spawn(
+      "/usr/bin/osascript",
+      ["-e", appleScript, "--", safeTitle, safeBody.replace(/\r?\n/g, " ")],
+      { detached: true, stdio: "ignore" }
+    );
     child.on("error", () => {});
     child.unref();
     return;
   }
 
-  // Linux desktop notification fallback (best-effort notify-send)
-  const child = spawn("notify-send", [safeTitle, safeBody], { detached: true, stdio: "ignore" });
+  // Linux desktop notification fallback (best-effort notify-send with "--" option terminator)
+  const child = spawn("notify-send", ["--", safeTitle, safeBody], { detached: true, stdio: "ignore" });
   child.on("error", () => {});
   child.unref();
 }
@@ -200,7 +293,9 @@ function ensureOverlayRunning(force = false) {
         "-File",
         overlayScript,
         "-DataDir",
-        globalDataDir
+        globalDataDir,
+        "-ParentPid",
+        String(process.pid)
       ],
       {
         detached: false,
@@ -229,17 +324,39 @@ function ensureOverlayRunning(force = false) {
   });
 }
 
+function stopOverlayGracefully() {
+  if (!overlayChild || overlayChild.killed) return;
+  const child = overlayChild;
+  // On Windows/macOS, overlay watches visible=false / parentPid and disposes NotifyIcon cleanly;
+  // wait 1.5s before falling back to SIGTERM/TerminateProcess to avoid ghost tray icons.
+  setTimeout(() => {
+    if (child && !child.killed && child.exitCode === null) {
+      try { child.kill(); } catch {}
+    }
+    if (overlayChild === child) overlayChild = null;
+  }, 1500).unref?.();
+}
+
 process.on("exit", () => {
   if (overlayChild && !overlayChild.killed) {
     try { overlayChild.kill(); } catch {}
   }
 });
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    if (overlayChild && !overlayChild.killed) {
+      try { overlayChild.kill(); } catch {}
+    }
+    process.exit(0);
+  });
+}
 
 const prevOverlayState = readJsonSafe(overlayStatePath, {}) || {};
 let flashSeq = prevOverlayState.flashSeq || 0;
 let balloonSeq = prevOverlayState.balloonSeq || 0;
 let lastForceFlash = false;
 let testAlertUntilMs = 0;
+let lastOverlayPayloadSig = "";
 let lastBalloon = {
   title: prevOverlayState.balloonTitle || "",
   body: prevOverlayState.balloonBody || "",
@@ -310,10 +427,14 @@ function syncOverlayState(bumpFlash = false, overrideHighlight = null, opts = {}
       }
     }
     if (lines.length === 0) {
-      lines.push("Project Hub 运行正常，当前无活跃讨论串。\n左键点击打开 Antigravity，右键可静音或隐藏浮窗。");
+      lines.push(
+        process.platform === "darwin"
+          ? "Project Hub 运行正常，当前无活跃讨论串。\n点击菜单可打开 Antigravity、静音或隐藏图标。"
+          : "Project Hub 运行正常，当前无活跃讨论串。\n左键点击打开 Antigravity，右键可静音或隐藏托盘图标。"
+      );
     }
 
-    writeJsonAtomic(overlayStatePath, {
+    const payloadCore = {
       waitingCount: waitingItems.length,
       workingCount: workingItems.length,
       readyCount: readyItems.length,
@@ -325,7 +446,16 @@ function syncOverlayState(bumpFlash = false, overrideHighlight = null, opts = {}
       balloonTitle: lastBalloon.title,
       balloonBody: lastBalloon.body,
       balloonLevel: lastBalloon.level,
-      testAlertUntilMs,
+      testAlertUntilMs
+    };
+    const nextSig = JSON.stringify(payloadCore);
+    if (!bumpFlash && !opts.balloonTitle && !opts.isTest && nextSig === lastOverlayPayloadSig && fs.existsSync(overlayStatePath)) {
+      return;
+    }
+    lastOverlayPayloadSig = nextSig;
+
+    writeJsonAtomic(overlayStatePath, {
+      ...payloadCore,
       updatedAt: nowIso()
     });
   } catch (e) {
@@ -333,15 +463,25 @@ function syncOverlayState(bumpFlash = false, overrideHighlight = null, opts = {}
   }
 }
 
-// Startup diagnostics (never log secret token values)
+// Startup diagnostics (never log secret token values); probe --help asynchronously so first heartbeat is immediate
 const agentApi = findAgentApi();
-const agentApiHelp = agentApi.found
-  ? {
-      root: runAgentApi(agentApi, ["--help"], 5000).stdout.slice(0, 600),
-      sendMessage: runAgentApi(agentApi, ["send-message", "--help"], 5000).stdout.slice(0, 600),
-      newConv: runAgentApi(agentApi, ["new-conversation", "--help"], 5000).stdout.slice(0, 600)
-    }
-  : null;
+let agentApiHelp = null;
+if (agentApi.found) {
+  Promise.all([
+    runAgentApiAsync(agentApi, ["--help"], 5000),
+    runAgentApiAsync(agentApi, ["send-message", "--help"], 5000),
+    runAgentApiAsync(agentApi, ["new-conversation", "--help"], 5000)
+  ])
+    .then(([root, sendMessage, newConv]) => {
+      agentApiHelp = {
+        root: root.stdout.slice(0, 600),
+        sendMessage: sendMessage.stdout.slice(0, 600),
+        newConv: newConv.stdout.slice(0, 600)
+      };
+      publishHeartbeat();
+    })
+    .catch(() => {});
+}
 
 const safeEnvKeys = Object.keys(process.env)
   .filter((k) => /^(ANTIGRAVITY_|PLUGIN_|PROJECT_HUB_)/i.test(k))
@@ -447,15 +587,24 @@ async function executeRoutine(proj, routine, slotKey = "", { force = false } = {
     .join("\n\n");
 
   const title = `[例程] ${routine.name}`;
+  const preThreadId = `th_${crypto.randomBytes(5).toString("hex")}`;
   if (convCfg.available) {
     const conv = await createConversation({
       projectId: proj.antigravityProjectId || undefined,
       title,
       model: chosenModel,
       tags: ["project-hub", "thread", "routine", proj.key],
-      promptText: fullPrompt
+      promptText: fullPrompt,
+      globalDataDir
     });
+    // Register conversation IMMEDIATELY before DB insert to win the SessionStart hook race
+    if (conv?.id) {
+      try {
+        registerThreadConversation(proj.key, preThreadId, conv.id, title, globalDataDir);
+      } catch {}
+    }
     const th = createThreadRecord(proj.defaultDir, {
+      id: preThreadId,
       conversationId: conv.id,
       title,
       brief: routine.prompt,
@@ -464,7 +613,6 @@ async function executeRoutine(proj, routine, slotKey = "", { force = false } = {
       status: "working",
       statusSummary: `定时例程已触发 (${routine.cron})`
     });
-    registerThreadConversation(proj.key, th.id, conv.id, title, globalDataDir);
     syncOverlayState(false);
     return { ok: true, mode: "new_thread", threadId: th.id, conversationId: conv.id };
   }
@@ -472,15 +620,37 @@ async function executeRoutine(proj, routine, slotKey = "", { force = false } = {
   if (agentApi.found) {
     const args = ["new-conversation", `--title=${title}`];
     if (chosenModel && chosenModel !== "inherit") args.push(`--model=${chosenModel}`);
-    args.push(fullPrompt);
-    const res = runAgentApi(agentApi, args, 45000);
-    return { ok: res.status === 0 && !res.error, mode: "agentapi_new_conversation", res };
+    args.push("--", fullPrompt);
+    const res = await runAgentApiAsync(agentApi, args, 45000);
+    const ok = res.status === 0 && !res.error;
+    const convIdMatch = res.stdout.match(UUID_EXTRACT_RE);
+    if (ok && convIdMatch) {
+      const createdCid = convIdMatch[0];
+      try {
+        const th = createThreadRecord(proj.defaultDir, {
+          id: preThreadId,
+          conversationId: createdCid,
+          title,
+          brief: routine.prompt,
+          model: chosenModel,
+          workDir: proj.defaultDir,
+          status: "working",
+          statusSummary: `定时例程已触发 (${routine.cron})`
+        });
+        registerThreadConversation(proj.key, th.id, createdCid, title, globalDataDir);
+        syncOverlayState(false);
+      } catch {}
+    }
+    return { ok, mode: "agentapi_new_conversation", res };
   }
 
   return { ok: false, error: "Neither ConversationService nor agentapi available" };
 }
 
+let routinesTicking = false;
 async function checkRoutinesTick() {
+  if (routinesTicking) return;
+  routinesTicking = true;
   const now = new Date();
   const slot = minuteSlotKey(now);
   try {
@@ -498,6 +668,8 @@ async function checkRoutinesTick() {
           continue;
         }
         if (due) {
+          // Atomically claim the minute slot so overlapping restarts can never double-fire
+          if (!claimRoutineSlot(proj.defaultDir, r.id, slot)) continue;
           console.log(`[hub-daemon] routine due: project=${proj.key} routine=${r.name} (${r.cron})`);
           try {
             const res = await executeRoutine(proj, r, slot);
@@ -510,6 +682,8 @@ async function checkRoutinesTick() {
     }
   } catch (e) {
     console.error(`[hub-daemon] checkRoutinesTick error: ${e.message}`);
+  } finally {
+    routinesTicking = false;
   }
 }
 
@@ -517,7 +691,19 @@ async function handleEvent(filePath) {
   if (!fs.existsSync(filePath)) return;
   const ev = readJsonSafe(filePath, null);
   if (!ev) {
+    // Grace retry for files <500ms old in case a Windows writer just hit non-atomic fallback
+    try {
+      const st = fs.statSync(filePath);
+      if (Date.now() - st.mtimeMs < 500) return;
+    } catch {
+      return;
+    }
     archiveEventFile(filePath, false, { error: "Unreadable JSON event" }, globalDataDir);
+    return;
+  }
+
+  if (ev.expiresAt && Date.now() > Number(ev.expiresAt)) {
+    archiveEventFile(filePath, false, { error: `Expired queued event ${ev.type}` }, globalDataDir);
     return;
   }
 
@@ -594,10 +780,7 @@ async function handleEvent(filePath) {
       ensureOverlayRunning(true);
     } else if (act === "hide") {
       saveOverlayPrefs({ visible: false });
-      if (overlayChild && !overlayChild.killed) {
-        try { overlayChild.kill(); } catch {}
-        overlayChild = null;
-      }
+      stopOverlayGracefully();
     } else if (act === "mute") {
       saveOverlayPrefs({ muted: true });
     } else if (act === "unmute") {
@@ -611,19 +794,28 @@ async function handleEvent(filePath) {
   }
 
   if (ev.type === "notify_user") {
-    const shouldFlash = Boolean(ev.flash) || ev.level === "waiting" || ev.level === "error";
+    const shouldFlash =
+      ev.flash !== undefined
+        ? Boolean(ev.flash)
+        : ev.level === "waiting" || ev.level === "error";
     const isTest = Boolean(ev.isTest) || /提醒测试/.test(String(ev.title || ""));
     const prefs = loadOverlayPrefs();
     const trayActive = prefs.visible !== false;
-    fireOsNotification(ev.title || "Project Hub", ev.body || "", Boolean(ev.silent));
+    fireOsNotification(ev.title || "Project Hub", ev.body || "", Boolean(ev.silent), ev.level || "waiting");
     syncOverlayState(
       shouldFlash,
       ev.level === "waiting" || ev.level === "error" ? ev.body : null,
       {
         forceFlash: Boolean(ev.forceFlash || isTest),
         isTest,
-        balloonTitle: trayActive && (isTest || ev.level === "waiting" || ev.level === "error") ? ev.title || "Project Hub · 提醒" : "",
-        balloonBody: trayActive && (isTest || ev.level === "waiting" || ev.level === "error") ? ev.body || "" : "",
+        balloonTitle:
+          trayActive && !prefs.muted && (isTest || ev.level === "waiting" || ev.level === "error")
+            ? ev.title || "Project Hub · 提醒"
+            : "",
+        balloonBody:
+          trayActive && !prefs.muted && (isTest || ev.level === "waiting" || ev.level === "error")
+            ? ev.body || ""
+            : "",
         balloonLevel: ev.level || "info"
       }
     );
@@ -669,9 +861,22 @@ async function handleEvent(filePath) {
       return;
     }
 
+    const markFollowupFailed = (reasonText) => {
+      if (!isThreadFollowup || !proj || !ev.threadId) return;
+      try {
+        updateThreadRecord(proj.defaultDir, ev.threadId, {
+          status: "error",
+          statusSummary: `追问投递失败：${String(reasonText || "").slice(0, 90)}`,
+          waitingReason: `追问未能投递：${String(reasonText || "").slice(0, 200)}`,
+          unread: true
+        });
+        syncOverlayState(false);
+      } catch {}
+    };
+
     if (convCfg.available && !ev.skipIdleCheck) {
       try {
-        const conv = await getConversation(convId);
+        const conv = await getConversation(convId, globalDataDir);
         const runState = conv?.state?.runState;
         if (runState === "RUN_STATE_RUNNING") {
           const attempts = (ev.attempts || 0) + 1;
@@ -685,22 +890,25 @@ async function handleEvent(filePath) {
             );
             return;
           }
-          archiveEventFile(
-            filePath,
-            false,
-            { error: `Target conversation stayed RUN_STATE_RUNNING after ${WAKE_MAX_ATTEMPTS} retries` },
-            globalDataDir
-          );
+          const errStr = `Target conversation stayed RUN_STATE_RUNNING after ${WAKE_MAX_ATTEMPTS} retries`;
+          markFollowupFailed(errStr);
+          archiveEventFile(filePath, false, { error: errStr }, globalDataDir);
           return;
         }
       } catch (e) {
         if (/HTTP 404|not_found/i.test(String(e.message || ""))) {
-          archiveEventFile(
-            filePath,
-            false,
-            { error: `Target conversation ${convId} not found (possibly deleted): ${e.message}` },
-            globalDataDir
-          );
+          const errStr = `Target conversation ${convId} not found (possibly deleted): ${e.message}`;
+          markFollowupFailed(errStr);
+          archiveEventFile(filePath, false, { error: errStr }, globalDataDir);
+          return;
+        }
+        // Defer transient LS connection/timeout errors instead of blindly firing agentapi
+        const transientAttempts = (ev.transientAttempts || 0) + 1;
+        if (transientAttempts <= 5) {
+          ev.transientAttempts = transientAttempts;
+          ev.nextRetryAt = Date.now() + 2000 * transientAttempts;
+          writeJsonAtomic(filePath, ev);
+          console.error(`[hub-daemon] GetConversation transient error (retry ${transientAttempts}/5): ${e.message}`);
           return;
         }
         console.error(`[hub-daemon] GetConversation check warning: ${e.message}`);
@@ -708,32 +916,39 @@ async function handleEvent(filePath) {
     }
 
     if (!agentApi.found) {
+      markFollowupFailed("agentapi executable not found on PATH");
       archiveEventFile(filePath, false, { error: "agentapi executable not found on PATH" }, globalDataDir);
       return;
     }
 
     // Coalesce multiple queued wake_coordinator callbacks for the SAME Coordinator once it turns idle
-    // (cuts redundant Coordinator wakeups by 30–50% during high-concurrency Wave completions!)
+    // Respect each otherEv's own project paused state and cap total message size under Win32 CreateProcess limits!
     const coalesced = [];
+    let batchCharBudget = String(ev.message || "").length;
     if (!isThreadFollowup && !ev.skipIdleCheck) {
       const otherPending = listPendingEventFiles(globalDataDir);
       for (const otherPath of otherPending) {
-        if (otherPath === filePath || coalesced.length >= 5) continue;
+        if (otherPath === filePath || inFlightFiles.has(otherPath) || coalesced.length >= 5) continue;
         const otherEv = readJsonSafe(otherPath, null);
         if (
           otherEv &&
           otherEv.type === "wake_coordinator" &&
           otherEv.coordinatorConversationId === convId &&
-          !otherEv.skipIdleCheck &&
-          (!proj?.paused || otherEv.force)
+          !otherEv.skipIdleCheck
         ) {
+          const otherProj = otherEv.projectKey ? getProject(otherEv.projectKey, globalDataDir) : null;
+          if (otherProj?.paused && !otherEv.force) continue;
+          const addLen = String(otherEv.message || "").length + 120;
+          if (batchCharBudget + addLen > MAX_WIN_CMD_MSG_CHARS) continue;
+          batchCharBudget += addLen;
+          inFlightFiles.add(otherPath);
           coalesced.push({ filePath: otherPath, ev: otherEv });
         }
       }
     }
 
     let finalTitle = ev.title || "";
-    let finalMessage = ev.message;
+    let finalMessage = String(ev.message || "");
     if (coalesced.length > 0) {
       const allBatch = [ev, ...coalesced.map((c) => c.ev)];
       finalTitle = `批量讨论串汇报 (${allBatch.length} 条) · ${ev.projectName || proj?.name || "Project Hub"}`;
@@ -749,29 +964,56 @@ async function handleEvent(filePath) {
         `请一次性合并验收以上 ${allBatch.length} 条汇报：统一按需更新 \`MEMORY.md\` / \`memory/topics/\`（\`hub_memory_write\`）、各讨论串状态（\`hub_thread_update\`）与总览看板（\`hub_dashboard_upsert\`），然后仅用一份精炼总览汇报给用户（无需逐条重复；未经用户明确指示禁止自动续派新串）。`
       ].join("\n");
     }
+    if (finalMessage.length > MAX_WIN_CMD_MSG_CHARS + 2000) {
+      finalMessage = finalMessage.slice(0, MAX_WIN_CMD_MSG_CHARS) + "\n\n…(消息过长已截断，详见对应讨论串)…";
+    }
 
     const cmdArgs = ["send-message"];
     if (finalTitle) {
       cmdArgs.push(`--title=${finalTitle}`);
     }
-    cmdArgs.push(convId, finalMessage);
+    cmdArgs.push("--", convId, finalMessage);
 
-    const finalRes = runAgentApi(agentApi, cmdArgs, 45000);
-    lastEventAt = nowIso();
-    processedCount += 1 + coalesced.length;
-    const ok = finalRes.status === 0 && !finalRes.error;
-    if (ok) {
-      lastWakeSentAt.set(convId, Date.now());
+    let finalRes;
+    try {
+      finalRes = await runAgentApiAsync(agentApi, cmdArgs, 45000);
+      const ok = finalRes.status === 0 && !finalRes.error;
+      if (!ok) {
+        // Retry transient agentapi failures up to 4 times with backoff instead of dropping up to 6 coalesced callbacks!
+        const sendAttempts = (ev.sendAttempts || 0) + 1;
+        if (sendAttempts <= 4) {
+          const backoffMs = Math.min(20_000, 3000 * sendAttempts);
+          ev.sendAttempts = sendAttempts;
+          ev.nextRetryAt = Date.now() + backoffMs;
+          writeJsonAtomic(filePath, ev);
+          // Leave coalesced files untouched in pending/ so they will be retried cleanly too!
+          console.error(
+            `[hub-daemon] ${ev.type} id=${ev.id} send failed (retry ${sendAttempts}/4 in ${backoffMs}ms): status=${finalRes.status} err=${finalRes.error || finalRes.stderr.slice(0, 160)}`
+          );
+          return;
+        }
+        markFollowupFailed(finalRes.error || finalRes.stderr || `exit ${finalRes.status}`);
+      }
+
+      lastEventAt = nowIso();
+      processedCount += 1 + coalesced.length;
+      if (ok) {
+        lastWakeSentAt.set(convId, Date.now());
+      }
+      console.log(
+        `[hub-daemon] ${ev.type} id=${ev.id} batch=${1 + coalesced.length} ok=${ok} status=${finalRes.status} stderr=${finalRes.stderr.slice(0, 200)}`
+      );
+      archiveEventFile(filePath, ok, finalRes, globalDataDir);
+      for (const c of coalesced) {
+        archiveEventFile(c.filePath, ok, { ...finalRes, coalescedInto: ev.id }, globalDataDir);
+      }
+      syncOverlayState(false);
+      publishHeartbeat();
+    } finally {
+      for (const c of coalesced) {
+        inFlightFiles.delete(c.filePath);
+      }
     }
-    console.log(
-      `[hub-daemon] ${ev.type} id=${ev.id} batch=${1 + coalesced.length} ok=${ok} status=${finalRes.status} stderr=${finalRes.stderr.slice(0, 200)}`
-    );
-    archiveEventFile(filePath, ok, finalRes, globalDataDir);
-    for (const c of coalesced) {
-      archiveEventFile(c.filePath, ok, { ...finalRes, coalescedInto: ev.id }, globalDataDir);
-    }
-    syncOverlayState(false);
-    publishHeartbeat();
     return;
   }
 
@@ -819,14 +1061,50 @@ async function handleEvent(filePath) {
   }
 
   if (ev.type === "create_thread") {
+    const proj = ev.projectKey ? getProject(ev.projectKey, globalDataDir) : null;
     if (!agentApi.found) {
+      if (proj && ev.threadId) {
+        try {
+          updateThreadRecord(proj.defaultDir, ev.threadId, {
+            status: "error",
+            statusSummary: "创建失败：未找到 agentapi",
+            waitingReason: "agentapi executable not found on PATH",
+            unread: true
+          });
+        } catch {}
+      }
       archiveEventFile(filePath, false, { error: "agentapi executable not found on PATH" }, globalDataDir);
       return;
     }
-    const res = runAgentApi(agentApi, ["new-conversation", "--", ev.prompt], 45000);
+    const createArgs = ["new-conversation"];
+    if (ev.title) createArgs.push(`--title=${ev.title}`);
+    if (ev.model && ev.model !== "inherit") createArgs.push(`--model=${ev.model}`);
+    createArgs.push("--", ev.prompt);
+
+    const res = await runAgentApiAsync(agentApi, createArgs, 45000);
+    const ok = res.status === 0 && !res.error;
+    const convMatch = ok ? res.stdout.match(UUID_EXTRACT_RE) : null;
+    if (proj && ev.threadId) {
+      try {
+        if (ok && convMatch) {
+          const createdCid = convMatch[0];
+          updateThreadRecord(proj.defaultDir, ev.threadId, { conversationId: createdCid });
+          registerThreadConversation(proj.key, ev.threadId, createdCid, ev.title || "", globalDataDir);
+        } else if (!ok) {
+          updateThreadRecord(proj.defaultDir, ev.threadId, {
+            status: "error",
+            statusSummary: `创建讨论串失败：${(res.error || res.stderr || "exit " + res.status).slice(0, 90)}`,
+            waitingReason: (res.error || res.stderr || "agentapi new-conversation failed").slice(0, 200),
+            unread: true
+          });
+        }
+      } catch (e) {
+        console.error(`[hub-daemon] create_thread post-update warning: ${e.message}`);
+      }
+    }
     lastEventAt = nowIso();
     processedCount++;
-    archiveEventFile(filePath, res.status === 0 && !res.error, res, globalDataDir);
+    archiveEventFile(filePath, ok, { ...res, conversationId: convMatch?.[0] || null }, globalDataDir);
     syncOverlayState(false);
     publishHeartbeat();
     return;
@@ -835,19 +1113,58 @@ async function handleEvent(filePath) {
   archiveEventFile(filePath, false, { error: `Unknown event type: ${ev.type}` }, globalDataDir);
 }
 
-let ticking = false;
-async function pollLoop() {
-  if (ticking) return;
-  ticking = true;
+const inFlightFiles = new Set();
+const activeConvLocks = new Set();
+let updaterBusy = false;
+let activeFastWorkers = 0;
+const MAX_FAST_WORKERS = 8;
+
+function getEventLaneKey(ev) {
+  if (!ev) return { kind: "fast", key: null };
+  if (ev.type === "wake_coordinator") {
+    return { kind: "conv", key: `conv:${ev.coordinatorConversationId || "none"}` };
+  }
+  if (ev.type === "send_thread_message") {
+    return { kind: "conv", key: `conv:${ev.conversationId || "none"}` };
+  }
+  if (ev.type === "updater_action") {
+    return { kind: "updater", key: "updater" };
+  }
+  return { kind: "fast", key: null };
+}
+
+function pollLoop() {
   try {
     const files = listPendingEventFiles(globalDataDir);
     for (const f of files) {
-      await handleEvent(f);
+      if (inFlightFiles.has(f)) continue;
+      const ev = readJsonSafe(f, null);
+      if (ev?.nextRetryAt && Date.now() < ev.nextRetryAt) continue;
+
+      const lane = getEventLaneKey(ev);
+      if (lane.kind === "conv") {
+        if (activeConvLocks.has(lane.key)) continue;
+        activeConvLocks.add(lane.key);
+      } else if (lane.kind === "updater") {
+        if (updaterBusy) continue;
+        updaterBusy = true;
+      } else {
+        if (activeFastWorkers >= MAX_FAST_WORKERS) continue;
+        activeFastWorkers++;
+      }
+
+      inFlightFiles.add(f);
+      handleEvent(f)
+        .catch((e) => console.error(`[hub-daemon] handleEvent error (${path.basename(f)}): ${e?.message || e}`))
+        .finally(() => {
+          inFlightFiles.delete(f);
+          if (lane.kind === "conv") activeConvLocks.delete(lane.key);
+          else if (lane.kind === "updater") updaterBusy = false;
+          else activeFastWorkers = Math.max(0, activeFastWorkers - 1);
+        });
     }
   } catch (e) {
     console.error(`[hub-daemon] poll error: ${e.message}`);
-  } finally {
-    ticking = false;
   }
 }
 
@@ -864,6 +1181,11 @@ setInterval(() => {
   const { removed } = pruneRuntimeStorage(globalDataDir);
   if (removed > 0) {
     console.log(`[hub-daemon] periodic pruned ${removed} stale runtime file(s)`);
+  }
+  // Evict stale lastWakeSentAt timestamps (> 1 hour)
+  const cutoff = Date.now() - 3600_000;
+  for (const [k, ts] of lastWakeSentAt.entries()) {
+    if (ts < cutoff) lastWakeSentAt.delete(k);
   }
 }, 600000);
 

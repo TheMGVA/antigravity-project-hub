@@ -4,6 +4,14 @@
  * Supports: *, *\/n, a, a-b, a-b/n, comma-separated lists, and dow 7 == 0 (Sunday).
  */
 
+function parseStrictInt(raw, context) {
+  const s = String(raw ?? "").trim();
+  if (!/^\d+$/.test(s)) {
+    throw new Error(`Invalid cron integer (${context}): ${raw}`);
+  }
+  return Number(s);
+}
+
 function parseField(raw, min, max, isDow = false) {
   const token = String(raw || "").trim();
   if (!token) throw new Error("Empty cron field");
@@ -15,37 +23,39 @@ function parseField(raw, min, max, isDow = false) {
 
     let rangePart = p;
     let step = 1;
+    let hasSlash = false;
     if (p.includes("/")) {
-      const [r, s] = p.split("/");
-      rangePart = r;
-      step = Number(s);
-      if (!Number.isInteger(step) || step <= 0) {
+      hasSlash = true;
+      const slashParts = p.split("/");
+      if (slashParts.length !== 2 || !slashParts[0].trim() || !slashParts[1].trim()) {
+        throw new Error(`Invalid cron step syntax: ${p}`);
+      }
+      rangePart = slashParts[0].trim();
+      step = parseStrictInt(slashParts[1], p);
+      if (step <= 0) {
         throw new Error(`Invalid cron step: ${p}`);
       }
     }
 
+    const effMax = isDow ? 7 : max;
     let start;
     let end;
     if (rangePart === "*") {
       start = min;
       end = max;
     } else if (rangePart.includes("-")) {
-      const [a, b] = rangePart.split("-").map(Number);
-      if (!Number.isInteger(a) || !Number.isInteger(b)) {
+      const dashParts = rangePart.split("-");
+      if (dashParts.length !== 2 || !dashParts[0].trim() || !dashParts[1].trim()) {
         throw new Error(`Invalid cron range: ${p}`);
       }
-      start = a;
-      end = b;
+      start = parseStrictInt(dashParts[0], p);
+      end = parseStrictInt(dashParts[1], p);
     } else {
-      const val = Number(rangePart);
-      if (!Number.isInteger(val)) {
-        throw new Error(`Invalid cron value: ${p}`);
-      }
+      const val = parseStrictInt(rangePart, p);
       start = val;
-      end = p.includes("/") ? max : val;
+      end = hasSlash ? effMax : val;
     }
 
-    const effMax = isDow ? 7 : max;
     if (start < min || end > effMax || start > end) {
       throw new Error(`Cron field out of range (${min}-${max}): ${p}`);
     }
@@ -70,8 +80,8 @@ export function parseCron(expr) {
     daysOfMonth: parseField(parts[2], 1, 31),
     months: parseField(parts[3], 1, 12),
     daysOfWeek: parseField(parts[4], 0, 6, true),
-    domWildcard: parts[2] === "*",
-    dowWildcard: parts[4] === "*"
+    domWildcard: parts[2] === "*" || parts[2].startsWith("*/"),
+    dowWildcard: parts[4] === "*" || parts[4].startsWith("*/")
   };
 }
 

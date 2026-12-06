@@ -1,10 +1,14 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { listThreads } from "./db.mjs";
 import { readPinnedFiles } from "./library.mjs";
 import { getMemoryStatus } from "./memory.mjs";
-import { ensureDir, getProjectHubPaths, readJsonSafe } from "./paths.mjs";
+import { ensureDir, getProjectHubPaths, normalizePathWin, readJsonSafe, writeFileAtomic } from "./paths.mjs";
+
+const completionsCache = new Map();
+const COMPLETIONS_TTL_MS = 12_000;
 
 const IGNORE_DIRS = new Set([
   ".git",
@@ -27,45 +31,49 @@ const IGNORE_DIRS = new Set([
 
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MiB safety cap
 
-function collectProjectEntries(rootDir, { maxFiles = 120, maxDirs = 60, maxDepth = 4 } = {}) {
+function collectProjectEntries(rootDir, { maxFiles = 120, maxDirs = 60, maxDepth = 4, maxVisited = 1500 } = {}) {
   const files = [];
   const dirs = [];
   if (!rootDir || !fs.existsSync(rootDir)) return { files, dirs };
+  let visited = 0;
 
-  const walk = (dir, depth) => {
-    if (depth > maxDepth || (files.length >= maxFiles && dirs.length >= maxDirs)) return;
+  // Breadth-first traversal so root files and top-level directories are always collected before deep subdirectories
+  const queue = [{ dir: rootDir, depth: 0 }];
+  while (queue.length > 0 && visited < maxVisited && (files.length < maxFiles || dirs.length < maxDirs)) {
+    const { dir, depth } = queue.shift();
+    if (depth > maxDepth) continue;
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
-      return;
+      continue;
     }
-    // Sort directories before files alphabetically for predictable completion order
     entries.sort((a, b) => {
       if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
     for (const ent of entries) {
-      if (files.length >= maxFiles && dirs.length >= maxDirs) break;
-      if (ent.name.startsWith(".") && ent.name !== ".env.example" && ent.name !== ".gemini") continue;
+      visited++;
+      if (visited >= maxVisited || (files.length >= maxFiles && dirs.length >= maxDirs)) break;
+      if (ent.name.startsWith(".") && ent.name !== ".env.example") continue;
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) {
         if (IGNORE_DIRS.has(ent.name)) continue;
         const rel = path.relative(rootDir, full).replace(/\\/g, "/");
-        if (dirs.length < maxDirs && depth < 3 && ent.name !== ".gemini") {
+        if (dirs.length < maxDirs && depth < 3) {
           dirs.push({ name: `${ent.name}/`, rel: `${rel}/`, path: full });
         }
-        walk(full, depth + 1);
+        if (depth < maxDepth) {
+          queue.push({ dir: full, depth: depth + 1 });
+        }
       } else if (ent.isFile()) {
         if (files.length >= maxFiles) continue;
-        if (dir.endsWith(".gemini") || dir.includes(`${path.sep}.gemini${path.sep}`)) continue;
         const rel = path.relative(rootDir, full).replace(/\\/g, "/");
         files.push({ name: ent.name, rel, path: full });
       }
     }
-  };
+  }
 
-  walk(rootDir, 0);
   return { files, dirs };
 }
 
@@ -73,13 +81,15 @@ function discoverRuleFiles(proj) {
   const rules = [];
   const seen = new Set();
   const addRule = (filePath, label, rel) => {
-    if (!filePath || seen.has(filePath) || !fs.existsSync(filePath)) return;
+    if (!filePath || !fs.existsSync(filePath)) return;
+    const norm = normalizePathWin(filePath);
+    if (seen.has(norm)) return;
     try {
       if (!fs.statSync(filePath).isFile()) return;
     } catch {
       return;
     }
-    seen.add(filePath);
+    seen.add(norm);
     rules.push({ kind: "rule", label, rel, path: filePath });
   };
 
@@ -96,8 +106,9 @@ function discoverRuleFiles(proj) {
     : [{ path: proj.defaultDir, label: path.basename(proj.defaultDir), isDefault: true }];
 
   for (const dirObj of roots) {
+    if (!dirObj?.path) continue;
     const base = dirObj.path;
-    const prefix = dirObj.isDefault ? "" : `${dirObj.label}/`;
+    const prefix = dirObj.isDefault ? "" : `${dirObj.label || path.basename(base)}/`;
     addRule(path.join(base, "AGENTS.md"), `${prefix}AGENTS.md`, "项目 Agent 规则");
     addRule(path.join(base, "GEMINI.md"), `${prefix}GEMINI.md`, "项目 Gemini 规则");
     const rulesDir = path.join(base, ".gemini", "rules");
@@ -162,9 +173,11 @@ function discoverMcpServers() {
 
 function readSkillHeader(skillMdPath, sourceTag) {
   try {
-    const raw = fs.readFileSync(skillMdPath, "utf8").slice(0, 1400);
-    const nameMatch = raw.match(/^name:\s*(.+)$/m);
-    const descMatch = raw.match(/^description:\s*(?:>-?\s*\n\s*)?(.+)$/m);
+    const raw = fs.readFileSync(skillMdPath, "utf8").slice(0, 1800);
+    const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    const fm = fmMatch ? fmMatch[1] : "";
+    const nameMatch = fm.match(/^name:\s*(.+)$/m);
+    const descMatch = fm.match(/^description:\s*(?:[>|][-+]?\s*\r?\n\s*)?(.+)$/m);
     const folderName = path.basename(path.dirname(skillMdPath));
     return {
       name: (nameMatch ? nameMatch[1].trim().replace(/^["']|["']$/g, "") : folderName),
@@ -339,7 +352,14 @@ const BUILTIN_PANEL_COMMANDS = [
   }
 ];
 
-export function getThreadComposerCompletions(proj) {
+export function getThreadComposerCompletions(proj, { bypassCache = false } = {}) {
+  const cacheKey = `${proj.key}|${proj.defaultDir}|${(proj.linkedDirs || []).map((d) => d?.path || "").join(",")}`;
+  if (!bypassCache) {
+    const cached = completionsCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < COMPLETIONS_TTL_MS) {
+      return cached.data;
+    }
+  }
   const pinned = readPinnedFiles(proj.defaultDir) || [];
   const pinnedMentions = [];
   const rootFolders = [];
@@ -348,12 +368,15 @@ export function getThreadComposerCompletions(proj) {
   const seenPaths = new Set();
 
   for (const p of pinned) {
-    if (!p?.path || seenPaths.has(p.path)) continue;
-    seenPaths.add(p.path);
+    if (!p?.path) continue;
+    const norm = normalizePathWin(p.path);
+    if (seenPaths.has(norm)) continue;
+    seenPaths.add(norm);
+    const baseLbl = String(p.label || path.basename(p.path) || p.path).replace(/[\\/]+$/, "");
     pinnedMentions.push({
       kind: p.isDir ? "dir" : "file",
       pinned: true,
-      label: p.isDir ? `${String(p.label || path.basename(p.path)).replace(/\/+$/, "")}/` : (p.label || path.basename(p.path)),
+      label: p.isDir ? `${baseLbl}/` : (p.label || path.basename(p.path)),
       rel: p.isDir ? `置顶文件夹 · ${p.path}` : (p.label || path.basename(p.path)),
       path: p.path
     });
@@ -365,9 +388,10 @@ export function getThreadComposerCompletions(proj) {
 
   for (const dirObj of dirRoots) {
     if (!dirObj?.path || !fs.existsSync(dirObj.path)) continue;
-    const baseLabel = dirObj.label || path.basename(dirObj.path) || dirObj.path;
-    if (!seenPaths.has(dirObj.path)) {
-      seenPaths.add(dirObj.path);
+    const baseLabel = String(dirObj.label || path.basename(dirObj.path) || dirObj.path).replace(/[\\/]+$/, "");
+    const rootNorm = normalizePathWin(dirObj.path);
+    if (!seenPaths.has(rootNorm)) {
+      seenPaths.add(rootNorm);
       rootFolders.push({
         kind: "dir",
         pinned: false,
@@ -379,8 +403,9 @@ export function getThreadComposerCompletions(proj) {
 
     const collected = collectProjectEntries(dirObj.path, { maxFiles: 120, maxDirs: 60, maxDepth: 4 });
     for (const d of collected.dirs) {
-      if (seenPaths.has(d.path) || subFolders.length >= 70) continue;
-      seenPaths.add(d.path);
+      const dn = normalizePathWin(d.path);
+      if (seenPaths.has(dn) || subFolders.length >= 70) continue;
+      seenPaths.add(dn);
       subFolders.push({
         kind: "dir",
         pinned: false,
@@ -390,8 +415,9 @@ export function getThreadComposerCompletions(proj) {
       });
     }
     for (const f of collected.files) {
-      if (seenPaths.has(f.path) || files.length >= 160) continue;
-      seenPaths.add(f.path);
+      const fn = normalizePathWin(f.path);
+      if (seenPaths.has(fn) || files.length >= 160) continue;
+      seenPaths.add(fn);
       files.push({
         kind: "file",
         pinned: false,
@@ -455,18 +481,39 @@ export function getThreadComposerCompletions(proj) {
       template: `请先使用 read_file 阅读技能文档 \`${s.path}\` 并严格遵循其指引完成以下任务：`
     }));
 
-  return {
+  const result = {
     mentions: [...pinnedMentions, ...rootFolders, ...subFolders, ...topics, ...rules, ...threads, ...files, ...mcpServers],
     slashCommands: [...BUILTIN_PANEL_COMMANDS, ...skills]
   };
+  if (completionsCache.size > 24) completionsCache.clear();
+  completionsCache.set(cacheKey, { ts: Date.now(), data: result });
+  return result;
 }
 
 export function stageThreadAttachment(defaultDir, { filename, base64Data }) {
-  const rawName = path.basename(String(filename || "attachment.bin")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim();
-  const safeName = rawName || "attachment.bin";
-  const cleanB64 = String(base64Data || "").replace(/^data:[^;]+;base64,/, "").trim();
+  let rawName = path
+    .basename(String(filename || "attachment.bin"))
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+    .replace(/[. ]+$/g, "")
+    .trim();
+  if (!rawName || rawName === "." || rawName === "..") rawName = "attachment.bin";
+  // Cap filename length (preserving extension) to avoid ENAMETOOLONG on Windows
+  if (rawName.length > 120) {
+    const ext = path.extname(rawName).slice(0, 20);
+    const stem = rawName.slice(0, Math.max(1, 120 - ext.length));
+    rawName = stem + ext;
+  }
+  const safeName = rawName;
+  const cleanB64 = String(base64Data || "").replace(/^data:[^,]*;base64,/i, "").trim();
   if (!cleanB64) {
     throw new Error("附件内容为空");
+  }
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(cleanB64)) {
+    throw new Error("附件 Base64 数据格式无效");
+  }
+  const maxB64Len = Math.ceil((MAX_ATTACHMENT_BYTES * 4) / 3) + 64;
+  if (cleanB64.length > maxB64Len) {
+    throw new Error(`单个附件超过 ${(MAX_ATTACHMENT_BYTES / (1024 * 1024)).toFixed(0)} MB 上限`);
   }
   const buf = Buffer.from(cleanB64, "base64");
   if (buf.length === 0) {
@@ -477,12 +524,20 @@ export function stageThreadAttachment(defaultDir, { filename, base64Data }) {
   }
 
   const paths = getProjectHubPaths(defaultDir);
-  const uploadsDir = path.join(paths.hubDir, "uploads");
+  const uploadsDir = paths.uploadsDir;
   ensureDir(uploadsDir);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const finalName = `${stamp}-${safeName}`;
+  const suffix = crypto.randomBytes(4).toString("hex");
+  const finalName = `${stamp}-${suffix}-${safeName}`;
   const outPath = path.join(uploadsDir, finalName);
-  fs.writeFileSync(outPath, buf);
+  const tmpPath = `${outPath}.tmp.${process.pid}`;
+  try {
+    fs.writeFileSync(tmpPath, buf);
+    fs.renameSync(tmpPath, outPath);
+  } catch (e) {
+    try { fs.unlinkSync(tmpPath); } catch {}
+    fs.writeFileSync(outPath, buf);
+  }
 
   return {
     filename: safeName,

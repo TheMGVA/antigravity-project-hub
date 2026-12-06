@@ -20,6 +20,8 @@ import {
   addActivityLog,
   createThreadRecord,
   deleteRoutine,
+  getProjectDbSnapshot,
+  getProjectThreadCounts,
   getRoutineById,
   getThreadByConversationId,
   getThreadById,
@@ -39,6 +41,7 @@ import {
 } from "../core/memory.mjs";
 import {
   browseProjectFolder,
+  isPathAllowedInProject,
   listLibraryArtifacts,
   readPinnedFiles,
   readProjectTextPreview,
@@ -66,9 +69,15 @@ import {
   isConversationApiAvailable,
   updateConversation
 } from "../core/conversation_client.mjs";
-import { normalizePathWin, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
+import {
+  isPathWithin,
+  normalizePathWin,
+  readJsonSafe,
+  resolveGlobalDataDir,
+  writeJsonAtomic
+} from "../core/paths.mjs";
 import { reconcileResolvedThreadArchives, syncExistingProjectConversations } from "../core/upgrade.mjs";
-import { handleUpdaterAction, readPersistedUpdateStatus } from "../core/updater.mjs";
+import { getInstalledPluginVersion, handleUpdaterAction, readPersistedUpdateStatus } from "../core/updater.mjs";
 import { readThreadTranscript } from "../core/transcript.mjs";
 import { computeProjectUsageSummary } from "../core/usage.mjs";
 import { getThreadComposerCompletions, stageThreadAttachment } from "../core/composer.mjs";
@@ -80,11 +89,16 @@ const pluginRoot = fs.existsSync(path.join(__dirname, "app.html"))
   : path.resolve(__dirname, "..", "..");
 const globalDataDir = resolveGlobalDataDir();
 const uiPrefsPath = path.join(globalDataDir, "ui-prefs.json");
+const SERVER_VERSION = (() => {
+  const v = getInstalledPluginVersion(pluginRoot);
+  return v && v !== "0.0.0" ? v : "1.5.0";
+})();
 
 function loadUiPrefs() {
   const raw = readJsonSafe(uiPrefsPath, null);
   return {
-    railCollapsed: Boolean(raw?.railCollapsed)
+    railCollapsed: Boolean(raw?.railCollapsed),
+    inspectorCollapsed: Boolean(raw?.inspectorCollapsed)
   };
 }
 
@@ -100,7 +114,7 @@ const APP_ONLY_META = { ui: { visibility: ["app"] } };
 
 const server = new McpServer({
   name: "project-hub",
-  version: "1.4.3"
+  version: SERVER_VERSION
 });
 
 function okJson(summaryText, structured) {
@@ -129,28 +143,85 @@ function errText(message) {
   };
 }
 
+const PROJECT_PATCH_SCHEMA = z.object({
+  name: z.string().min(1).max(120).optional(),
+  description: z.string().max(4000).optional(),
+  icon: z.string().max(40).optional(),
+  color: z.string().max(32).optional(),
+  antigravityProjectId: z.string().nullable().optional(),
+  coordinatorConversationId: z.string().nullable().optional(),
+  linkedDirs: z
+    .array(
+      z.union([
+        z.string().min(1),
+        z.object({
+          path: z.string().min(1),
+          label: z.string().optional(),
+          isDefault: z.boolean().optional()
+        })
+      ])
+    )
+    .optional(),
+  models: z
+    .object({
+      coordinator: z.string().optional(),
+      threadDefault: z.string().optional(),
+      customPresets: z.array(z.string()).optional()
+    })
+    .passthrough()
+    .optional(),
+  memoryConfig: z
+    .object({
+      warnBytes: z.number().int().min(1024).optional(),
+      softLimitBytes: z.number().int().min(2048).optional()
+    })
+    .passthrough()
+    .optional(),
+  paused: z.boolean().optional(),
+  archiveResolvedThreads: z.boolean().optional(),
+  crossProjectReadAllowlist: z.array(z.string()).optional(),
+  notifications: z
+    .object({
+      toast: z.boolean().optional(),
+      sound: z.boolean().optional(),
+      overlay: z.boolean().optional(),
+      taskbarFlash: z.boolean().optional()
+    })
+    .passthrough()
+    .optional()
+});
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function isDirMatchingSession(targetDir, sessLike) {
   if (!targetDir || !sessLike) return false;
-  const normTarget = normalizePathWin(targetDir);
   const dirs = [
     sessLike.defaultDir,
     ...(Array.isArray(sessLike.linkedDirs) ? sessLike.linkedDirs : []),
     ...(Array.isArray(sessLike.workspacePaths) ? sessLike.workspacePaths : []),
     sessLike.cwd
-  ]
-    .filter(Boolean)
-    .map((d) => normalizePathWin(d));
-  return dirs.includes(normTarget);
+  ].filter(Boolean);
+  return dirs.some((d) => isPathWithin(targetDir, d) || isPathWithin(d, targetDir));
 }
 
 async function detectCurrentNativeSession() {
   const sess = readJsonSafe(path.join(globalDataDir, "last-active-session.json"), null);
   if (!sess?.conversationId) return null;
+  // Never propose a tracked worker thread as a new project's Coordinator
+  const convMatch = findProjectByConversation(sess.conversationId, globalDataDir);
+  if (convMatch?.mapping?.role === "thread") return null;
+
   let antigravityProjectId = null;
   let convTitle = "";
   if (isConversationApiAvailable(globalDataDir)) {
     try {
-      const conv = await getConversation(sess.conversationId);
+      const conv = await getConversation(sess.conversationId, globalDataDir);
       const pid = conv?.metadata?.projectId;
       if (pid && pid !== "outside-of-project") antigravityProjectId = pid;
       convTitle = conv?.annotations?.title || conv?.state?.summary || "";
@@ -168,7 +239,7 @@ async function detectCurrentNativeSession() {
   const nativeOwner = antigravityProjectId
     ? allProjects.find((p) => p.antigravityProjectId === antigravityProjectId) || null
     : null;
-  const convOwner = findProjectByConversation(sess.conversationId, globalDataDir)?.project || null;
+  const convOwner = convMatch?.project || null;
   const existingOwner = dirOwner || nativeOwner || convOwner || null;
 
   return {
@@ -190,19 +261,23 @@ async function detectCurrentNativeSession() {
   };
 }
 
-async function syncNativeArchiveOnStatusChange(proj, thread, newStatus) {
+async function syncNativeArchiveOnStatusChange(proj, thread, prevStatus, newStatus) {
   if (!thread?.conversationId) return { attempted: false, synced: null, reason: "no_conversation_id" };
   if (proj.archiveResolvedThreads === false) return { attempted: false, synced: null, reason: "auto_archive_disabled" };
-  if (newStatus !== "resolved" && newStatus !== "idle" && newStatus !== "working") {
+  const enteringResolved = newStatus === "resolved";
+  const leavingResolved = prevStatus === "resolved" && newStatus !== "resolved";
+  if (!enteringResolved && !leavingResolved) {
     return { attempted: false, synced: null, reason: "status_not_archive_mapped" };
   }
   if (!isConversationApiAvailable(globalDataDir)) {
     return { attempted: true, synced: false, error: "ConversationService unavailable" };
   }
   try {
-    await updateConversation(thread.conversationId, {
-      archived: newStatus === "resolved"
-    });
+    await updateConversation(
+      thread.conversationId,
+      { archived: enteringResolved },
+      globalDataDir
+    );
     return { attempted: true, synced: true, error: null };
   } catch (e) {
     console.error("[project-hub] archive sync warning:", e.message);
@@ -222,11 +297,11 @@ async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { fo
   let liveRunState = null;
   if (
     existing.conversationId &&
-    (effectivePatch.status === "resolved" || (existing.status === "resolved" && effectivePatch.status === "idle")) &&
+    (effectivePatch.status === "resolved" || (existing.status === "resolved" && effectivePatch.status && effectivePatch.status !== "resolved")) &&
     isConversationApiAvailable(globalDataDir)
   ) {
     try {
-      const conv = await getConversation(existing.conversationId);
+      const conv = await getConversation(existing.conversationId, globalDataDir);
       liveRunState = conv?.state?.runState || null;
     } catch {
       // Best-effort probe; never block offline local updates
@@ -254,13 +329,33 @@ async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { fo
     effectivePatch.status = "working";
   }
 
+  // Auto-clear stale waitingReason and unread when resolving unless explicitly overridden
+  if (effectivePatch.status === "resolved") {
+    if (effectivePatch.waitingReason === undefined) effectivePatch.waitingReason = "";
+    if (effectivePatch.unread === undefined) effectivePatch.unread = false;
+  }
+
   const updated = updateThreadRecord(proj.defaultDir, existing.id, effectivePatch);
   let archiveSynced = null;
   let archiveError = null;
   if (updated && effectivePatch.status) {
-    const archRes = await syncNativeArchiveOnStatusChange(proj, updated, effectivePatch.status);
+    const archRes = await syncNativeArchiveOnStatusChange(proj, updated, existing.status, effectivePatch.status);
     archiveSynced = archRes.synced;
     archiveError = archRes.error || null;
+  }
+  if (
+    updated &&
+    typeof effectivePatch.title === "string" &&
+    effectivePatch.title.trim() &&
+    updated.title !== existing.title &&
+    updated.conversationId &&
+    isConversationApiAvailable(globalDataDir)
+  ) {
+    try {
+      await updateConversation(updated.conversationId, { title: updated.title }, globalDataDir);
+    } catch (e) {
+      console.error("[project-hub] rename sync warning:", e.message);
+    }
   }
   return {
     blockedRunning: false,
@@ -298,11 +393,15 @@ async function attachNativeProjectCore({
     bindCoordinator(config.key, coordinatorConversationId, antigravityProjectId || null, globalDataDir);
     if (isConversationApiAvailable(globalDataDir)) {
       try {
-        await updateConversation(coordinatorConversationId, {
-          title: `[协调者] ${config.name}`,
-          pinned: true,
-          tags: ["project-hub", "coordinator", config.key]
-        });
+        await updateConversation(
+          coordinatorConversationId,
+          {
+            title: `[协调者] ${config.name}`,
+            pinned: true,
+            tags: ["project-hub", "coordinator", config.key]
+          },
+          globalDataDir
+        );
         pinned = true;
       } catch (e) {
         console.error("[project-hub] pin coordinator warning:", e.message);
@@ -322,46 +421,42 @@ function requireProject(projectKey) {
 function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   const daemon = readDaemonStatus(globalDataDir);
   const allProjects = listProjects(globalDataDir).filter((p) => !p.missing);
-  const projectSummaries = allProjects.map((p) => {
-    const threads = listThreads(p.defaultDir, { includeResolved: false });
-    const waitingCount = threads.filter((t) => t.status === "waiting_on_you" || t.status === "error").length;
-    const workingCount = threads.filter((t) => t.status === "working").length;
-    const readyCount = threads.filter((t) => t.status === "ready_for_review").length;
-    return {
-      key: p.key,
-      name: p.name,
-      description: p.description || "",
-      icon: p.icon || "folder",
-      color: p.color || "#2563eb",
-      defaultDir: p.defaultDir,
-      coordinatorConversationId: p.coordinatorConversationId || null,
-      paused: Boolean(p.paused),
-      waitingCount,
-      workingCount,
-      readyCount
-    };
-  });
-
-  const activeKey =
-    (selectedKey && allProjects.some((p) => p.key === selectedKey) ? selectedKey : null) ||
-    projectSummaries[0]?.key ||
+  const activeProjRaw =
+    (selectedKey ? allProjects.find((p) => p.key === selectedKey) : null) ||
+    allProjects[0] ||
     null;
+  const activeKey = activeProjRaw?.key || null;
 
   let activeProject = null;
-  if (activeKey) {
-    const p = requireProject(activeKey);
-    const threads = listThreads(p.defaultDir, { includeResolved: true });
+  let activeCounts = null;
+  if (activeProjRaw) {
+    const p = { ...activeProjRaw, missing: false };
+    const { threads, routines } = getProjectDbSnapshot(p.defaultDir);
     const mem = getMemoryStatus(p.defaultDir);
     const instr = readInstructions(p.defaultDir);
-    const artifacts = listLibraryArtifacts(p.defaultDir);
+    const artifacts = listLibraryArtifacts(p.defaultDir, { threads });
     const pinned = readPinnedFiles(p.defaultDir);
     const dashboards = listDashboards(p.defaultDir);
-    const routines = listRoutines(p.defaultDir);
+
+    let waitingCount = 0;
+    let workingCount = 0;
+    let readyCount = 0;
+    for (const t of threads) {
+      if (t.status === "waiting_on_you" || t.status === "error") waitingCount++;
+      else if (t.status === "working") workingCount++;
+      else if (t.status === "ready_for_review") readyCount++;
+    }
+    activeCounts = { waitingCount, workingCount, readyCount };
+
     let usagePreview = null;
     const subagentByThreadId = new Map();
     try {
-      const u = computeProjectUsageSummary(p);
+      const u = computeProjectUsageSummary(p, { threads, artifacts, pinned });
       usagePreview = {
+        inputTokens: u.totals.inputTokens,
+        cacheReadTokens: u.totals.cacheReadTokens,
+        cacheWriteTokens: u.totals.cacheWriteTokens || 0,
+        outputTokens: u.totals.outputTokens,
         totalTokens: u.totals.totalTokens,
         displayCost: u.totals.displayCost,
         currencySymbol: u.currencySymbol,
@@ -394,8 +489,26 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     };
   }
 
-  return {
-    version: "1.4.3",
+  const projectSummaries = allProjects.map((p) => {
+    const counts = p.key === activeKey && activeCounts ? activeCounts : getProjectThreadCounts(p.defaultDir);
+    return {
+      key: p.key,
+      name: p.name,
+      description: p.description || "",
+      icon: p.icon || "folder",
+      color: p.color || "#2563eb",
+      defaultDir: p.defaultDir,
+      coordinatorConversationId: p.coordinatorConversationId || null,
+      paused: Boolean(p.paused),
+      updatedAt: p.updatedAt || null,
+      waitingCount: counts.waitingCount,
+      workingCount: counts.workingCount,
+      readyCount: counts.readyCount
+    };
+  });
+
+  const snapCore = {
+    version: SERVER_VERSION,
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -410,6 +523,16 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     projects: projectSummaries,
     activeKey,
     activeProject
+  };
+  const snapshotRev = crypto
+    .createHash("sha1")
+    .update(JSON.stringify(snapCore))
+    .digest("hex")
+    .slice(0, 16);
+
+  return {
+    snapshotRev,
+    ...snapCore
   };
 }
 
@@ -437,6 +560,23 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
   let convId = existingConversationId || null;
   let dispatchMode = "existing";
 
+  // Pre-validate existingConversationId ownership BEFORE inserting into SQLite so no orphan thread rows are left on error
+  if (convId) {
+    const ownerCheck = findProjectByConversation(convId, globalDataDir);
+    if (ownerCheck && ownerCheck.project.key !== proj.key) {
+      throw new Error(
+        `跨项目会话冲突：对话 ${convId} 已归属项目「${ownerCheck.project.name}」(${ownerCheck.project.key})，禁止纳管至「${proj.key}」。`
+      );
+    }
+    if (ownerCheck?.mapping?.role === "coordinator" || proj.coordinatorConversationId === convId) {
+      throw new Error(`会话 ${convId} 是项目「${proj.name}」的协调者主对话，不能作为普通讨论串派发。`);
+    }
+    const dup = getThreadByConversationId(proj.defaultDir, convId);
+    if (dup) {
+      throw new Error(`该原生会话已在当前项目中纳管为讨论串「${dup.title}」(${dup.id})`);
+    }
+  }
+
   if (!convId) {
     if (isConversationApiAvailable(globalDataDir)) {
       const conv = await createConversation({
@@ -449,7 +589,8 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
           projectKey: proj.key,
           threadId: preThreadId,
           title
-        }
+        },
+        globalDataDir
       });
       convId = conv.id;
       dispatchMode = "conversation_service";
@@ -479,6 +620,7 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
         projectKey: proj.key,
         threadId: thread.id,
         title,
+        model: chosenModel,
         prompt: fullPrompt
       },
       globalDataDir
@@ -522,7 +664,7 @@ async function sendThreadFollowupCore(
   // Automatically unarchive native conversation if thread was resolved & auto-archived
   if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir)) {
     try {
-      await updateConversation(thread.conversationId, { archived: false });
+      await updateConversation(thread.conversationId, { archived: false }, globalDataDir);
     } catch {
       // Best-effort
     }
@@ -594,7 +736,10 @@ server.registerResource(
     mimeType: APP_MIME,
     _meta: {
       ui: {
-        prefersBorder: false
+        prefersBorder: false,
+        permissions: {
+          clipboardWrite: {}
+        }
       }
     }
   },
@@ -602,13 +747,21 @@ server.registerResource(
     const htmlPath = process.env.PROJECT_HUB_APP_HTML || path.join(pluginRoot, "dist", "app.html");
     const html = fs.existsSync(htmlPath)
       ? fs.readFileSync(htmlPath, "utf8")
-      : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${htmlPath}</p></body></html>`;
+      : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${escapeHtml(htmlPath)}</p></body></html>`;
     return {
       contents: [
         {
           uri: APP_URI,
           mimeType: APP_MIME,
-          text: html
+          text: html,
+          _meta: {
+            ui: {
+              prefersBorder: false,
+              permissions: {
+                clipboardWrite: {}
+              }
+            }
+          }
         }
       ]
     };
@@ -666,30 +819,35 @@ server.registerTool(
     inputSchema: {}
   },
   async () => {
-    const daemon = readDaemonStatus(globalDataDir);
-    const convCfg = getConversationServiceConfig();
-    const projects = listProjects(globalDataDir);
-    const payload = {
-      globalDataDir,
-      daemon,
-      conversationService: {
-        address: convCfg.address,
-        available: isConversationApiAvailable(globalDataDir),
-        directEnv: convCfg.available
-      },
-      projectCount: projects.length,
-      projects: projects.map((p) => ({
-        key: p.key,
-        name: p.name,
-        defaultDir: p.defaultDir,
-        coordinatorConversationId: p.coordinatorConversationId,
-        paused: Boolean(p.paused)
-      }))
-    };
-    return okJson(
-      `Project Hub status: daemon=${daemon.alive ? "alive" : "offline"}, projects=${projects.length}`,
-      payload
-    );
+    try {
+      const daemon = readDaemonStatus(globalDataDir);
+      const convCfg = getConversationServiceConfig();
+      const projects = listProjects(globalDataDir);
+      const payload = {
+        globalDataDir,
+        daemon,
+        conversationService: {
+          address: convCfg.address,
+          available: isConversationApiAvailable(globalDataDir),
+          directEnv: convCfg.available
+        },
+        projectCount: projects.length,
+        projects: projects.map((p) => ({
+          key: p.key,
+          name: p.name,
+          defaultDir: p.defaultDir,
+          coordinatorConversationId: p.coordinatorConversationId,
+          paused: Boolean(p.paused),
+          missing: Boolean(p.missing)
+        }))
+      };
+      return okJson(
+        `Project Hub status: daemon=${daemon.alive ? "alive" : "offline"}, projects=${projects.length}`,
+        payload
+      );
+    } catch (e) {
+      return errText(e.message);
+    }
   }
 );
 
@@ -704,34 +862,46 @@ server.registerTool(
     }
   },
   async ({ timeoutMs = 5000 }) => {
-    const { id } = enqueueEvent({ type: "ping_daemon" }, globalDataDir);
-    const q = getQueuePaths(globalDataDir);
-    const donePath = path.join(q.done, `${id}.json`);
-    const failPath = path.join(q.failed, `${id}.json`);
-    const deadline = Date.now() + timeoutMs;
+    try {
+      const { id, filePath: pendingPath } = enqueueEvent(
+        { type: "ping_daemon", expiresAt: Date.now() + timeoutMs + 3000 },
+        globalDataDir
+      );
+      const q = getQueuePaths(globalDataDir, { createDirs: false });
+      const donePath = path.join(q.done, `${id}.json`);
+      const failPath = path.join(q.failed, `${id}.json`);
+      const deadline = Date.now() + timeoutMs;
 
-    while (Date.now() < deadline) {
-      if (fs.existsSync(donePath)) {
-        const res = readJsonSafe(donePath, {});
-        return okJson(`hub-daemon responded to ping ${id}.`, {
-          ok: true,
-          eventId: id,
-          result: res.result,
-          daemon: readDaemonStatus(globalDataDir)
-        });
+      while (Date.now() < deadline) {
+        if (fs.existsSync(donePath)) {
+          const res = readJsonSafe(donePath, null);
+          if (res) {
+            return okJson(`hub-daemon responded to ping ${id}.`, {
+              ok: true,
+              eventId: id,
+              result: res.result,
+              daemon: readDaemonStatus(globalDataDir)
+            });
+          }
+        }
+        if (fs.existsSync(failPath)) {
+          const res = readJsonSafe(failPath, null);
+          if (res) {
+            return errText(`hub-daemon failed ping ${id}: ${JSON.stringify(res.result)}`);
+          }
+        }
+        await new Promise((r) => setTimeout(r, 100));
       }
-      if (fs.existsSync(failPath)) {
-        const res = readJsonSafe(failPath, {});
-        return errText(`hub-daemon failed ping ${id}: ${JSON.stringify(res.result)}`);
-      }
-      await new Promise((r) => setTimeout(r, 200));
+
+      try { fs.unlinkSync(pendingPath); } catch {}
+      return okJson(`Timed out waiting ${timeoutMs}ms for hub-daemon.`, {
+        ok: false,
+        eventId: id,
+        daemon: readDaemonStatus(globalDataDir)
+      });
+    } catch (e) {
+      return errText(e.message);
     }
-
-    return okJson(`Timed out waiting ${timeoutMs}ms for hub-daemon.`, {
-      ok: false,
-      eventId: id,
-      daemon: readDaemonStatus(globalDataDir)
-    });
   }
 );
 
@@ -939,34 +1109,38 @@ server.registerTool(
     inputSchema: {}
   },
   async () => {
-    const projects = listProjects(globalDataDir).map((p) => {
-      if (p.missing) return p;
-      const threads = listThreads(p.defaultDir, { includeResolved: false });
-      const mem = getMemoryStatus(p.defaultDir);
-      return {
-        key: p.key,
-        name: p.name,
-        description: p.description,
-        defaultDir: p.defaultDir,
-        linkedDirCount: (p.linkedDirs || []).length,
-        coordinatorConversationId: p.coordinatorConversationId,
-        antigravityProjectId: p.antigravityProjectId,
-        paused: Boolean(p.paused),
-        models: p.models,
-        counts: {
-          waiting: threads.filter((t) => t.status === "waiting_on_you" || t.status === "error").length,
-          working: threads.filter((t) => t.status === "working").length,
-          ready: threads.filter((t) => t.status === "ready_for_review").length,
-          idle: threads.filter((t) => t.status === "idle").length
-        },
-        memory: {
-          indexBytes: mem.index.bytes,
-          level: mem.index.level,
-          topicCount: mem.topics.length
-        }
-      };
-    });
-    return okJson(`Found ${projects.length} project(s).`, { projects });
+    try {
+      const projects = listProjects(globalDataDir).map((p) => {
+        if (p.missing) return p;
+        const counts = getProjectThreadCounts(p.defaultDir);
+        const mem = getMemoryStatus(p.defaultDir);
+        return {
+          key: p.key,
+          name: p.name,
+          description: p.description,
+          defaultDir: p.defaultDir,
+          linkedDirCount: (p.linkedDirs || []).length,
+          coordinatorConversationId: p.coordinatorConversationId,
+          antigravityProjectId: p.antigravityProjectId,
+          paused: Boolean(p.paused),
+          models: p.models,
+          counts: {
+            waiting: counts.waitingCount,
+            working: counts.workingCount,
+            ready: counts.readyCount,
+            idle: counts.idleCount
+          },
+          memory: {
+            indexBytes: mem.index.bytes,
+            level: mem.index.level,
+            topicCount: mem.topics.length
+          }
+        };
+      });
+      return okJson(`Found ${projects.length} project(s).`, { projects });
+    } catch (e) {
+      return errText(e.message);
+    }
   }
 );
 
@@ -982,29 +1156,34 @@ server.registerTool(
     }
   },
   async ({ projectKey, dirPath, conversationId }) => {
-    let proj = null;
-    if (projectKey) proj = getProject(projectKey, globalDataDir);
-    else if (conversationId) proj = findProjectByConversation(conversationId, globalDataDir)?.project;
-    else if (dirPath) proj = findProjectByDir(dirPath, globalDataDir);
+    try {
+      let proj = null;
+      if (projectKey) proj = getProject(projectKey, globalDataDir);
+      else if (conversationId) proj = findProjectByConversation(conversationId, globalDataDir)?.project;
+      else if (dirPath) proj = findProjectByDir(dirPath, globalDataDir);
 
-    if (!proj) return errText("Project not found for given selector.");
-    const threads = listThreads(proj.defaultDir, { includeResolved: true });
-    const memory = getMemoryStatus(proj.defaultDir);
-    const instructions = readInstructions(proj.defaultDir);
-    const dashboards = listDashboards(proj.defaultDir);
-    return okJson(`Project '${proj.name}' (${proj.key})`, {
-      project: proj,
-      instructions: { chars: instructions.chars, limitChars: instructions.limitChars },
-      memory: {
-        indexBytes: memory.index.bytes,
-        warnBytes: memory.index.warnBytes,
-        softLimitBytes: memory.index.softLimitBytes,
-        level: memory.index.level,
-        topics: memory.topics
-      },
-      dashboards,
-      threads
-    });
+      if (!proj) return errText("Project not found for given selector.");
+      if (proj.missing) return errText(`Project folder is missing on disk: ${proj.defaultDir}`);
+      const threads = listThreads(proj.defaultDir, { includeResolved: true });
+      const memory = getMemoryStatus(proj.defaultDir);
+      const instructions = readInstructions(proj.defaultDir);
+      const dashboards = listDashboards(proj.defaultDir);
+      return okJson(`Project '${proj.name}' (${proj.key})`, {
+        project: proj,
+        instructions: { chars: instructions.chars, limitChars: instructions.limitChars },
+        memory: {
+          indexBytes: memory.index.bytes,
+          warnBytes: memory.index.warnBytes,
+          softLimitBytes: memory.index.softLimitBytes,
+          level: memory.index.level,
+          topics: memory.topics
+        },
+        dashboards,
+        threads
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
   }
 );
 
@@ -1031,11 +1210,15 @@ server.registerTool(
       let pinned = false;
       if (isConversationApiAvailable(globalDataDir)) {
         try {
-          await updateConversation(coordinatorConversationId, {
-            title: `[协调者] ${cfg.name}`,
-            pinned: true,
-            tags: ["project-hub", "coordinator", projectKey]
-          });
+          await updateConversation(
+            coordinatorConversationId,
+            {
+              title: `[协调者] ${cfg.name}`,
+              pinned: true,
+              tags: ["project-hub", "coordinator", projectKey]
+            },
+            globalDataDir
+          );
           pinned = true;
         } catch (e) {
           console.error("[project-hub] pin coordinator failed:", e.message);
@@ -1059,7 +1242,7 @@ server.registerTool(
       "Update project metadata, linked local folders, model routing defaults, paused flag, cross-project read allowlist, or notification preferences.",
     inputSchema: {
       projectKey: z.string().min(1),
-      patch: z.record(z.string(), z.any())
+      patch: PROJECT_PATCH_SCHEMA
     }
   },
   async ({ projectKey, patch }) => {
@@ -1227,7 +1410,13 @@ server.registerTool(
   async ({ projectKey, title, filePath, threadId, copyToLibrary = false }) => {
     try {
       const proj = requireProject(projectKey);
-      const entry = registerArtifact(proj.defaultDir, { title, filePath, threadId, copyToLibrary });
+      const entry = registerArtifact(proj.defaultDir, {
+        title,
+        filePath,
+        threadId,
+        copyToLibrary,
+        project: proj
+      });
       return okJson(`Registered artifact '${entry.title}' -> ${entry.path}`, { artifact: entry });
     } catch (e) {
       return errText(e.message);
@@ -1411,10 +1600,12 @@ server.registerTool(
     inputSchema: {
       projectKey: z.string().min(1),
       threadIdOrConversationId: z.string().min(1),
+      title: z.string().min(1).max(200).optional(),
       status: z.enum(THREAD_STATUSES).optional(),
       statusSummary: z.string().optional(),
       waitingReason: z.string().optional(),
       unread: z.boolean().optional(),
+      pinned: z.boolean().optional(),
       scopePaths: z.array(z.string().min(1).max(260)).max(12).optional(),
       force: z.boolean().optional(),
       artifacts: z
@@ -1515,7 +1706,7 @@ server.registerTool(
       let liveRunState = null;
       if (thread.conversationId && isConversationApiAvailable(globalDataDir)) {
         try {
-          const conv = await getConversation(thread.conversationId);
+          const conv = await getConversation(thread.conversationId, globalDataDir);
           liveRunState = conv?.state?.runState || null;
         } catch {}
       }
@@ -1547,10 +1738,10 @@ server.registerTool(
     try {
       let convId = targetConversationId || null;
       let projName = projectKey || "direct";
-      if (!convId && projectKey) {
+      if (projectKey) {
         const proj = requireProject(projectKey);
-        convId = proj.coordinatorConversationId;
         projName = proj.name;
+        if (!convId) convId = proj.coordinatorConversationId;
       }
       if (!convId) {
         return errText("No targetConversationId or bound coordinatorConversationId found.");
@@ -1592,18 +1783,22 @@ server.registerTool(
     }
   },
   async ({ title, body, level, flash, silent }) => {
-    const { id } = enqueueEvent(
-      {
-        type: "notify_user",
-        level,
-        title,
-        body,
-        flash: flash ?? (level === "waiting" || level === "error"),
-        silent: Boolean(silent)
-      },
-      globalDataDir
-    );
-    return okJson(`Queued desktop alert ${id}: ${title}`, { eventId: id });
+    try {
+      const { id } = enqueueEvent(
+        {
+          type: "notify_user",
+          level,
+          title,
+          body,
+          flash: flash ?? (level === "waiting" || level === "error"),
+          silent: Boolean(silent)
+        },
+        globalDataDir
+      );
+      return okJson(`Queued desktop alert ${id}: ${title}`, { eventId: id });
+    } catch (e) {
+      return errText(e.message);
+    }
   }
 );
 
@@ -1707,13 +1902,17 @@ server.registerTool(
     }
   },
   async ({ action }) => {
-    if (action === "status") {
-      const daemon = readDaemonStatus(globalDataDir);
-      const state = readJsonSafe(path.join(globalDataDir, "overlay-state.json"), null);
-      return okJson("Taskbar tray status", { overlayPrefs: daemon.status?.overlayPrefs, state });
+    try {
+      if (action === "status") {
+        const daemon = readDaemonStatus(globalDataDir);
+        const state = readJsonSafe(path.join(globalDataDir, "overlay-state.json"), null);
+        return okJson("Taskbar tray status", { overlayPrefs: daemon.status?.overlayPrefs, state });
+      }
+      const { id } = enqueueEvent({ type: "overlay_control", action }, globalDataDir);
+      return okJson(`Queued overlay_control(${action}) event ${id}.`, { eventId: id, action });
+    } catch (e) {
+      return errText(e.message);
     }
-    const { id } = enqueueEvent({ type: "overlay_control", action }, globalDataDir);
-    return okJson(`Queued overlay_control(${action}) event ${id}.`, { eventId: id, action });
   }
 );
 
@@ -1725,13 +1924,20 @@ server.registerTool(
   "app_snapshot",
   {
     title: "App Snapshot",
-    description: "Fetch live snapshot for Project Hub UI.",
-    inputSchema: { projectKey: z.string().optional() },
+    description: "Fetch live snapshot for Project Hub UI (pass optional ifNoneMatch=snapshotRev for fast unchanged check).",
+    inputSchema: {
+      projectKey: z.string().optional(),
+      ifNoneMatch: z.string().optional()
+    },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey } = {}) => {
+  async ({ projectKey, ifNoneMatch } = {}) => {
     try {
-      return appOk(buildAppSnapshot(projectKey || null));
+      const snap = buildAppSnapshot(projectKey || null);
+      if (ifNoneMatch && ifNoneMatch === snap.snapshotRev) {
+        return appOk({ unchanged: true, snapshotRev: snap.snapshotRev });
+      }
+      return appOk(snap);
     } catch (e) {
       return errText(e.message);
     }
@@ -1848,7 +2054,7 @@ server.registerTool(
     description: "Update project settings from the UI.",
     inputSchema: {
       projectKey: z.string().min(1),
-      patch: z.record(z.string(), z.any())
+      patch: PROJECT_PATCH_SCHEMA
     },
     _meta: APP_ONLY_META
   },
@@ -1871,7 +2077,9 @@ server.registerTool(
       projectKey: z.string().min(1),
       title: z.string().min(1),
       prompt: z.string().min(1),
-      model: z.string().optional()
+      model: z.string().optional(),
+      workDir: z.string().optional(),
+      scopePaths: z.array(z.string().min(1).max(260)).max(12).optional()
     },
     _meta: APP_ONLY_META
   },
@@ -1889,12 +2097,14 @@ server.registerTool(
   "app_update_thread",
   {
     title: "App Update Thread",
-    description: "Update thread status / read flag / summary from the UI (guards against archiving RUN_STATE_RUNNING threads).",
+    description: "Update thread status / title / pinned / read flag / summary from the UI (guards against archiving RUN_STATE_RUNNING threads).",
     inputSchema: {
       projectKey: z.string().min(1),
       threadId: z.string().min(1),
+      title: z.string().min(1).max(200).optional(),
       status: z.enum(THREAD_STATUSES).optional(),
       unread: z.boolean().optional(),
+      pinned: z.boolean().optional(),
       statusSummary: z.string().optional(),
       waitingReason: z.string().optional(),
       force: z.boolean().optional()
@@ -1986,6 +2196,18 @@ server.registerTool(
   async ({ projectKey, filePath, label, isDir }) => {
     try {
       const proj = requireProject(projectKey);
+      const normTarget = normalizePathWin(filePath);
+      const alreadyPinned = readPinnedFiles(proj.defaultDir).some(
+        (item) => item?.path && normalizePathWin(item.path) === normTarget
+      );
+      if (!alreadyPinned && !isPathAllowedInProject(proj, filePath)) {
+        const isRegisteredArtifact = listLibraryArtifacts(proj.defaultDir).some(
+          (a) => a?.path && normalizePathWin(a.path) === normTarget
+        );
+        if (!isRegisteredArtifact) {
+          return errText("Path is outside this project's authorized folders.");
+        }
+      }
       const res = togglePinnedFile(proj.defaultDir, { filePath, label, isDir });
       return appOk({ ok: true, ...res });
     } catch (e) {
@@ -2178,6 +2400,7 @@ server.registerTool(
     try {
       const proj = requireProject(projectKey);
       const res = toggleDashboardCheck(proj.defaultDir, { dashboardId, cardId, checkId, done });
+      let notifiedDaemon = false;
       if (alsoWakeDaemon && proj.coordinatorConversationId) {
         enqueueEvent(
           {
@@ -2186,12 +2409,14 @@ server.registerTool(
             projectName: proj.name,
             coordinatorConversationId: proj.coordinatorConversationId,
             title: `总览打勾 · ${proj.name}`,
-            message: res.notifyText
+            message: res.notifyText,
+            force: true
           },
           globalDataDir
         );
+        notifiedDaemon = true;
       }
-      return appOk({ ok: true, dashboard: res.dashboard, notifyText: res.notifyText });
+      return appOk({ ok: true, dashboard: res.dashboard, notifyText: res.notifyText, notifiedDaemon });
     } catch (e) {
       return errText(e.message);
     }
@@ -2223,7 +2448,8 @@ server.registerTool(
           projectName: proj.name,
           coordinatorConversationId: proj.coordinatorConversationId,
           title: title || `Project Hub · ${proj.name}`,
-          message
+          message,
+          force: true
         },
         globalDataDir
       );
@@ -2319,29 +2545,33 @@ server.registerTool(
     _meta: APP_ONLY_META
   },
   async ({ action }) => {
-    if (action === "test_alert") {
-      const testBody =
-        process.platform === "darwin"
-          ? "macOS 顶部菜单栏脉冲徽标、系统横幅通知与 Glass 提示音均已触发！"
-          : process.platform === "win32"
-            ? "任务栏托盘脉冲、窗口闪烁、提示音与 Windows 通知均已触发！"
-            : "桌面系统通知与状态刷新均已触发！";
-      enqueueEvent(
-        {
-          type: "notify_user",
-          level: "waiting",
-          title: "Project Hub · 提醒测试",
-          body: testBody,
-          flash: true,
-          forceFlash: true,
-          isTest: true
-        },
-        globalDataDir
-      );
+    try {
+      if (action === "test_alert") {
+        const testBody =
+          process.platform === "darwin"
+            ? "macOS 顶部菜单栏脉冲徽标、系统横幅通知与 Glass 提示音均已触发！"
+            : process.platform === "win32"
+              ? "任务栏托盘脉冲、窗口闪烁、提示音与 Windows 通知均已触发！"
+              : "桌面系统通知与状态刷新均已触发！";
+        enqueueEvent(
+          {
+            type: "notify_user",
+            level: "waiting",
+            title: "Project Hub · 提醒测试",
+            body: testBody,
+            flash: true,
+            forceFlash: true,
+            isTest: true
+          },
+          globalDataDir
+        );
+        return appOk({ ok: true });
+      }
+      enqueueEvent({ type: "overlay_control", action }, globalDataDir);
       return appOk({ ok: true });
+    } catch (e) {
+      return errText(e.message);
     }
-    enqueueEvent({ type: "overlay_control", action }, globalDataDir);
-    return appOk({ ok: true });
   }
 );
 
@@ -2450,11 +2680,12 @@ server.registerTool(
     inputSchema: {
       projectKey: z.string().min(1),
       threadId: z.string().min(1),
-      limit: z.number().int().min(10).max(200).optional()
+      limit: z.number().int().min(5).max(200).optional(),
+      lastSignature: z.string().optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey, threadId, limit = 80 }) => {
+  async ({ projectKey, threadId, limit = 80, lastSignature }) => {
     try {
       const proj = requireProject(projectKey);
       const thread = getThreadById(proj.defaultDir, threadId);
@@ -2464,7 +2695,7 @@ server.registerTool(
       let liveRunState = null;
       if (thread.conversationId && isConversationApiAvailable(globalDataDir)) {
         try {
-          const conv = await getConversation(thread.conversationId);
+          const conv = await getConversation(thread.conversationId, globalDataDir);
           liveRunState = conv?.state?.runState || null;
         } catch {
           // Best-effort only
@@ -2475,6 +2706,19 @@ server.registerTool(
       let currentThread = thread;
       if (thread.unread) {
         currentThread = updateThreadRecord(proj.defaultDir, thread.id, { unread: false }) || thread;
+      }
+
+      if (lastSignature && transcript.signature && lastSignature === transcript.signature) {
+        return appOk({
+          unchanged: true,
+          thread: currentThread,
+          liveRunState,
+          transcript: {
+            exists: transcript.exists,
+            conversationId: transcript.conversationId,
+            signature: transcript.signature
+          }
+        });
       }
 
       return appOk({
@@ -2585,7 +2829,7 @@ server.registerTool(
     inputSchema: {
       projectKey: z.string().min(1),
       filename: z.string().min(1).max(240),
-      base64Data: z.string().min(1)
+      base64Data: z.string().min(1).max(11_500_000)
     },
     _meta: APP_ONLY_META
   },
@@ -2636,16 +2880,18 @@ server.registerTool(
   "app_set_ui_prefs",
   {
     title: "App Save UI Preferences",
-    description: "Persist UI preferences such as collapsible left sidebar state across panel reopens.",
+    description: "Persist UI preferences such as collapsible left sidebar and right inspector state across panel reopens.",
     inputSchema: {
-      railCollapsed: z.boolean().optional()
+      railCollapsed: z.boolean().optional(),
+      inspectorCollapsed: z.boolean().optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ railCollapsed } = {}) => {
+  async ({ railCollapsed, inspectorCollapsed } = {}) => {
     try {
       const patch = {};
       if (railCollapsed !== undefined) patch.railCollapsed = Boolean(railCollapsed);
+      if (inspectorCollapsed !== undefined) patch.inspectorCollapsed = Boolean(inspectorCollapsed);
       const uiPrefs = saveUiPrefs(patch);
       return appOk({ ok: true, uiPrefs });
     } catch (e) {
@@ -2671,7 +2917,7 @@ server.registerTool(
       const daemon = readDaemonStatus(globalDataDir);
       let result;
       if (daemon.alive) {
-        const timeoutMs = action === "install" ? 65000 : 18000;
+        const timeoutMs = action === "install" ? 120000 : 25000;
         const rpc = await callDaemonEvent(
           { type: "updater_action", action, force, autoInstallUpdates },
           timeoutMs,
@@ -2696,4 +2942,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.4.3 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v${SERVER_VERSION} ready (globalDataDir=${globalDataDir})`);

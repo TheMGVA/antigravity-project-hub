@@ -5428,10 +5428,10 @@ var require_dist = __commonJS({
 });
 
 // src/server/index.mjs
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 import fs14 from "node:fs";
 import path13 from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
 var util;
@@ -28026,9 +28026,13 @@ import path from "node:path";
 import crypto from "node:crypto";
 var HUB_DIR_NAME = ".project-hub";
 function resolveGlobalDataDir(overrideDir) {
-  if (overrideDir) return path.resolve(overrideDir);
+  if (overrideDir && String(overrideDir).trim()) return path.resolve(overrideDir);
   let arg = process.argv.find((a) => a.startsWith("--data-dir="));
-  return arg ? path.resolve(arg.slice(11)) : process.env.PROJECT_HUB_DATA_DIR ? path.resolve(process.env.PROJECT_HUB_DATA_DIR) : path.join(os.homedir(), ".gemini", "antigravity", "project-hub-data");
+  if (arg) {
+    let val = arg.slice(11).trim();
+    if (val) return path.resolve(val);
+  }
+  return process.env.PROJECT_HUB_DATA_DIR && process.env.PROJECT_HUB_DATA_DIR.trim() ? path.resolve(process.env.PROJECT_HUB_DATA_DIR.trim()) : path.join(os.homedir(), ".gemini", "antigravity", "project-hub-data");
 }
 function getProjectHubPaths(defaultDir) {
   let root = path.resolve(defaultDir), hubDir = path.join(root, HUB_DIR_NAME);
@@ -28058,7 +28062,15 @@ function sleepSync(ms) {
 function writeFileAtomic(filePath, content) {
   ensureDir(path.dirname(filePath));
   let tmp = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
-  fs.writeFileSync(tmp, content, "utf8");
+  try {
+    fs.writeFileSync(tmp, content, "utf8");
+  } catch (writeErr) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+    }
+    throw writeErr;
+  }
   let lastErr = null;
   for (let attempt = 0; attempt < 8; attempt++)
     try {
@@ -28090,19 +28102,95 @@ function writeJsonAtomic(filePath, data) {
   writeFileAtomic(filePath, JSON.stringify(data, null, 2) + `
 `);
 }
+function readJsonStrict(filePath, missingFallback = null) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 6; attempt++)
+    try {
+      let raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+      return JSON.parse(raw);
+    } catch (e) {
+      if (e && e.code === "ENOENT") return missingFallback;
+      if (lastErr = e, e && (e.code === "EPERM" || e.code === "EBUSY" || e.code === "EACCES" || e instanceof SyntaxError)) {
+        sleepSync(15 * (attempt + 1));
+        continue;
+      }
+      throw e;
+    }
+  throw lastErr || new Error(`Failed to read JSON file: ${filePath}`);
+}
 function readJsonSafe(filePath, fallback = null) {
   try {
-    return fs.existsSync(filePath) ? JSON.parse(fs.readFileSync(filePath, "utf8")) : fallback;
+    return readJsonStrict(filePath, fallback);
   } catch {
     return fallback;
   }
 }
+function getFileSig(filePath) {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return "";
+    let st = fs.statSync(filePath);
+    return `${Math.trunc(st.mtimeMs)}:${st.size}`;
+  } catch {
+    return "";
+  }
+}
+function withFileLockSync(lockPath, fn, { timeoutMs = 4e3, staleMs = 15e3 } = {}) {
+  ensureDir(path.dirname(lockPath));
+  let deadline = Date.now() + timeoutMs, acquired = !1;
+  for (; Date.now() < deadline; )
+    try {
+      let fd = fs.openSync(lockPath, "wx");
+      try {
+        fs.writeSync(fd, `${process.pid}
+`);
+      } finally {
+        fs.closeSync(fd);
+      }
+      acquired = !0;
+      break;
+    } catch (e) {
+      if (e && e.code === "EEXIST") {
+        try {
+          let st = fs.statSync(lockPath);
+          if (Date.now() - st.mtimeMs > staleMs) {
+            try {
+              fs.unlinkSync(lockPath);
+            } catch {
+            }
+            continue;
+          }
+        } catch {
+          continue;
+        }
+        sleepSync(12 + process.pid % 11);
+        continue;
+      }
+      break;
+    }
+  try {
+    return fn();
+  } finally {
+    if (acquired)
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+      }
+  }
+}
 function slugifyKey(name) {
-  return String(name || "project").trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-").replace(/^-+|-+$/g, "") || `proj-${crypto.randomBytes(3).toString("hex")}`;
+  let raw = String(name || "project").trim(), base = raw.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-").replace(/^-+|-+$/g, "");
+  return base || `proj-${crypto.createHash("sha256").update(raw || "project").digest("hex").slice(0, 6)}`;
 }
 function normalizePathWin(p) {
-  let norm = path.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "");
-  return process.platform === "win32" ? norm.toLowerCase() : norm;
+  let norm = path.resolve(p).replace(/\\/g, "/"), stripped = norm.length > 1 && !/^[A-Za-z]:\/$/.test(norm) ? norm.replace(/\/+$/, "") : norm;
+  return process.platform === "win32" ? stripped.toLowerCase() : stripped;
+}
+function isPathWithin(targetPath, rootPath) {
+  if (!targetPath || !rootPath) return !1;
+  let target = normalizePathWin(targetPath), root = normalizePathWin(rootPath);
+  if (target === root) return !0;
+  let prefix = root.endsWith("/") ? root : root + "/";
+  return target.startsWith(prefix);
 }
 function nowIso() {
   return (/* @__PURE__ */ new Date()).toISOString();
@@ -28114,6 +28202,12 @@ import crypto2 from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 // src/core/cron.mjs
+function parseStrictInt(raw, context) {
+  let s = String(raw ?? "").trim();
+  if (!/^\d+$/.test(s))
+    throw new Error(`Invalid cron integer (${context}): ${raw}`);
+  return Number(s);
+}
 function parseField(raw, min, max, isDow = !1) {
   let token = String(raw || "").trim();
   if (!token) throw new Error("Empty cron field");
@@ -28121,27 +28215,27 @@ function parseField(raw, min, max, isDow = !1) {
   for (let part of token.split(",")) {
     let p = part.trim();
     if (!p) throw new Error(`Invalid cron part: ${raw}`);
-    let rangePart = p, step = 1;
+    let rangePart = p, step = 1, hasSlash = !1;
     if (p.includes("/")) {
-      let [r, s] = p.split("/");
-      if (rangePart = r, step = Number(s), !Number.isInteger(step) || step <= 0)
+      hasSlash = !0;
+      let slashParts = p.split("/");
+      if (slashParts.length !== 2 || !slashParts[0].trim() || !slashParts[1].trim())
+        throw new Error(`Invalid cron step syntax: ${p}`);
+      if (rangePart = slashParts[0].trim(), step = parseStrictInt(slashParts[1], p), step <= 0)
         throw new Error(`Invalid cron step: ${p}`);
     }
-    let start, end;
+    let effMax = isDow ? 7 : max, start, end;
     if (rangePart === "*")
       start = min, end = max;
     else if (rangePart.includes("-")) {
-      let [a, b] = rangePart.split("-").map(Number);
-      if (!Number.isInteger(a) || !Number.isInteger(b))
+      let dashParts = rangePart.split("-");
+      if (dashParts.length !== 2 || !dashParts[0].trim() || !dashParts[1].trim())
         throw new Error(`Invalid cron range: ${p}`);
-      start = a, end = b;
+      start = parseStrictInt(dashParts[0], p), end = parseStrictInt(dashParts[1], p);
     } else {
-      let val = Number(rangePart);
-      if (!Number.isInteger(val))
-        throw new Error(`Invalid cron value: ${p}`);
-      start = val, end = p.includes("/") ? max : val;
+      let val = parseStrictInt(rangePart, p);
+      start = val, end = hasSlash ? effMax : val;
     }
-    let effMax = isDow ? 7 : max;
     if (start < min || end > effMax || start > end)
       throw new Error(`Cron field out of range (${min}-${max}): ${p}`);
     for (let v = start; v <= end; v += step)
@@ -28160,13 +28254,20 @@ function parseCron(expr) {
     daysOfMonth: parseField(parts[2], 1, 31),
     months: parseField(parts[3], 1, 12),
     daysOfWeek: parseField(parts[4], 0, 6, !0),
-    domWildcard: parts[2] === "*",
-    dowWildcard: parts[4] === "*"
+    domWildcard: parts[2] === "*" || parts[2].startsWith("*/"),
+    dowWildcard: parts[4] === "*" || parts[4].startsWith("*/")
   };
 }
 
 // src/core/db.mjs
-var initializedDbPaths = /* @__PURE__ */ new Set(), THREAD_STATUSES = [
+var initializedDbPaths = /* @__PURE__ */ new Set(), VALID_STATUS_SET = /* @__PURE__ */ new Set([
+  "working",
+  "waiting_on_you",
+  "ready_for_review",
+  "idle",
+  "resolved",
+  "error"
+]), THREAD_STATUSES = [
   "working",
   "waiting_on_you",
   "ready_for_review",
@@ -28177,60 +28278,72 @@ var initializedDbPaths = /* @__PURE__ */ new Set(), THREAD_STATUSES = [
 function initProjectDb(defaultDir) {
   let paths = getProjectHubPaths(defaultDir);
   ensureDir(paths.hubDir);
-  let dbPath = paths.stateDb, needsInit = !initializedDbPaths.has(dbPath) || !fs2.existsSync(dbPath), db = new DatabaseSync(dbPath);
-  if (db.exec("PRAGMA busy_timeout = 8000;"), needsInit) {
-    db.exec(`
-      PRAGMA journal_mode = WAL;
+  let dbPath = paths.stateDb, normDbKey = normalizePathWin(dbPath), needsInit = !initializedDbPaths.has(normDbKey) || !fs2.existsSync(dbPath), db = new DatabaseSync(dbPath);
+  try {
+    if (db.exec("PRAGMA busy_timeout = 8000; PRAGMA synchronous = NORMAL;"), needsInit) {
+      db.exec(`
+        PRAGMA journal_mode = WAL;
 
-      CREATE TABLE IF NOT EXISTS threads (
-        id TEXT PRIMARY KEY,
-        conversation_id TEXT UNIQUE,
-        title TEXT NOT NULL,
-        brief TEXT DEFAULT '',
-        model TEXT DEFAULT 'inherit',
-        work_dir TEXT DEFAULT '',
-        worktree_branch TEXT DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'working',
-        status_summary TEXT DEFAULT '',
-        waiting_reason TEXT DEFAULT '',
-        unread INTEGER NOT NULL DEFAULT 0,
-        artifacts_json TEXT NOT NULL DEFAULT '[]',
-        token_usage_json TEXT NOT NULL DEFAULT '{}',
-        scope_paths_json TEXT NOT NULL DEFAULT '[]',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
+        CREATE TABLE IF NOT EXISTS threads (
+          id TEXT PRIMARY KEY,
+          conversation_id TEXT UNIQUE,
+          title TEXT NOT NULL,
+          brief TEXT DEFAULT '',
+          model TEXT DEFAULT 'inherit',
+          work_dir TEXT DEFAULT '',
+          worktree_branch TEXT DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'working',
+          status_summary TEXT DEFAULT '',
+          waiting_reason TEXT DEFAULT '',
+          unread INTEGER NOT NULL DEFAULT 0,
+          artifacts_json TEXT NOT NULL DEFAULT '[]',
+          token_usage_json TEXT NOT NULL DEFAULT '{}',
+          scope_paths_json TEXT NOT NULL DEFAULT '[]',
+          pinned INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
 
-      CREATE INDEX IF NOT EXISTS idx_threads_status ON threads(status);
-      CREATE INDEX IF NOT EXISTS idx_threads_updated ON threads(updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_threads_status ON threads(status);
+        CREATE INDEX IF NOT EXISTS idx_threads_updated ON threads(updated_at DESC);
 
-      CREATE TABLE IF NOT EXISTS routines (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        cron TEXT NOT NULL,
-        target TEXT NOT NULL DEFAULT 'coordinator',
-        model TEXT NOT NULL DEFAULT 'inherit',
-        prompt TEXT NOT NULL,
-        enabled INTEGER NOT NULL DEFAULT 1,
-        last_run_at TEXT,
-        last_slot TEXT DEFAULT '',
-        created_at TEXT NOT NULL
-      );
+        CREATE TABLE IF NOT EXISTS routines (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          cron TEXT NOT NULL,
+          target TEXT NOT NULL DEFAULT 'coordinator',
+          model TEXT NOT NULL DEFAULT 'inherit',
+          prompt TEXT NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          last_run_at TEXT,
+          last_slot TEXT DEFAULT '',
+          created_at TEXT NOT NULL
+        );
 
-      CREATE TABLE IF NOT EXISTS activity_log (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        event_type TEXT NOT NULL,
-        thread_id TEXT,
-        conversation_id TEXT,
-        summary TEXT DEFAULT '',
-        payload_json TEXT DEFAULT '{}',
-        created_at TEXT NOT NULL
-      );
-    `), db.prepare("PRAGMA table_info(threads)").all().map((c) => c.name).includes("scope_paths_json") || db.exec("ALTER TABLE threads ADD COLUMN scope_paths_json TEXT NOT NULL DEFAULT '[]'");
-    let cols = db.prepare("PRAGMA table_info(routines)").all().map((c) => c.name);
-    cols.includes("model") || db.exec("ALTER TABLE routines ADD COLUMN model TEXT NOT NULL DEFAULT 'inherit'"), cols.includes("last_slot") || db.exec("ALTER TABLE routines ADD COLUMN last_slot TEXT DEFAULT ''"), initializedDbPaths.add(dbPath);
+        CREATE TABLE IF NOT EXISTS activity_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          event_type TEXT NOT NULL,
+          thread_id TEXT,
+          conversation_id TEXT,
+          summary TEXT DEFAULT '',
+          payload_json TEXT DEFAULT '{}',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at DESC);
+      `);
+      let threadCols = db.prepare("PRAGMA table_info(threads)").all().map((c) => c.name);
+      threadCols.includes("scope_paths_json") || db.exec("ALTER TABLE threads ADD COLUMN scope_paths_json TEXT NOT NULL DEFAULT '[]'"), threadCols.includes("pinned") || db.exec("ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+      let cols = db.prepare("PRAGMA table_info(routines)").all().map((c) => c.name);
+      cols.includes("model") || db.exec("ALTER TABLE routines ADD COLUMN model TEXT NOT NULL DEFAULT 'inherit'"), cols.includes("last_slot") || db.exec("ALTER TABLE routines ADD COLUMN last_slot TEXT DEFAULT ''"), initializedDbPaths.add(normDbKey);
+    }
+    return db;
+  } catch (err) {
+    try {
+      db.close();
+    } catch {
+    }
+    throw err;
   }
-  return db;
 }
 function hydrateThread(row) {
   if (!row) return null;
@@ -28260,6 +28373,7 @@ function hydrateThread(row) {
     statusSummary: row.status_summary,
     waitingReason: row.waiting_reason,
     unread: !!row.unread,
+    pinned: !!row.pinned,
     artifacts,
     tokenUsage,
     scopePaths,
@@ -28285,16 +28399,24 @@ function createThreadRecord(defaultDir, {
   worktreeBranch = "",
   status = "working",
   statusSummary = "\u5DF2\u542F\u52A8\uFF0C\u6B63\u5728\u6267\u884C\u4EFB\u52A1\u2026",
+  unread = !1,
+  pinned = !1,
+  tokenUsage = {},
   scopePaths = []
 }) {
-  let threadId = id || `th_${crypto2.randomBytes(5).toString("hex")}`, now = nowIso(), cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [];
+  let threadId = id || `th_${crypto2.randomBytes(5).toString("hex")}`, now = nowIso(), cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [], safeStatus = VALID_STATUS_SET.has(status) ? status : "working", tokenUsageJson = JSON.stringify(tokenUsage && typeof tokenUsage == "object" ? tokenUsage : {});
   return withProjectDb(defaultDir, (db) => {
+    if (conversationId) {
+      let existing = db.prepare("SELECT id, title FROM threads WHERE conversation_id = ?").get(conversationId);
+      if (existing)
+        throw new Error(`\u8BE5\u539F\u751F\u4F1A\u8BDD\u5DF2\u5728\u5F53\u524D\u9879\u76EE\u4E2D\u7EB3\u7BA1\u4E3A\u8BA8\u8BBA\u4E32\u300C${existing.title}\u300D(${existing.id})`);
+    }
     db.prepare(`
       INSERT INTO threads (
         id, conversation_id, title, brief, model, work_dir, worktree_branch,
-        status, status_summary, waiting_reason, unread, artifacts_json, token_usage_json,
+        status, status_summary, waiting_reason, unread, pinned, artifacts_json, token_usage_json,
         scope_paths_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '[]', '{}', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '[]', ?, ?, ?, ?)
     `).run(
       threadId,
       conversationId || null,
@@ -28303,14 +28425,34 @@ function createThreadRecord(defaultDir, {
       model,
       workDir,
       worktreeBranch,
-      status,
+      safeStatus,
       statusSummary,
+      unread ? 1 : 0,
+      pinned ? 1 : 0,
+      tokenUsageJson,
       JSON.stringify(cleanScopes),
       now,
       now
     );
     let row = db.prepare("SELECT * FROM threads WHERE id = ?").get(threadId);
     return hydrateThread(row);
+  });
+}
+function getProjectThreadCounts(defaultDir) {
+  let paths = getProjectHubPaths(defaultDir);
+  return fs2.existsSync(paths.stateDb) ? withProjectDb(defaultDir, (db) => {
+    let rows = db.prepare("SELECT status, COUNT(*) AS cnt FROM threads WHERE status != 'resolved' GROUP BY status").all(), waitingCount = 0, workingCount = 0, readyCount = 0, idleCount = 0;
+    for (let r of rows) {
+      let n = Number(r.cnt || 0);
+      r.status === "waiting_on_you" || r.status === "error" ? waitingCount += n : r.status === "working" ? workingCount += n : r.status === "ready_for_review" ? readyCount += n : r.status === "idle" && (idleCount += n);
+    }
+    return { waitingCount, workingCount, readyCount, idleCount };
+  }) : { waitingCount: 0, workingCount: 0, readyCount: 0, idleCount: 0 };
+}
+function getProjectDbSnapshot(defaultDir) {
+  return withProjectDb(defaultDir, (db) => {
+    let threads = db.prepare("SELECT * FROM threads ORDER BY pinned DESC, updated_at DESC").all().map(hydrateThread), routines = db.prepare("SELECT * FROM routines ORDER BY created_at DESC").all().map(hydrateRoutine);
+    return { threads, routines };
   });
 }
 function getThreadById(defaultDir, threadId) {
@@ -28328,51 +28470,45 @@ function getThreadByConversationId(defaultDir, conversationId) {
 function listThreads(defaultDir, { status, includeResolved = !0 } = {}) {
   return withProjectDb(defaultDir, (db) => {
     let sql = "SELECT * FROM threads", params = [];
-    return status ? (sql += " WHERE status = ?", params.push(status)) : includeResolved || (sql += " WHERE status != 'resolved'"), sql += " ORDER BY updated_at DESC", db.prepare(sql).all(...params).map(hydrateThread);
+    return status ? (sql += " WHERE status = ?", params.push(status)) : includeResolved || (sql += " WHERE status != 'resolved'"), sql += " ORDER BY pinned DESC, updated_at DESC", db.prepare(sql).all(...params).map(hydrateThread);
   });
 }
-function updateThreadRecord(defaultDir, threadIdOrConvId, patch) {
+function updateThreadRecord(defaultDir, threadIdOrConvId, patch = {}) {
   return withProjectDb(defaultDir, (db) => {
-    let row = db.prepare("SELECT * FROM threads WHERE id = ? OR conversation_id = ?").get(threadIdOrConvId, threadIdOrConvId);
-    if (!row) return null;
-    let current = hydrateThread(row), nextScopes = Array.isArray(patch.scopePaths) ? patch.scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : current.scopePaths || [], next = {
-      title: patch.title ?? current.title,
-      model: patch.model ?? current.model,
-      status: patch.status ?? current.status,
-      statusSummary: patch.statusSummary ?? current.statusSummary,
-      waitingReason: patch.waitingReason !== void 0 ? patch.waitingReason : current.waitingReason,
-      unread: patch.unread !== void 0 ? patch.unread ? 1 : 0 : current.unread ? 1 : 0,
-      artifactsJson: JSON.stringify(patch.artifacts ?? current.artifacts),
-      tokenUsageJson: JSON.stringify(patch.tokenUsage ?? current.tokenUsage),
-      scopePathsJson: JSON.stringify(nextScopes),
-      updatedAt: nowIso()
-    };
-    return db.prepare(`
-      UPDATE threads
-      SET title = ?, model = ?, status = ?, status_summary = ?, waiting_reason = ?,
-          unread = ?, artifacts_json = ?, token_usage_json = ?, scope_paths_json = ?, updated_at = ?
-      WHERE id = ?
-    `).run(
-      next.title,
-      next.model,
-      next.status,
-      next.statusSummary,
-      next.waitingReason,
-      next.unread,
-      next.artifactsJson,
-      next.tokenUsageJson,
-      next.scopePathsJson,
-      next.updatedAt,
-      current.id
-    ), hydrateThread(db.prepare("SELECT * FROM threads WHERE id = ?").get(current.id));
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      let row = db.prepare("SELECT id FROM threads WHERE id = ? OR conversation_id = ?").get(threadIdOrConvId, threadIdOrConvId);
+      if (!row)
+        return db.exec("COMMIT;"), null;
+      let sets = [], params = [], isSubstantiveChange = patch.touchUpdatedAt === !0;
+      if (typeof patch.title == "string" && patch.title.trim() && (sets.push("title = ?"), params.push(patch.title.trim().slice(0, 200)), isSubstantiveChange = !0), patch.conversationId !== void 0 && (sets.push("conversation_id = ?"), params.push(patch.conversationId || null), isSubstantiveChange = !0), patch.model !== void 0 && (sets.push("model = ?"), params.push(String(patch.model || "inherit")), isSubstantiveChange = !0), patch.status !== void 0) {
+        if (!VALID_STATUS_SET.has(patch.status))
+          throw new Error(`Invalid thread status: ${patch.status}`);
+        sets.push("status = ?"), params.push(patch.status), isSubstantiveChange = !0;
+      }
+      if (patch.statusSummary !== void 0 && (sets.push("status_summary = ?"), params.push(String(patch.statusSummary ?? "")), isSubstantiveChange = !0), patch.waitingReason !== void 0 && (sets.push("waiting_reason = ?"), params.push(String(patch.waitingReason ?? "")), isSubstantiveChange = !0), patch.unread !== void 0 && (sets.push("unread = ?"), params.push(patch.unread ? 1 : 0)), patch.pinned !== void 0 && (sets.push("pinned = ?"), params.push(patch.pinned ? 1 : 0)), patch.artifacts !== void 0 && (sets.push("artifacts_json = ?"), params.push(JSON.stringify(Array.isArray(patch.artifacts) ? patch.artifacts : [])), isSubstantiveChange = !0), patch.tokenUsage !== void 0 && (sets.push("token_usage_json = ?"), params.push(JSON.stringify(patch.tokenUsage && typeof patch.tokenUsage == "object" ? patch.tokenUsage : {})), isSubstantiveChange = !0), Array.isArray(patch.scopePaths)) {
+        let cleanScopes = patch.scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12);
+        sets.push("scope_paths_json = ?"), params.push(JSON.stringify(cleanScopes)), isSubstantiveChange = !0;
+      }
+      isSubstantiveChange && (sets.push("updated_at = ?"), params.push(nowIso())), sets.length > 0 && (params.push(row.id), db.prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`).run(...params));
+      let updated = hydrateThread(db.prepare("SELECT * FROM threads WHERE id = ?").get(row.id));
+      return db.exec("COMMIT;"), updated;
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+      }
+      throw err;
+    }
   });
 }
 function addActivityLog(defaultDir, { eventType, threadId = null, conversationId = null, summary = "", payload = {} }) {
   return withProjectDb(defaultDir, (db) => {
-    db.prepare(`
+    let info = db.prepare(`
       INSERT INTO activity_log (event_type, thread_id, conversation_id, summary, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(eventType, threadId, conversationId, summary, JSON.stringify(payload), nowIso());
+    `).run(eventType, threadId, conversationId, summary, JSON.stringify(payload), nowIso()), lastId = Number(info?.lastInsertRowid || 0);
+    lastId > 1e3 && lastId % 100 === 0 && db.prepare("DELETE FROM activity_log WHERE id <= ?").run(lastId - 1e3);
   });
 }
 function hydrateRoutine(row) {
@@ -28411,26 +28547,19 @@ function upsertRoutine(defaultDir, {
   if (!prompt || !String(prompt).trim()) throw new Error("Routine prompt is required");
   let parsed = parseCron(cron), normalizedTarget = target === "new_thread" ? "new_thread" : "coordinator", now = nowIso();
   return withProjectDb(defaultDir, (db) => {
-    if (id ? db.prepare("SELECT * FROM routines WHERE id = ?").get(id) : null)
-      return db.prepare(`
-        UPDATE routines
-        SET name = ?, cron = ?, target = ?, model = ?, prompt = ?, enabled = ?
-        WHERE id = ?
-      `).run(
-        String(name).trim(),
-        parsed.raw,
-        normalizedTarget,
-        model || "inherit",
-        String(prompt).trim(),
-        enabled ? 1 : 0,
-        id
-      ), hydrateRoutine(db.prepare("SELECT * FROM routines WHERE id = ?").get(id));
-    let newId = id || `rt_${crypto2.randomBytes(4).toString("hex")}`;
+    let routineId = id || `rt_${crypto2.randomBytes(4).toString("hex")}`;
     return db.prepare(`
       INSERT INTO routines (id, name, cron, target, model, prompt, enabled, last_run_at, last_slot, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, '', ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        cron = excluded.cron,
+        target = excluded.target,
+        model = excluded.model,
+        prompt = excluded.prompt,
+        enabled = excluded.enabled
     `).run(
-      newId,
+      routineId,
       String(name).trim(),
       parsed.raw,
       normalizedTarget,
@@ -28438,7 +28567,7 @@ function upsertRoutine(defaultDir, {
       String(prompt).trim(),
       enabled ? 1 : 0,
       now
-    ), hydrateRoutine(db.prepare("SELECT * FROM routines WHERE id = ?").get(newId));
+    ), hydrateRoutine(db.prepare("SELECT * FROM routines WHERE id = ?").get(routineId));
   });
 }
 function deleteRoutine(defaultDir, routineId) {
@@ -28449,6 +28578,18 @@ function deleteRoutine(defaultDir, routineId) {
 function getRegistryPath(globalDataDir2) {
   let dir = resolveGlobalDataDir(globalDataDir2);
   return ensureDir(dir), path2.join(dir, "registry.json");
+}
+function withRegistryLock(globalDataDir2, fn) {
+  let lockPath = `${getRegistryPath(globalDataDir2)}.lock`;
+  return withFileLockSync(lockPath, fn);
+}
+function loadRegistryStrict(globalDataDir2) {
+  let regPath = getRegistryPath(globalDataDir2), raw = readJsonStrict(regPath, null);
+  return raw && typeof raw == "object" ? {
+    version: 1,
+    projects: raw.projects || {},
+    conversationMap: raw.conversationMap || {}
+  } : { version: 1, projects: {}, conversationMap: {} };
 }
 function loadRegistry(globalDataDir2) {
   let regPath = getRegistryPath(globalDataDir2), raw = readJsonSafe(regPath, null);
@@ -28539,98 +28680,111 @@ function initProject({
   models = {}
 }, globalDataDir2) {
   if (!defaultDir) throw new Error("defaultDir is required");
-  let resolvedDir = path2.resolve(defaultDir), registry2 = loadRegistry(globalDataDir2), normDir = normalizePathWin(resolvedDir), existingKey = Object.values(registry2.projects).find(
-    (proj) => proj?.defaultDir && normalizePathWin(proj.defaultDir) === normDir
-  )?.key;
-  if (!existingKey && key && registry2.projects[key]) {
-    let holder = registry2.projects[key];
-    if (!holder.defaultDir || normalizePathWin(holder.defaultDir) !== normDir)
-      throw new Error(
-        `\u9879\u76EE Key\u300C${key}\u300D\u5DF2\u88AB\u5DF2\u6709\u9879\u76EE\u300C${holder.name}\u300D(${holder.defaultDir}) \u5360\u7528\uFF0C\u8BF7\u66F4\u6362\u9879\u76EE Key`
-      );
-    existingKey = key;
-  }
-  let projectKey = existingKey || key || slugifyKey(name || path2.basename(resolvedDir));
-  if (!existingKey && !key && registry2.projects[projectKey]) {
-    let baseKey = projectKey, suffix = 2;
-    for (; registry2.projects[`${baseKey}-${suffix}`]; ) suffix++;
-    projectKey = `${baseKey}-${suffix}`;
-  }
-  assertNoBindingConflicts(
-    {
-      projectKey,
+  return withRegistryLock(globalDataDir2, () => {
+    let resolvedDir = path2.resolve(defaultDir), registry2 = loadRegistryStrict(globalDataDir2), normDir = normalizePathWin(resolvedDir), existingKey = Object.values(registry2.projects).find(
+      (proj) => proj?.defaultDir && normalizePathWin(proj.defaultDir) === normDir
+    )?.key;
+    if (!existingKey && key && registry2.projects[key]) {
+      let holder = registry2.projects[key];
+      if (!holder.defaultDir || normalizePathWin(holder.defaultDir) !== normDir)
+        throw new Error(
+          `\u9879\u76EE Key\u300C${key}\u300D\u5DF2\u88AB\u5DF2\u6709\u9879\u76EE\u300C${holder.name}\u300D(${holder.defaultDir}) \u5360\u7528\uFF0C\u8BF7\u66F4\u6362\u9879\u76EE Key`
+        );
+      existingKey = key;
+    }
+    let projectKey = existingKey || key || slugifyKey(name || path2.basename(resolvedDir));
+    if (!existingKey && !key && registry2.projects[projectKey]) {
+      let baseKey = projectKey, suffix = 2;
+      for (; registry2.projects[`${baseKey}-${suffix}`]; ) suffix++;
+      projectKey = `${baseKey}-${suffix}`;
+    }
+    assertNoBindingConflicts(
+      {
+        projectKey,
+        defaultDir: resolvedDir,
+        antigravityProjectId,
+        coordinatorConversationId
+      },
+      globalDataDir2
+    ), ensureDir(resolvedDir);
+    let paths = getProjectHubPaths(resolvedDir);
+    ensureDir(paths.hubDir), ensureDir(paths.memoryDir), ensureDir(paths.memoryTopicsDir), ensureDir(paths.libraryDir), ensureDir(paths.artifactsDir), ensureDir(paths.uploadsDir), ensureDir(paths.dashboardsDir);
+    let now = nowIso(), existingCfg = readJsonSafe(paths.projectJson, null), safeExistingNativeId = existingCfg?.antigravityProjectId ?? null;
+    safeExistingNativeId && (findBindingConflicts(
+      { projectKey, defaultDir: resolvedDir, antigravityProjectId: safeExistingNativeId },
+      globalDataDir2
+    ).ok || (safeExistingNativeId = null));
+    let safeExistingCoordId = existingCfg?.coordinatorConversationId ?? null;
+    safeExistingCoordId && (findBindingConflicts(
+      { projectKey, defaultDir: resolvedDir, coordinatorConversationId: safeExistingCoordId },
+      globalDataDir2
+    ).ok || (safeExistingCoordId = null));
+    let normalizedLinked = ((rawList) => {
+      let seen = /* @__PURE__ */ new Set([normDir]), result = [{ path: resolvedDir, label: path2.basename(resolvedDir), isDefault: !0 }];
+      for (let d of rawList || []) {
+        let rawPath = typeof d == "string" ? d : d?.path;
+        if (!rawPath) continue;
+        let abs = path2.resolve(rawPath), n = normalizePathWin(abs);
+        seen.has(n) || (seen.add(n), result.push({
+          path: abs,
+          label: typeof d == "object" && d?.label || path2.basename(abs),
+          isDefault: !1
+        }));
+      }
+      return result;
+    })(
+      existingCfg ? [...(existingCfg.linkedDirs || []).filter((d) => !d?.isDefault), ...linkedDirs || []] : linkedDirs
+    ), config2 = existingCfg ? {
+      ...existingCfg,
+      key: projectKey,
+      name: name || existingCfg.name,
+      description: description !== "" ? description : existingCfg.description || "",
+      defaultDir: resolvedDir,
+      linkedDirs: normalizedLinked,
+      antigravityProjectId: antigravityProjectId ?? safeExistingNativeId,
+      coordinatorConversationId: coordinatorConversationId ?? safeExistingCoordId,
+      updatedAt: now
+    } : {
+      key: projectKey,
+      name: name || path2.basename(resolvedDir),
+      description,
+      icon,
+      color,
       defaultDir: resolvedDir,
       antigravityProjectId,
-      coordinatorConversationId
-    },
-    globalDataDir2
-  ), ensureDir(resolvedDir);
-  let paths = getProjectHubPaths(resolvedDir);
-  ensureDir(paths.hubDir), ensureDir(paths.memoryDir), ensureDir(paths.memoryTopicsDir), ensureDir(paths.libraryDir), ensureDir(paths.artifactsDir), ensureDir(paths.uploadsDir), ensureDir(paths.dashboardsDir);
-  let now = nowIso(), existingCfg = readJsonSafe(paths.projectJson, null), safeExistingNativeId = existingCfg?.antigravityProjectId ?? null;
-  safeExistingNativeId && (findBindingConflicts(
-    { projectKey, defaultDir: resolvedDir, antigravityProjectId: safeExistingNativeId },
-    globalDataDir2
-  ).ok || (safeExistingNativeId = null));
-  let safeExistingCoordId = existingCfg?.coordinatorConversationId ?? null;
-  safeExistingCoordId && (findBindingConflicts(
-    { projectKey, defaultDir: resolvedDir, coordinatorConversationId: safeExistingCoordId },
-    globalDataDir2
-  ).ok || (safeExistingCoordId = null));
-  let normalizedLinked = [
-    { path: resolvedDir, label: path2.basename(resolvedDir), isDefault: !0 },
-    ...linkedDirs.filter((d) => d && normalizePathWin(typeof d == "string" ? d : d.path) !== normDir).map(
-      (d) => typeof d == "string" ? { path: path2.resolve(d), label: path2.basename(d), isDefault: !1 } : { path: path2.resolve(d.path), label: d.label || path2.basename(d.path), isDefault: !1 }
-    )
-  ], config2 = existingCfg ? {
-    ...existingCfg,
-    key: projectKey,
-    name: name || existingCfg.name,
-    description: description !== "" ? description : existingCfg.description || "",
-    antigravityProjectId: antigravityProjectId ?? safeExistingNativeId,
-    coordinatorConversationId: coordinatorConversationId ?? safeExistingCoordId,
-    updatedAt: now
-  } : {
-    key: projectKey,
-    name: name || path2.basename(resolvedDir),
-    description,
-    icon,
-    color,
-    defaultDir: resolvedDir,
-    antigravityProjectId,
-    coordinatorConversationId,
-    linkedDirs: normalizedLinked,
-    models: {
-      coordinator: models.coordinator || "inherit",
-      threadDefault: models.threadDefault || "inherit"
-    },
-    memoryConfig: {
-      warnBytes: 12288,
-      softLimitBytes: 16384
-    },
-    paused: !1,
-    archiveResolvedThreads: !0,
-    crossProjectReadAllowlist: [],
-    notifications: {
-      toast: !0,
-      sound: !0,
-      overlay: !0,
-      taskbarFlash: !0
-    },
-    createdAt: now,
-    updatedAt: now
-  };
-  return writeJsonAtomic(paths.projectJson, config2), fs3.existsSync(paths.instructionsMd) || writeFileAtomic(
-    paths.instructionsMd,
-    `# ${config2.name} \u2014 \u9879\u76EE\u6307\u4EE4
+      coordinatorConversationId,
+      linkedDirs: normalizedLinked,
+      models: {
+        coordinator: models.coordinator || "inherit",
+        threadDefault: models.threadDefault || "inherit"
+      },
+      memoryConfig: {
+        warnBytes: 12288,
+        softLimitBytes: 16384
+      },
+      paused: !1,
+      archiveResolvedThreads: !0,
+      crossProjectReadAllowlist: [],
+      notifications: {
+        toast: !0,
+        sound: !0,
+        overlay: !0,
+        taskbarFlash: !0
+      },
+      createdAt: now,
+      updatedAt: now
+    };
+    writeJsonAtomic(paths.projectJson, config2), fs3.existsSync(paths.instructionsMd) || writeFileAtomic(
+      paths.instructionsMd,
+      `# ${config2.name} \u2014 \u9879\u76EE\u6307\u4EE4
 
 > \u5728\u6B64\u7F16\u5199\u672C\u9879\u76EE\u7684\u5E38\u9A7B\u89C4\u5219\u3001\u6A21\u578B\u5206\u5DE5\u3001\u9A8C\u6536\u6807\u51C6\u4E0E\u7EA6\u675F\u3002\u6240\u6709\u65B0\u5EFA\u8BA8\u8BBA\u4E32\u542F\u52A8\u65F6\u4F1A\u81EA\u52A8\u7EE7\u627F\u6B64\u6587\u4EF6\u3002
 >
 > \u63D0\u793A\uFF1A\u534F\u8C03\u8005\u9ED8\u8BA4\u91C7\u7528\u300C\u6781\u7B80\u53C2\u8C0B\u957F\u300D\u98CE\u683C\uFF08\u5148\u5BF9\u9F50\u6B67\u4E49\u3001\u5FE0\u5B9E\u900F\u4F20\u7528\u6237\u610F\u56FE\u3001\u4F20\u76EE\u6807\u4E0E\u7EA6\u675F\u800C\u4E0D\u5FAE\u89C2\u6307\u6325\u5B9E\u73B0\uFF09\uFF1B\u5982\u9700\u8C03\u6574\u672C\u9879\u76EE\u534F\u8C03\u8005\u7684\u56DE\u590D\u8BE6\u7565\u6216\u6D3E\u53D1\u504F\u597D\uFF0C\u53EF\u76F4\u63A5\u5199\u5728\u6B64\u5904\u3002
 `
-  ), fs3.existsSync(paths.memoryIndexMd) || writeFileAtomic(
-    paths.memoryIndexMd,
-    `# ${config2.name} \u2014 \u5171\u4EAB\u8BB0\u5FC6\u7D22\u5F15 (MEMORY.md)
+    ), fs3.existsSync(paths.memoryIndexMd) || writeFileAtomic(
+      paths.memoryIndexMd,
+      `# ${config2.name} \u2014 \u5171\u4EAB\u8BB0\u5FC6\u7D22\u5F15 (MEMORY.md)
 
 > \u5E38\u9A7B\u5C42\uFF1A\u6240\u6709\u8BA8\u8BBA\u4E32\u542F\u52A8\u65F6\u81EA\u52A8\u8BFB\u53D6\u3002\u8BF7\u4FDD\u6301\u7CBE\u70BC\uFF08\u5EFA\u8BAE\u4E0D\u8D85\u8FC7 12KB\uFF09\uFF0C\u957F\u660E\u7EC6\u62C6\u5206\u5230 \`memory/topics/\` \u5E76\u5728\u6B64\u7559\u4E00\u884C\u7D22\u5F15\u3002
 
@@ -28640,22 +28794,29 @@ function initProject({
 ## \u4E13\u9898\u8BB0\u5FC6\u7D22\u5F15
 - \uFF08\u6682\u65E0\uFF09
 `
-  ), fs3.existsSync(paths.pinnedJson) || writeJsonAtomic(paths.pinnedJson, []), initProjectDb(resolvedDir).close(), registry2.projects[projectKey] = {
-    key: projectKey,
-    name: config2.name,
-    icon: config2.icon,
-    color: config2.color,
-    defaultDir: resolvedDir,
-    antigravityProjectId: config2.antigravityProjectId,
-    coordinatorConversationId: config2.coordinatorConversationId,
-    paused: !!config2.paused,
-    updatedAt: now
-  }, config2.coordinatorConversationId && (registry2.conversationMap[config2.coordinatorConversationId] = {
-    projectKey,
-    role: "coordinator",
-    title: config2.name,
-    registeredAt: now
-  }), saveRegistry(registry2, globalDataDir2), { config: config2, paths };
+    ), fs3.existsSync(paths.pinnedJson) || writeJsonAtomic(paths.pinnedJson, []), initProjectDb(resolvedDir).close();
+    let prevRegCoord = registry2.projects[projectKey]?.coordinatorConversationId || safeExistingCoordId;
+    if (prevRegCoord && prevRegCoord !== config2.coordinatorConversationId) {
+      let prevMap = registry2.conversationMap?.[prevRegCoord];
+      prevMap?.projectKey === projectKey && prevMap?.role === "coordinator" && delete registry2.conversationMap[prevRegCoord];
+    }
+    return registry2.projects[projectKey] = {
+      key: projectKey,
+      name: config2.name,
+      icon: config2.icon,
+      color: config2.color,
+      defaultDir: resolvedDir,
+      antigravityProjectId: config2.antigravityProjectId,
+      coordinatorConversationId: config2.coordinatorConversationId,
+      paused: !!config2.paused,
+      updatedAt: now
+    }, config2.coordinatorConversationId && (registry2.conversationMap[config2.coordinatorConversationId] = {
+      projectKey,
+      role: "coordinator",
+      title: config2.name,
+      registeredAt: now
+    }), saveRegistry(registry2, globalDataDir2), { config: config2, paths };
+  });
 }
 function listProjects(globalDataDir2) {
   let registry2 = loadRegistry(globalDataDir2);
@@ -28671,200 +28832,313 @@ function getProject(projectKey, globalDataDir2) {
   return cfg ? { ...entry, ...cfg, missing: !1 } : { ...entry, missing: !0 };
 }
 function unregisterProject(projectKey, globalDataDir2) {
-  let registry2 = loadRegistry(globalDataDir2);
-  if (!!!registry2.projects[projectKey])
-    throw new Error(`Project not found: ${projectKey}`);
-  delete registry2.projects[projectKey];
-  let survivingProjects = Object.values(registry2.projects || {}).map((entry) => {
-    let cfg = entry?.defaultDir ? readProjectConfig(entry.defaultDir) : null, dbExists = !!(entry?.defaultDir && fs3.existsSync(getProjectHubPaths(entry.defaultDir).stateDb));
-    return {
-      key: entry.key,
-      name: cfg?.name || entry.name,
-      defaultDir: entry.defaultDir,
-      coordinatorConversationId: cfg?.coordinatorConversationId || entry.coordinatorConversationId || null,
-      dbExists
-    };
-  }), repairedMappings = 0;
-  for (let [cid, meta3] of Object.entries(registry2.conversationMap || {})) {
-    if (meta3?.projectKey !== projectKey) continue;
-    let restored = !1, coordOwner = survivingProjects.find((p) => p.coordinatorConversationId === cid);
-    if (coordOwner)
-      registry2.conversationMap[cid] = {
-        projectKey: coordOwner.key,
-        role: "coordinator",
-        title: coordOwner.name,
-        registeredAt: nowIso()
-      }, repairedMappings++, restored = !0;
-    else
-      for (let other of survivingProjects)
-        if (other.dbExists)
-          try {
-            let th = getThreadByConversationId(other.defaultDir, cid);
-            if (th) {
-              registry2.conversationMap[cid] = {
-                projectKey: other.key,
-                role: "thread",
-                threadId: th.id,
-                title: th.title || other.name,
-                registeredAt: nowIso()
-              }, repairedMappings++, restored = !0;
-              break;
-            }
-          } catch {
+  return withRegistryLock(globalDataDir2, () => {
+    let registry2 = loadRegistryStrict(globalDataDir2);
+    if (!!!registry2.projects[projectKey])
+      throw new Error(`Project not found: ${projectKey}`);
+    delete registry2.projects[projectKey];
+    let survivingProjects = Object.values(registry2.projects || {}).map((entry) => {
+      let cfg = entry?.defaultDir ? readProjectConfig(entry.defaultDir) : null, dbExists = !!(entry?.defaultDir && fs3.existsSync(getProjectHubPaths(entry.defaultDir).stateDb)), threadByConv = /* @__PURE__ */ new Map();
+      if (dbExists)
+        try {
+          for (let th of listThreads(entry.defaultDir, { includeResolved: !0 }))
+            th.conversationId && threadByConv.set(th.conversationId, th);
+        } catch {
+        }
+      return {
+        key: entry.key,
+        name: cfg?.name || entry.name,
+        defaultDir: entry.defaultDir,
+        coordinatorConversationId: cfg?.coordinatorConversationId || entry.coordinatorConversationId || null,
+        threadByConv
+      };
+    }), repairedMappings = 0;
+    for (let [cid, meta3] of Object.entries(registry2.conversationMap || {})) {
+      if (meta3?.projectKey !== projectKey) continue;
+      let restored = !1, coordOwner = survivingProjects.find((p) => p.coordinatorConversationId === cid);
+      if (coordOwner)
+        registry2.conversationMap[cid] = {
+          projectKey: coordOwner.key,
+          role: "coordinator",
+          title: coordOwner.name,
+          registeredAt: nowIso()
+        }, repairedMappings++, restored = !0;
+      else
+        for (let other of survivingProjects) {
+          let th = other.threadByConv.get(cid);
+          if (th) {
+            registry2.conversationMap[cid] = {
+              projectKey: other.key,
+              role: "thread",
+              threadId: th.id,
+              title: th.title || other.name,
+              registeredAt: nowIso()
+            }, repairedMappings++, restored = !0;
+            break;
           }
-    restored || delete registry2.conversationMap[cid];
-  }
-  return saveRegistry(registry2, globalDataDir2), { ok: !0, removedKey: projectKey, repairedMappings };
+        }
+      restored || delete registry2.conversationMap[cid];
+    }
+    return saveRegistry(registry2, globalDataDir2), { ok: !0, removedKey: projectKey, repairedMappings };
+  });
 }
 function findProjectByDir(dirPath, globalDataDir2) {
   if (!dirPath) return null;
-  let target = normalizePathWin(dirPath), projects = listProjects(globalDataDir2).filter((p) => !p.missing);
+  let projects = listProjects(globalDataDir2).filter((p) => !p.missing), bestProj = null, bestLen = -1;
   for (let proj of projects) {
-    let defNorm = normalizePathWin(proj.defaultDir);
-    if (target === defNorm || target.startsWith(defNorm + "/"))
-      return proj;
-    for (let linked of proj.linkedDirs || []) {
-      let lNorm = normalizePathWin(linked.path);
-      if (target === lNorm || target.startsWith(lNorm + "/"))
-        return proj;
-    }
+    let candidates = [
+      proj.defaultDir,
+      ...(proj.linkedDirs || []).map((d) => d?.path)
+    ].filter(Boolean);
+    for (let root of candidates)
+      if (isPathWithin(dirPath, root)) {
+        let len = normalizePathWin(root).length;
+        len > bestLen && (bestLen = len, bestProj = proj);
+      }
   }
-  return null;
+  return bestProj;
 }
 function findProjectByConversation(conversationId, globalDataDir2) {
   if (!conversationId) return null;
-  let mapping = loadRegistry(globalDataDir2).conversationMap[conversationId];
+  let registry2 = loadRegistry(globalDataDir2), mapping = registry2.conversationMap[conversationId];
   if (!mapping) return null;
-  let project = getProject(mapping.projectKey, globalDataDir2);
-  return !project || project.missing ? null : { project, mapping };
+  let entry = registry2.projects[mapping.projectKey];
+  if (!entry) return null;
+  let cfg = readProjectConfig(entry.defaultDir);
+  return cfg ? { project: { ...entry, ...cfg, missing: !1 }, mapping } : null;
 }
 function bindCoordinator(projectKey, coordinatorConversationId, antigravityProjectId = null, globalDataDir2, { force = !1 } = {}) {
-  let registry2 = loadRegistry(globalDataDir2), entry = registry2.projects[projectKey];
-  if (!entry) throw new Error(`Unknown project: ${projectKey}`);
-  let cfg = readProjectConfig(entry.defaultDir);
-  if (!cfg) throw new Error(`Project config missing at ${entry.defaultDir}`);
-  force || assertNoBindingConflicts(
-    {
-      projectKey,
-      defaultDir: entry.defaultDir,
-      antigravityProjectId: antigravityProjectId || null,
-      coordinatorConversationId
-    },
-    globalDataDir2
-  );
-  let prevCoordId = cfg.coordinatorConversationId || entry.coordinatorConversationId;
-  if (prevCoordId && prevCoordId !== coordinatorConversationId) {
-    let prevMap = registry2.conversationMap?.[prevCoordId];
-    prevMap?.projectKey === projectKey && prevMap?.role === "coordinator" && delete registry2.conversationMap[prevCoordId];
-  }
-  return cfg.coordinatorConversationId = coordinatorConversationId, antigravityProjectId && (cfg.antigravityProjectId = antigravityProjectId), writeProjectConfig(entry.defaultDir, cfg), entry.coordinatorConversationId = coordinatorConversationId, antigravityProjectId && (entry.antigravityProjectId = antigravityProjectId), entry.updatedAt = nowIso(), registry2.conversationMap[coordinatorConversationId] = {
-    projectKey,
-    role: "coordinator",
-    title: cfg.name,
-    registeredAt: nowIso()
-  }, saveRegistry(registry2, globalDataDir2), cfg;
-}
-function registerThreadConversation(projectKey, threadId, conversationId, title, globalDataDir2) {
-  let registry2 = loadRegistry(globalDataDir2), existing = registry2.conversationMap?.[conversationId];
-  if (existing?.projectKey && existing.projectKey !== projectKey) {
-    let owner = registry2.projects?.[existing.projectKey];
-    if (owner)
-      throw new Error(
-        `\u8DE8\u9879\u76EE\u4F1A\u8BDD\u51B2\u7A81\uFF1A\u5BF9\u8BDD ${conversationId} \u5DF2\u5F52\u5C5E\u9879\u76EE\u300C${owner.name}\u300D(${owner.key}, ${existing.role || "thread"})\uFF0C\u7981\u6B62\u8986\u76D6\u81F3\u300C${projectKey}\u300D\u3002`
+  let cleanCoordId = String(coordinatorConversationId || "").trim();
+  if (!cleanCoordId) throw new Error("coordinatorConversationId is required");
+  return withRegistryLock(globalDataDir2, () => {
+    let registry2 = loadRegistryStrict(globalDataDir2), entry = registry2.projects[projectKey];
+    if (!entry) throw new Error(`Unknown project: ${projectKey}`);
+    let cfg = readProjectConfig(entry.defaultDir);
+    if (!cfg) throw new Error(`Project config missing at ${entry.defaultDir}`);
+    if (!force)
+      assertNoBindingConflicts(
+        {
+          projectKey,
+          defaultDir: entry.defaultDir,
+          antigravityProjectId: antigravityProjectId || null,
+          coordinatorConversationId: cleanCoordId
+        },
+        globalDataDir2
       );
-  }
-  registry2.conversationMap[conversationId] = {
-    projectKey,
-    role: "thread",
-    threadId,
-    title,
-    registeredAt: nowIso()
-  }, saveRegistry(registry2, globalDataDir2);
-}
-function updateProjectSettings(projectKey, patch, globalDataDir2) {
-  let registry2 = loadRegistry(globalDataDir2), entry = registry2.projects[projectKey];
-  if (!entry) throw new Error(`Unknown project: ${projectKey}`);
-  let cfg = readProjectConfig(entry.defaultDir);
-  if (!cfg) throw new Error(`Project config missing at ${entry.defaultDir}`);
-  (patch.antigravityProjectId || patch.coordinatorConversationId) && assertNoBindingConflicts(
-    {
-      projectKey,
-      defaultDir: entry.defaultDir,
-      antigravityProjectId: patch.antigravityProjectId || null,
-      coordinatorConversationId: patch.coordinatorConversationId || null
-    },
-    globalDataDir2
-  );
-  let prevCoordId = cfg.coordinatorConversationId || entry.coordinatorConversationId, allowed = [
-    "name",
-    "description",
-    "icon",
-    "color",
-    "antigravityProjectId",
-    "coordinatorConversationId",
-    "linkedDirs",
-    "models",
-    "memoryConfig",
-    "paused",
-    "archiveResolvedThreads",
-    "crossProjectReadAllowlist",
-    "notifications"
-  ];
-  for (let k of allowed)
-    patch[k] !== void 0 && (k === "models" || k === "memoryConfig" || k === "notifications" ? cfg[k] = { ...cfg[k] || {}, ...patch[k] } : cfg[k] = patch[k]);
-  if (writeProjectConfig(entry.defaultDir, cfg), entry.name = cfg.name, entry.icon = cfg.icon, entry.color = cfg.color, entry.paused = !!cfg.paused, entry.antigravityProjectId = cfg.antigravityProjectId, entry.coordinatorConversationId = cfg.coordinatorConversationId, entry.updatedAt = nowIso(), patch.coordinatorConversationId !== void 0) {
-    if (prevCoordId && prevCoordId !== cfg.coordinatorConversationId) {
+    else
+      for (let other of Object.values(registry2.projects || {})) {
+        if (!other || other.key === projectKey) continue;
+        let dirty = !1, otherCfg = other.defaultDir ? readProjectConfig(other.defaultDir) : null;
+        if (other.coordinatorConversationId === cleanCoordId && (other.coordinatorConversationId = null, otherCfg && (otherCfg.coordinatorConversationId = null), dirty = !0), antigravityProjectId && other.antigravityProjectId === antigravityProjectId && (other.antigravityProjectId = null, otherCfg && (otherCfg.antigravityProjectId = null), dirty = !0), dirty && otherCfg)
+          try {
+            writeProjectConfig(other.defaultDir, otherCfg);
+          } catch {
+          }
+      }
+    let prevCoordId = cfg.coordinatorConversationId || entry.coordinatorConversationId;
+    if (prevCoordId && prevCoordId !== cleanCoordId) {
       let prevMap = registry2.conversationMap?.[prevCoordId];
       prevMap?.projectKey === projectKey && prevMap?.role === "coordinator" && delete registry2.conversationMap[prevCoordId];
     }
-    cfg.coordinatorConversationId && (registry2.conversationMap[cfg.coordinatorConversationId] = {
+    return cfg.coordinatorConversationId = cleanCoordId, antigravityProjectId && (cfg.antigravityProjectId = antigravityProjectId), writeProjectConfig(entry.defaultDir, cfg), entry.coordinatorConversationId = cleanCoordId, antigravityProjectId && (entry.antigravityProjectId = antigravityProjectId), entry.updatedAt = nowIso(), registry2.conversationMap[cleanCoordId] = {
       projectKey,
       role: "coordinator",
       title: cfg.name,
       registeredAt: nowIso()
+    }, saveRegistry(registry2, globalDataDir2), cfg;
+  });
+}
+function registerThreadConversation(projectKey, threadId, conversationId, title, globalDataDir2) {
+  let cleanCid = String(conversationId || "").trim();
+  if (!cleanCid) throw new Error("conversationId is required");
+  return withRegistryLock(globalDataDir2, () => {
+    let registry2 = loadRegistryStrict(globalDataDir2), projEntry = registry2.projects?.[projectKey];
+    if (!projEntry) throw new Error(`Unknown project: ${projectKey}`);
+    let existing = registry2.conversationMap?.[cleanCid];
+    if (existing?.projectKey && existing.projectKey !== projectKey) {
+      let owner = registry2.projects?.[existing.projectKey];
+      if (owner)
+        throw new Error(
+          `\u8DE8\u9879\u76EE\u4F1A\u8BDD\u51B2\u7A81\uFF1A\u5BF9\u8BDD ${cleanCid} \u5DF2\u5F52\u5C5E\u9879\u76EE\u300C${owner.name}\u300D(${owner.key}, ${existing.role || "thread"})\uFF0C\u7981\u6B62\u8986\u76D6\u81F3\u300C${projectKey}\u300D\u3002`
+        );
+    }
+    if (existing?.role === "coordinator" || projEntry.coordinatorConversationId === cleanCid)
+      throw new Error(`\u4F1A\u8BDD ${cleanCid} \u662F\u9879\u76EE\u300C${projEntry.name}\u300D\u7684\u534F\u8C03\u8005\u4E3B\u5BF9\u8BDD\uFF0C\u7981\u6B62\u964D\u7EA7\u6CE8\u518C\u4E3A\u666E\u901A\u8BA8\u8BBA\u4E32\u3002`);
+    registry2.conversationMap[cleanCid] = {
+      projectKey,
+      role: "thread",
+      threadId,
+      title,
+      registeredAt: nowIso()
+    }, saveRegistry(registry2, globalDataDir2);
+  });
+}
+function registerThreadConversationsBatch(projectKey, entries, globalDataDir2) {
+  if (!(!Array.isArray(entries) || entries.length === 0))
+    return withRegistryLock(globalDataDir2, () => {
+      let registry2 = loadRegistryStrict(globalDataDir2), projEntry = registry2.projects?.[projectKey];
+      if (!projEntry) throw new Error(`Unknown project: ${projectKey}`);
+      let now = nowIso();
+      for (let item of entries) {
+        let cid = String(item?.conversationId || "").trim();
+        if (!cid) continue;
+        let existing = registry2.conversationMap?.[cid];
+        existing?.projectKey && existing.projectKey !== projectKey && registry2.projects?.[existing.projectKey] || existing?.role === "coordinator" || projEntry.coordinatorConversationId === cid || (registry2.conversationMap[cid] = {
+          projectKey,
+          role: "thread",
+          threadId: item.threadId,
+          title: item.title || "",
+          registeredAt: now
+        });
+      }
+      saveRegistry(registry2, globalDataDir2);
     });
-  }
-  return saveRegistry(registry2, globalDataDir2), cfg;
+}
+function updateProjectSettings(projectKey, patch, globalDataDir2) {
+  return withRegistryLock(globalDataDir2, () => {
+    let registry2 = loadRegistryStrict(globalDataDir2), entry = registry2.projects[projectKey];
+    if (!entry) throw new Error(`Unknown project: ${projectKey}`);
+    let cfg = readProjectConfig(entry.defaultDir);
+    if (!cfg) throw new Error(`Project config missing at ${entry.defaultDir}`);
+    (patch.antigravityProjectId || patch.coordinatorConversationId) && assertNoBindingConflicts(
+      {
+        projectKey,
+        defaultDir: entry.defaultDir,
+        antigravityProjectId: patch.antigravityProjectId || null,
+        coordinatorConversationId: patch.coordinatorConversationId || null
+      },
+      globalDataDir2
+    );
+    let prevCoordId = cfg.coordinatorConversationId || entry.coordinatorConversationId, isPlainObj = (v) => !!(v && typeof v == "object" && !Array.isArray(v)), allowed = [
+      "name",
+      "description",
+      "icon",
+      "color",
+      "antigravityProjectId",
+      "coordinatorConversationId",
+      "linkedDirs",
+      "models",
+      "memoryConfig",
+      "paused",
+      "archiveResolvedThreads",
+      "crossProjectReadAllowlist",
+      "notifications"
+    ];
+    for (let k of allowed)
+      if (patch[k] !== void 0)
+        if (k === "name") {
+          let cleanName = String(patch.name || "").trim();
+          cleanName && (cfg.name = cleanName.slice(0, 120));
+        } else if (k === "linkedDirs") {
+          if (!Array.isArray(patch.linkedDirs))
+            throw new Error("linkedDirs must be an array");
+          let defResolved = path2.resolve(entry.defaultDir), defNorm = normalizePathWin(defResolved), seen = /* @__PURE__ */ new Set([defNorm]), normalized = [{ path: defResolved, label: path2.basename(defResolved), isDefault: !0 }];
+          for (let d of patch.linkedDirs) {
+            let rawPath = typeof d == "string" ? d : d?.path;
+            if (!rawPath || typeof rawPath != "string") continue;
+            let abs = path2.resolve(rawPath), n = normalizePathWin(abs);
+            seen.has(n) || (seen.add(n), normalized.push({
+              path: abs,
+              label: typeof d == "object" && d?.label || path2.basename(abs),
+              isDefault: !1
+            }));
+          }
+          cfg.linkedDirs = normalized;
+        } else if (k === "crossProjectReadAllowlist") {
+          if (!Array.isArray(patch.crossProjectReadAllowlist))
+            throw new Error("crossProjectReadAllowlist must be an array of strings");
+          cfg.crossProjectReadAllowlist = patch.crossProjectReadAllowlist.map((s) => String(s || "").trim()).filter(Boolean);
+        } else if (k === "models" || k === "memoryConfig" || k === "notifications") {
+          if (!isPlainObj(patch[k]))
+            throw new Error(`${k} must be an object`);
+          cfg[k] = { ...cfg[k] || {}, ...patch[k] };
+        } else k === "paused" || k === "archiveResolvedThreads" ? cfg[k] = !!patch[k] : cfg[k] = patch[k];
+    if (writeProjectConfig(entry.defaultDir, cfg), entry.name = cfg.name, entry.icon = cfg.icon, entry.color = cfg.color, entry.paused = !!cfg.paused, entry.antigravityProjectId = cfg.antigravityProjectId, entry.coordinatorConversationId = cfg.coordinatorConversationId, entry.updatedAt = nowIso(), patch.coordinatorConversationId !== void 0) {
+      if (prevCoordId && prevCoordId !== cfg.coordinatorConversationId) {
+        let prevMap = registry2.conversationMap?.[prevCoordId];
+        prevMap?.projectKey === projectKey && prevMap?.role === "coordinator" && delete registry2.conversationMap[prevCoordId];
+      }
+      cfg.coordinatorConversationId && (registry2.conversationMap[cfg.coordinatorConversationId] = {
+        projectKey,
+        role: "coordinator",
+        title: cfg.name,
+        registeredAt: nowIso()
+      });
+    } else cfg.coordinatorConversationId && registry2.conversationMap?.[cfg.coordinatorConversationId] && (registry2.conversationMap[cfg.coordinatorConversationId].title = cfg.name);
+    return saveRegistry(registry2, globalDataDir2), cfg;
+  });
 }
 
 // src/core/memory.mjs
 import fs4 from "node:fs";
 import path3 from "node:path";
+var WIN_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 function sanitizeTopicFilename(topicName) {
-  let clean = String(topicName || "").trim();
+  let clean = String(topicName || "").trim().replace(/[\\/]+$/, "");
   if (!clean) throw new Error("topicName is required");
-  if (clean = clean.replace(/\\/g, "/").split("/").pop(), clean = clean.replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]+/g, "-"), clean.toLowerCase().endsWith(".md") || (clean += ".md"), clean === ".md" || clean.startsWith(".."))
+  if (clean = clean.replace(/\\/g, "/").split("/").pop(), clean = clean.replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]+/g, "-").replace(/[. ]+$/g, ""), !clean || clean === "." || clean === "..")
     throw new Error(`Invalid topic filename: ${topicName}`);
-  return clean;
+  if (clean.toLowerCase().endsWith(".md") || (clean += ".md"), clean === ".md" || clean.startsWith(".."))
+    throw new Error(`Invalid topic filename: ${topicName}`);
+  return (clean.toLowerCase() === "memory.md" || WIN_RESERVED_RE.test(clean)) && (clean = `topic-${clean}`), clean;
+}
+function readFirstLineFast(filePath, maxBytes = 512) {
+  let fd = -1;
+  try {
+    fd = fs4.openSync(filePath, "r");
+    let buf = Buffer.alloc(maxBytes), bytesRead = fs4.readSync(fd, buf, 0, maxBytes, 0);
+    return bytesRead <= 0 ? "" : buf.subarray(0, bytesRead).toString("utf8").replace(/^\uFEFF/, "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) || "";
+  } catch {
+    return "";
+  } finally {
+    if (fd >= 0)
+      try {
+        fs4.closeSync(fd);
+      } catch {
+      }
+  }
+}
+function getMemoryIndexStatus(defaultDir) {
+  let paths = getProjectHubPaths(defaultDir), cfg = readJsonSafe(paths.projectJson, {}), warnBytes = cfg?.memoryConfig?.warnBytes ?? 12288, softLimitBytes = cfg?.memoryConfig?.softLimitBytes ?? 16384, indexContent = "", indexStat = null;
+  try {
+    fs4.existsSync(paths.memoryIndexMd) && (indexStat = fs4.statSync(paths.memoryIndexMd), indexContent = fs4.readFileSync(paths.memoryIndexMd, "utf8"));
+  } catch {
+  }
+  let indexBytes = Buffer.byteLength(indexContent, "utf8"), level = "ok";
+  return indexBytes >= softLimitBytes ? level = "over_limit" : indexBytes >= warnBytes && (level = "almost_full"), {
+    path: paths.memoryIndexMd,
+    bytes: indexBytes,
+    warnBytes,
+    softLimitBytes,
+    level,
+    updatedAt: indexStat ? indexStat.mtime.toISOString() : null,
+    mtimeMs: indexStat ? Math.trunc(indexStat.mtimeMs) : 0,
+    content: indexContent
+  };
 }
 function getMemoryStatus(defaultDir) {
-  let paths = getProjectHubPaths(defaultDir), cfg = readJsonSafe(paths.projectJson, {}), warnBytes = cfg?.memoryConfig?.warnBytes ?? 12288, softLimitBytes = cfg?.memoryConfig?.softLimitBytes ?? 16384, indexContent = fs4.existsSync(paths.memoryIndexMd) ? fs4.readFileSync(paths.memoryIndexMd, "utf8") : "", indexBytes = Buffer.byteLength(indexContent, "utf8"), indexStat = fs4.existsSync(paths.memoryIndexMd) ? fs4.statSync(paths.memoryIndexMd) : null, level = "ok";
-  indexBytes >= softLimitBytes ? level = "over_limit" : indexBytes >= warnBytes && (level = "almost_full"), ensureDir(paths.memoryTopicsDir);
-  let topics = fs4.readdirSync(paths.memoryTopicsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".md")).map((d) => {
-    let full = path3.join(paths.memoryTopicsDir, d.name), st = fs4.statSync(full), firstLine = fs4.readFileSync(full, "utf8").split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) || "";
-    return {
-      filename: d.name,
-      bytes: st.size,
-      updatedAt: st.mtime.toISOString(),
-      preview: firstLine.slice(0, 120)
-    };
-  }).sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1);
-  return {
-    index: {
-      path: paths.memoryIndexMd,
-      bytes: indexBytes,
-      warnBytes,
-      softLimitBytes,
-      level,
-      updatedAt: indexStat ? indexStat.mtime.toISOString() : null,
-      content: indexContent
-    },
+  let paths = getProjectHubPaths(defaultDir), index = getMemoryIndexStatus(defaultDir), topics = [];
+  return fs4.existsSync(paths.memoryTopicsDir) && (topics = fs4.readdirSync(paths.memoryTopicsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".md")).map((d) => {
+    let full = path3.join(paths.memoryTopicsDir, d.name);
+    try {
+      let st = fs4.statSync(full), firstLine = readFirstLineFast(full, 512);
+      return {
+        filename: d.name,
+        bytes: st.size,
+        updatedAt: st.mtime.toISOString(),
+        preview: firstLine.slice(0, 120)
+      };
+    } catch {
+      return null;
+    }
+  }).filter(Boolean).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))), {
+    index,
     topics
   };
 }
 function readMemory(defaultDir, topicName = null) {
   let paths = getProjectHubPaths(defaultDir);
-  if (!topicName || topicName === "MEMORY.md") {
+  if (!topicName || String(topicName).trim().toLowerCase() === "memory.md") {
     let content2 = fs4.existsSync(paths.memoryIndexMd) ? fs4.readFileSync(paths.memoryIndexMd, "utf8") : "";
     return {
       target: "index",
@@ -28888,28 +29162,32 @@ function readMemory(defaultDir, topicName = null) {
 function writeMemory(defaultDir, { target = "index", topicName = null, content, mode = "replace" }) {
   let paths = getProjectHubPaths(defaultDir);
   ensureDir(paths.memoryDir), ensureDir(paths.memoryTopicsDir);
-  let filePath = paths.memoryIndexMd, filename = "MEMORY.md";
-  (target === "topic" || topicName && topicName !== "MEMORY.md") && (filename = sanitizeTopicFilename(topicName), filePath = path3.join(paths.memoryTopicsDir, filename));
-  let nextContent = String(content ?? "");
-  if (mode === "append" && fs4.existsSync(filePath)) {
-    let prev = fs4.readFileSync(filePath, "utf8"), sep = prev.endsWith(`
+  let isTopic = target === "topic" || target !== "index" && !!topicName && String(topicName).trim().toLowerCase() !== "memory.md", filePath = paths.memoryIndexMd, filename = "MEMORY.md";
+  isTopic && (filename = sanitizeTopicFilename(topicName), filePath = path3.join(paths.memoryTopicsDir, filename));
+  let doWrite = () => {
+    let nextContent = String(content ?? "");
+    if (mode === "append" && fs4.existsSync(filePath)) {
+      let prev = fs4.readFileSync(filePath, "utf8");
+      if (prev.length > 0) {
+        let sep = prev.endsWith(`
 `) ? `
 ` : `
 
 `;
-    nextContent = prev + sep + nextContent;
-  }
-  writeFileAtomic(filePath, nextContent);
-  let bytes = Buffer.byteLength(nextContent, "utf8"), status = getMemoryStatus(defaultDir);
+        nextContent = prev + sep + nextContent;
+      }
+    }
+    return writeFileAtomic(filePath, nextContent), Buffer.byteLength(nextContent, "utf8");
+  }, bytes = mode === "append" ? withFileLockSync(`${filePath}.lock`, doWrite) : doWrite(), idx = getMemoryIndexStatus(defaultDir);
   return {
-    target: filename === "MEMORY.md" ? "index" : "topic",
+    target: isTopic ? "topic" : "index",
     filename,
     path: filePath,
     bytes,
-    indexLevel: status.index.level,
-    indexBytes: status.index.bytes,
-    warnBytes: status.index.warnBytes,
-    softLimitBytes: status.index.softLimitBytes
+    indexLevel: idx.level,
+    indexBytes: idx.bytes,
+    warnBytes: idx.warnBytes,
+    softLimitBytes: idx.softLimitBytes
   };
 }
 function deleteMemoryTopic(defaultDir, topicName) {
@@ -28936,16 +29214,37 @@ function writeInstructions(defaultDir, content) {
 
 // src/core/library.mjs
 import fs5 from "node:fs";
+import os2 from "node:os";
 import path4 from "node:path";
+import { StringDecoder } from "node:string_decoder";
+var BRAIN_ARTIFACTS_ROOT = path4.join(os2.homedir(), ".gemini", "antigravity", "brain");
+function resolveRealpathOrNearest(p) {
+  let abs = path4.resolve(p);
+  try {
+    return fs5.realpathSync(abs);
+  } catch {
+    let tail = [], cur = abs;
+    for (; ; ) {
+      let parent = path4.dirname(cur);
+      if (parent === cur) return abs;
+      tail.unshift(path4.basename(cur)), cur = parent;
+      try {
+        return path4.join(fs5.realpathSync(cur), ...tail);
+      } catch {
+      }
+    }
+  }
+}
 function isPathAllowedInProject(project, targetPath) {
   if (!project || !targetPath) return !1;
-  let norm = normalizePathWin(targetPath), allowedRoots = [
+  let allowedRoots = [
     project.defaultDir,
-    ...(project.linkedDirs || []).map((d) => d.path)
-  ].filter(Boolean);
+    ...(project.linkedDirs || []).map((d) => typeof d == "string" ? d : d?.path)
+  ].filter(Boolean), realTarget = resolveRealpathOrNearest(targetPath);
   for (let root of allowedRoots) {
-    let r = normalizePathWin(root);
-    if (norm === r || norm.startsWith(r + "/")) return !0;
+    if (!isPathWithin(targetPath, root)) continue;
+    let realRoot = resolveRealpathOrNearest(root);
+    if (isPathWithin(realTarget, realRoot)) return !0;
   }
   return !1;
 }
@@ -29011,27 +29310,40 @@ function readArtifactsIndex(defaultDir) {
   let raw = readJsonSafe(getArtifactsIndexPath(defaultDir), []);
   return Array.isArray(raw) ? raw : [];
 }
-function listLibraryArtifacts(defaultDir) {
-  let paths = getProjectHubPaths(defaultDir);
-  ensureDir(paths.artifactsDir);
-  let byPath = /* @__PURE__ */ new Map();
-  for (let entry of fs5.readdirSync(paths.artifactsDir, { withFileTypes: !0 })) {
-    if (!entry.isFile()) continue;
-    let full = path4.join(paths.artifactsDir, entry.name), st = fs5.statSync(full);
-    byPath.set(normalizePathWin(full), {
-      title: entry.name.replace(/\.[^.]+$/, ""),
-      filename: entry.name,
-      path: full,
-      bytes: st.size,
-      updatedAt: st.mtime.toISOString(),
-      source: "library"
-    });
-  }
+function listLibraryArtifacts(defaultDir, { threads = null } = {}) {
+  let paths = getProjectHubPaths(defaultDir), byPath = /* @__PURE__ */ new Map();
+  if (fs5.existsSync(paths.artifactsDir))
+    for (let entry of fs5.readdirSync(paths.artifactsDir, { withFileTypes: !0 })) {
+      if (!entry.isFile()) continue;
+      let full = path4.join(paths.artifactsDir, entry.name), st;
+      try {
+        st = fs5.statSync(full);
+      } catch {
+        continue;
+      }
+      byPath.set(normalizePathWin(full), {
+        title: entry.name.replace(/\.[^.]+$/, ""),
+        filename: entry.name,
+        path: full,
+        bytes: st.size,
+        updatedAt: st.mtime.toISOString(),
+        source: "library"
+      });
+    }
   for (let art of readArtifactsIndex(defaultDir)) {
     if (!art?.path) continue;
     let resolved = path4.isAbsolute(art.path) ? art.path : path4.join(defaultDir, art.path), norm = normalizePathWin(resolved);
-    if (byPath.has(norm)) continue;
-    let exists = fs5.existsSync(resolved), st = exists ? fs5.statSync(resolved) : null;
+    if (byPath.has(norm)) {
+      let existing = byPath.get(norm);
+      art.title && (existing.title = art.title);
+      continue;
+    }
+    let st = null;
+    try {
+      fs5.existsSync(resolved) && (st = fs5.statSync(resolved));
+    } catch {
+    }
+    let exists = !!st;
     byPath.set(norm, {
       title: art.title || path4.basename(resolved),
       filename: path4.basename(resolved),
@@ -29042,11 +29354,23 @@ function listLibraryArtifacts(defaultDir) {
       source: "registered"
     });
   }
-  for (let th of listThreads(defaultDir, { includeResolved: !0 }))
+  let threadList = Array.isArray(threads) ? threads : listThreads(defaultDir, { includeResolved: !0 });
+  for (let th of threadList)
     for (let art of th.artifacts || []) {
       if (!art?.path) continue;
-      let resolved = path4.isAbsolute(art.path) ? art.path : path4.join(defaultDir, art.path), norm = normalizePathWin(resolved), exists = fs5.existsSync(resolved), st = exists ? fs5.statSync(resolved) : null;
-      byPath.has(norm) || byPath.set(norm, {
+      let resolved = path4.isAbsolute(art.path) ? art.path : path4.join(defaultDir, art.path), norm = normalizePathWin(resolved);
+      if (byPath.has(norm)) {
+        let existing = byPath.get(norm);
+        art.title && existing.source === "library" && (existing.title = art.title), existing.threadId || (existing.threadId = th.id, existing.threadTitle = th.title);
+        continue;
+      }
+      let st = null;
+      try {
+        fs5.existsSync(resolved) && (st = fs5.statSync(resolved));
+      } catch {
+      }
+      let exists = !!st;
+      byPath.set(norm, {
         title: art.title || path4.basename(resolved),
         filename: path4.basename(resolved),
         path: resolved,
@@ -29058,15 +29382,29 @@ function listLibraryArtifacts(defaultDir) {
         source: "thread"
       });
     }
-  return [...byPath.values()].sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1);
+  return [...byPath.values()].sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
 }
-function registerArtifact(defaultDir, { title, filePath, threadId = null, copyToLibrary = !1 }) {
+function registerArtifact(defaultDir, { title, filePath, threadId = null, copyToLibrary = !1, project = null }) {
+  if (!filePath || !String(filePath).trim())
+    throw new Error("filePath is required");
   let paths = getProjectHubPaths(defaultDir);
   ensureDir(paths.artifactsDir);
-  let srcPath = path4.isAbsolute(filePath) ? path4.resolve(filePath) : path4.resolve(defaultDir, filePath), finalPath = srcPath;
-  if (copyToLibrary && fs5.existsSync(srcPath) && fs5.statSync(srcPath).isFile()) {
-    let dest = path4.join(paths.artifactsDir, path4.basename(srcPath));
-    normalizePathWin(dest) !== normalizePathWin(srcPath) && fs5.copyFileSync(srcPath, dest), finalPath = dest;
+  let srcPath = path4.isAbsolute(filePath) ? path4.resolve(filePath) : path4.resolve(defaultDir, filePath), allowedToCopy = isPathAllowedInProject(project || { defaultDir, linkedDirs: [] }, srcPath) || fs5.existsSync(BRAIN_ARTIFACTS_ROOT) && isPathWithin(resolveRealpathOrNearest(srcPath), resolveRealpathOrNearest(BRAIN_ARTIFACTS_ROOT)), finalPath = srcPath;
+  if (copyToLibrary) {
+    if (!allowedToCopy)
+      throw new Error("Artifact source path is outside this project's authorized folders.");
+    if (!fs5.existsSync(srcPath) || !fs5.statSync(srcPath).isFile())
+      throw new Error(`Artifact source file not found: ${srcPath}`);
+    let safeBase = path4.basename(srcPath).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").trim() || "artifact.dat", ext = path4.extname(safeBase), stem = ext ? safeBase.slice(0, -ext.length) : safeBase, dest = path4.join(paths.artifactsDir, safeBase);
+    if (normalizePathWin(dest) !== normalizePathWin(srcPath)) {
+      let suffix = 2;
+      for (; fs5.existsSync(dest); )
+        dest = path4.join(paths.artifactsDir, `${stem}-${suffix}${ext}`), suffix++;
+      if (!isPathWithin(dest, paths.artifactsDir))
+        throw new Error("Invalid artifact destination path.");
+      fs5.copyFileSync(srcPath, dest);
+    }
+    finalPath = dest;
   }
   let artEntry = { title: title || path4.basename(finalPath), path: finalPath }, idx = readArtifactsIndex(defaultDir), normFinal = normalizePathWin(finalPath), existingPos = idx.findIndex((a) => normalizePathWin(a.path || "") === normFinal), stored = { ...artEntry, registeredAt: nowIso() };
   if (existingPos >= 0 ? idx[existingPos] = stored : idx.unshift(stored), writeJsonAtomic(getArtifactsIndexPath(defaultDir), idx), threadId) {
@@ -29084,56 +29422,71 @@ function browseProjectFolder(project, dirPath) {
     throw new Error("Path is outside this project's authorized folders.");
   if (!fs5.existsSync(target) || !fs5.statSync(target).isDirectory())
     throw new Error(`Directory not found: ${target}`);
-  let entries = fs5.readdirSync(target, { withFileTypes: !0 }).filter((d) => !d.name.startsWith("~$") && d.name !== "node_modules" && d.name !== ".git").map((d) => {
+  let allEntries = fs5.readdirSync(target, { withFileTypes: !0 }).filter((d) => !d.name.startsWith("~$") && d.name !== "node_modules" && d.name !== ".git").map((d) => {
     let full = path4.join(target, d.name), st = null;
     try {
       st = fs5.statSync(full);
     } catch {
     }
+    let isDir = st ? st.isDirectory() : d.isDirectory();
     return {
       name: d.name,
       path: full,
-      isDir: d.isDirectory(),
+      isDir,
       size: st ? st.size : 0,
       updatedAt: st ? st.mtime.toISOString() : null,
-      ext: d.isDirectory() ? "" : path4.extname(d.name).toLowerCase()
+      ext: isDir ? "" : path4.extname(d.name).toLowerCase()
     };
-  }).sort((a, b) => a.isDir !== b.isDir ? a.isDir ? -1 : 1 : (b.updatedAt || "").localeCompare(a.updatedAt || "")).slice(0, 200);
-  return { dir: target, entries };
+  }).sort((a, b) => a.isDir !== b.isDir ? a.isDir ? -1 : 1 : (b.updatedAt || "").localeCompare(a.updatedAt || "")), totalCount = allEntries.length, entries = allEntries.slice(0, 200);
+  return { dir: target, entries, totalCount, truncated: totalCount > entries.length };
 }
 function readProjectTextPreview(project, filePath, maxBytes = 48e3) {
   let target = path4.resolve(filePath);
   if (!isPathAllowedInProject(project, target))
     throw new Error("File is outside this project's authorized folders.");
-  if (!fs5.existsSync(target) || !fs5.statSync(target).isFile())
+  let safeMax = Math.max(1024, Math.min(256e3, Number(maxBytes) || 48e3)), ext = path4.extname(target).toLowerCase(), fd;
+  try {
+    fd = fs5.openSync(target, "r");
+  } catch {
     throw new Error(`File not found: ${target}`);
-  let st = fs5.statSync(target), ext = path4.extname(target).toLowerCase();
-  if (BINARY_EXTS.has(ext))
+  }
+  try {
+    let st = fs5.fstatSync(fd);
+    if (!st.isFile())
+      throw new Error(`File not found: ${target}`);
+    if (BINARY_EXTS.has(ext))
+      return {
+        path: target,
+        name: path4.basename(target),
+        bytes: st.size,
+        binary: !0,
+        truncated: !1,
+        content: `[\u4E8C\u8FDB\u5236\u6587\u4EF6 ${ext}\uFF0C${st.size} \u5B57\u8282\uFF0C\u65E0\u6CD5\u4F5C\u4E3A\u7EAF\u6587\u672C\u9884\u89C8\u6216\u76F4\u63A5\u6587\u672C\u6302\u8F7D]`
+      };
+    let len = Math.min(st.size, safeMax), buf = Buffer.alloc(len), totalRead = 0;
+    for (; totalRead < len; ) {
+      let n = fs5.readSync(fd, buf, totalRead, len - totalRead, totalRead);
+      if (n <= 0) break;
+      totalRead += n;
+    }
+    let actual = buf.subarray(0, totalRead);
+    if (actual.subarray(0, Math.min(totalRead, 4096)).includes(0))
+      return {
+        path: target,
+        name: path4.basename(target),
+        bytes: st.size,
+        binary: !0,
+        truncated: !1,
+        content: `[\u68C0\u6D4B\u5230\u4E8C\u8FDB\u5236\u5185\u5BB9\uFF0C${st.size} \u5B57\u8282\uFF0C\u65E0\u6CD5\u4F5C\u4E3A\u7EAF\u6587\u672C\u9884\u89C8\u6216\u6302\u8F7D]`
+      };
+    let truncated = st.size > totalRead, decoder = new StringDecoder("utf8"), content = truncated ? decoder.write(actual) : actual.toString("utf8");
     return {
       path: target,
       name: path4.basename(target),
       bytes: st.size,
-      binary: !0,
-      truncated: !1,
-      content: `[\u4E8C\u8FDB\u5236\u6587\u4EF6 ${ext}\uFF0C${st.size} \u5B57\u8282\uFF0C\u65E0\u6CD5\u4F5C\u4E3A\u7EAF\u6587\u672C\u9884\u89C8\u6216\u76F4\u63A5\u6587\u672C\u6302\u8F7D]`
-    };
-  let fd = fs5.openSync(target, "r");
-  try {
-    let len = Math.min(st.size, maxBytes), buf = Buffer.alloc(len);
-    return fs5.readSync(fd, buf, 0, len, 0), buf.subarray(0, Math.min(len, 4096)).includes(0) ? {
-      path: target,
-      name: path4.basename(target),
-      bytes: st.size,
-      binary: !0,
-      truncated: !1,
-      content: `[\u68C0\u6D4B\u5230\u4E8C\u8FDB\u5236\u5185\u5BB9\uFF0C${st.size} \u5B57\u8282\uFF0C\u65E0\u6CD5\u4F5C\u4E3A\u7EAF\u6587\u672C\u9884\u89C8\u6216\u6302\u8F7D]`
-    } : {
-      path: target,
-      name: path4.basename(target),
-      bytes: st.size,
       binary: !1,
-      truncated: st.size > maxBytes,
-      content: buf.toString("utf8")
+      truncated,
+      content
     };
   } finally {
     fs5.closeSync(fd);
@@ -29144,18 +29497,24 @@ function readProjectTextPreview(project, filePath, maxBytes = 48e3) {
 import fs6 from "node:fs";
 import path5 from "node:path";
 function sanitizeDashboardId(id) {
-  return slugifyKey(id || "overview").replace(/\.json$/i, "") || "overview";
+  let raw = String(id || "overview").trim().replace(/\.json$/i, "");
+  return slugifyKey(raw || "overview") || "overview";
 }
-function getDashboardFile(defaultDir, id) {
+function getDashboardFile(defaultDir, id, { createDir = !1 } = {}) {
   let paths = getProjectHubPaths(defaultDir);
-  return ensureDir(paths.dashboardsDir), path5.join(paths.dashboardsDir, `${sanitizeDashboardId(id)}.json`);
+  return createDir && ensureDir(paths.dashboardsDir), path5.join(paths.dashboardsDir, `${sanitizeDashboardId(id)}.json`);
 }
 function listDashboards(defaultDir) {
   let paths = getProjectHubPaths(defaultDir);
-  return ensureDir(paths.dashboardsDir), fs6.readdirSync(paths.dashboardsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".json")).map((d) => {
+  return fs6.existsSync(paths.dashboardsDir) ? fs6.readdirSync(paths.dashboardsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".json")).map((d) => {
     let full = path5.join(paths.dashboardsDir, d.name), data = readJsonSafe(full, null);
     if (!data) return null;
-    let st = fs6.statSync(full);
+    let st = null;
+    try {
+      st = fs6.statSync(full);
+    } catch {
+      return null;
+    }
     return {
       id: data.id || d.name.replace(/\.json$/i, ""),
       title: data.title || d.name.replace(/\.json$/i, ""),
@@ -29165,31 +29524,42 @@ function listDashboards(defaultDir) {
       updatedAt: data.updatedAt || st.mtime.toISOString(),
       path: full
     };
-  }).filter(Boolean).sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1);
+  }).filter(Boolean).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))) : [];
 }
 function getDashboard(defaultDir, id) {
-  let file2 = getDashboardFile(defaultDir, id), data = readJsonSafe(file2, null);
+  let file2 = getDashboardFile(defaultDir, id, { createDir: !1 }), data = readJsonSafe(file2, null);
   return data ? { ...data, path: file2 } : null;
 }
 function upsertDashboard(defaultDir, id, data) {
-  let dashId = sanitizeDashboardId(id || data?.id || "overview"), file2 = getDashboardFile(defaultDir, dashId), prev = readJsonSafe(file2, null), nextVersion = (prev?.version || 0) + 1, payload = {
-    id: dashId,
-    title: data.title || prev?.title || "\u9879\u76EE\u8FDB\u5EA6\u603B\u89C8",
-    subtitle: data.subtitle ?? prev?.subtitle ?? "",
-    tags: Array.isArray(data.tags) ? data.tags : prev?.tags || [],
-    pinned: data.pinned !== void 0 ? !!data.pinned : prev?.pinned !== !1,
-    version: nextVersion,
-    updatedAt: nowIso(),
-    milestones: Array.isArray(data.milestones) ? data.milestones : prev?.milestones || [],
-    sections: Array.isArray(data.sections) ? data.sections : prev?.sections || []
-  };
-  return writeJsonAtomic(file2, payload), { ...payload, path: file2 };
+  let dashId = sanitizeDashboardId(id || data?.id || "overview"), file2 = getDashboardFile(defaultDir, dashId, { createDir: !0 });
+  return withFileLockSync(`${file2}.lock`, () => {
+    let prev = readJsonSafe(file2, null), nextVersion = (prev?.version || 0) + 1, payload = {
+      id: dashId,
+      title: data.title || prev?.title || "\u9879\u76EE\u8FDB\u5EA6\u603B\u89C8",
+      subtitle: data.subtitle ?? prev?.subtitle ?? "",
+      tags: Array.isArray(data.tags) ? data.tags : prev?.tags || [],
+      pinned: data.pinned !== void 0 ? !!data.pinned : prev?.pinned !== !1,
+      version: nextVersion,
+      updatedAt: nowIso(),
+      milestones: Array.isArray(data.milestones) ? data.milestones : prev?.milestones || [],
+      sections: Array.isArray(data.sections) ? data.sections : prev?.sections || []
+    };
+    return writeJsonAtomic(file2, payload), { ...payload, path: file2 };
+  });
 }
 function setDashboardPinned(defaultDir, dashboardId, pinned) {
-  let dash = getDashboard(defaultDir, dashboardId);
-  if (!dash) throw new Error(`Dashboard not found: ${dashboardId}`);
-  let file2 = getDashboardFile(defaultDir, dash.id), next = { ...dash, pinned: !!pinned };
-  return delete next.path, writeJsonAtomic(file2, next), { ...next, path: file2 };
+  let file2 = getDashboardFile(defaultDir, dashboardId, { createDir: !1 });
+  return withFileLockSync(`${file2}.lock`, () => {
+    let dash = readJsonSafe(file2, null);
+    if (!dash) throw new Error(`Dashboard not found: ${dashboardId}`);
+    let next = {
+      ...dash,
+      pinned: !!pinned,
+      version: (dash.version || 1) + 1,
+      updatedAt: nowIso()
+    };
+    return delete next.path, writeJsonAtomic(file2, next), { ...next, path: file2 };
+  });
 }
 function createStarterDashboard(defaultDir, { projectName = "\u672C\u9879\u76EE", id = "overview", title } = {}) {
   return upsertDashboard(defaultDir, id, {
@@ -29237,83 +29607,128 @@ function createStarterDashboard(defaultDir, { projectName = "\u672C\u9879\u76EE"
   });
 }
 function toggleDashboardCheck(defaultDir, { dashboardId, cardId, checkId, done }) {
-  let dash = getDashboard(defaultDir, dashboardId);
-  if (!dash) throw new Error(`Dashboard not found: ${dashboardId}`);
-  let targetCard = null, targetCheck = null;
-  for (let sec of dash.sections || [])
-    for (let card of sec.cards || [])
-      if (card.id === cardId) {
-        targetCard = card;
-        for (let item of card.checklist || [])
-          if (item.id === checkId) {
-            targetCheck = item;
-            break;
-          }
-      }
-  if (!targetCard || !targetCheck)
-    throw new Error(`Checklist item not found: ${cardId}/${checkId}`);
-  targetCheck.done = !!done, targetCheck.doneAt = targetCheck.done ? nowIso() : null;
-  let saved = upsertDashboard(defaultDir, dashboardId, dash), stamp = (/* @__PURE__ */ new Date()).toLocaleString("zh-CN", { hour12: !1 }), notifyText = `\uFF3B\u603B\u89C8\u6253\u52FE\uFF3D${targetCheck.done ? "\u5DF2\u5B8C\u6210" : "\u5DF2\u53D6\u6D88\u52FE\u9009"}\uFF1A${targetCheck.label}\uFF08\u770B\u677F\u300C${saved.title}\u300D/ \u5361\u7247\u300C${targetCard.title}\u300D\uFF0C\u8BB0\u5F55 ${dashboardId}/${checkId}\uFF0C${stamp}\uFF09`;
-  return {
-    dashboard: saved,
-    card: targetCard,
-    check: targetCheck,
-    notifyText
-  };
+  let dashId = sanitizeDashboardId(dashboardId || "overview"), file2 = getDashboardFile(defaultDir, dashId, { createDir: !1 });
+  return withFileLockSync(`${file2}.lock`, () => {
+    let dash = readJsonSafe(file2, null);
+    if (!dash) throw new Error(`Dashboard not found: ${dashboardId}`);
+    let targetCard = null, targetCheck = null;
+    outer: for (let sec of dash.sections || [])
+      for (let card of sec.cards || [])
+        if (card.id === cardId) {
+          for (let item of card.checklist || [])
+            if (item.id === checkId) {
+              targetCard = card, targetCheck = item;
+              break outer;
+            }
+        }
+    if (!targetCard || !targetCheck)
+      throw new Error(`Checklist item not found: ${cardId}/${checkId}`);
+    targetCheck.done = !!done, targetCheck.doneAt = targetCheck.done ? nowIso() : null;
+    let saved = {
+      ...dash,
+      id: dashId,
+      version: (dash.version || 0) + 1,
+      updatedAt: nowIso()
+    };
+    delete saved.path, writeJsonAtomic(file2, saved);
+    let savedWithPath = { ...saved, path: file2 }, stamp = (/* @__PURE__ */ new Date()).toLocaleString("zh-CN", { hour12: !1 }), notifyText = `\uFF3B\u603B\u89C8\u6253\u52FE\uFF3D${targetCheck.done ? "\u5DF2\u5B8C\u6210" : "\u5DF2\u53D6\u6D88\u52FE\u9009"}\uFF1A${targetCheck.label}\uFF08\u770B\u677F\u300C${saved.title}\u300D/ \u5361\u7247\u300C${targetCard.title}\u300D\uFF0C\u8BB0\u5F55 ${dashboardId}/${checkId}\uFF0C${stamp}\uFF09`;
+    return {
+      dashboard: savedWithPath,
+      card: targetCard,
+      check: targetCheck,
+      notifyText
+    };
+  });
 }
 
 // src/core/queue.mjs
 import fs7 from "node:fs";
 import path6 from "node:path";
 import crypto3 from "node:crypto";
-function getQueuePaths(globalDataDir2) {
-  let root = resolveGlobalDataDir(globalDataDir2);
-  return {
+function sleepSync2(ms) {
+  let arr = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(arr, 0, 0, ms);
+}
+function unlinkRetrySync(filePath) {
+  for (let attempt = 0; attempt < 6; attempt++)
+    try {
+      return fs7.unlinkSync(filePath), !0;
+    } catch (e) {
+      if (e && e.code === "ENOENT") return !0;
+      if (e && (e.code === "EPERM" || e.code === "EBUSY" || e.code === "EACCES")) {
+        sleepSync2(15 * (attempt + 1));
+        continue;
+      }
+      return !1;
+    }
+  return !1;
+}
+function getQueuePaths(globalDataDir2, { createDirs = !0 } = {}) {
+  let root = resolveGlobalDataDir(globalDataDir2), pending = path6.join(root, "queue", "pending"), done = path6.join(root, "queue", "done"), failed = path6.join(root, "queue", "failed");
+  return createDirs && (ensureDir(pending), ensureDir(done), ensureDir(failed)), {
     root,
-    pending: ensureDir(path6.join(root, "queue", "pending")),
-    done: ensureDir(path6.join(root, "queue", "done")),
-    failed: ensureDir(path6.join(root, "queue", "failed")),
+    pending,
+    done,
+    failed,
     daemonStatus: path6.join(root, "daemon-status.json")
   };
 }
 function enqueueEvent(event, globalDataDir2) {
-  let q = getQueuePaths(globalDataDir2), id = `${Date.now()}-${crypto3.randomBytes(4).toString("hex")}`, record2 = {
+  let q = getQueuePaths(globalDataDir2, { createDirs: !0 }), id = `${Date.now()}-${crypto3.randomBytes(4).toString("hex")}`, record2 = {
+    ...event,
     id,
     createdAt: nowIso(),
-    attempts: 0,
-    ...event
+    attempts: 0
   }, filePath = path6.join(q.pending, `${id}.json`);
   return writeJsonAtomic(filePath, record2), { id, filePath, record: record2 };
 }
 async function callDaemonEvent(event, timeoutMs = 1e4, globalDataDir2) {
-  let { id } = enqueueEvent(event, globalDataDir2), q = getQueuePaths(globalDataDir2), donePath = path6.join(q.done, `${id}.json`), failPath = path6.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
-  for (; Date.now() < deadline; ) {
+  let { id, filePath: pendingPath } = enqueueEvent(
+    { ...event, expiresAt: Date.now() + timeoutMs + 5e3 },
+    globalDataDir2
+  ), q = getQueuePaths(globalDataDir2, { createDirs: !1 }), donePath = path6.join(q.done, `${id}.json`), failPath = path6.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs, checkResult = () => {
     if (fs7.existsSync(donePath)) {
-      let data = readJsonSafe(donePath, {});
-      return { ok: !0, id, result: data.result };
+      let data = readJsonSafe(donePath, null);
+      if (data && typeof data == "object")
+        return { done: !0, ok: !0, id, result: data.result };
     }
     if (fs7.existsSync(failPath)) {
-      let data = readJsonSafe(failPath, {});
-      throw new Error(data?.result?.error || `Daemon failed event ${event.type}`);
+      let data = readJsonSafe(failPath, null);
+      if (data && typeof data == "object")
+        return { done: !0, ok: !1, error: data?.result?.error || `Daemon failed event ${event.type}` };
     }
-    await new Promise((r) => setTimeout(r, 80));
+    return null;
+  };
+  for (; Date.now() < deadline; ) {
+    let r = checkResult();
+    if (r) {
+      if (r.ok) return { ok: !0, id: r.id, result: r.result };
+      throw new Error(r.error);
+    }
+    await new Promise((res) => setTimeout(res, 60));
   }
-  throw new Error(`Timed out waiting for hub-daemon on ${event.type}`);
+  let finalCheck = checkResult();
+  if (finalCheck) {
+    if (finalCheck.ok) return { ok: !0, id: finalCheck.id, result: finalCheck.result };
+    throw new Error(finalCheck.error);
+  }
+  throw unlinkRetrySync(pendingPath), new Error(`Timed out waiting for hub-daemon on ${event.type}`);
 }
 function readDaemonStatus(globalDataDir2) {
-  let q = getQueuePaths(globalDataDir2), st = readJsonSafe(q.daemonStatus, null);
+  let q = getQueuePaths(globalDataDir2, { createDirs: !1 }), st = readJsonSafe(q.daemonStatus, null);
   if (!st) return { alive: !1, status: null };
   let ageMs = Date.now() - new Date(st.heartbeatAt || 0).getTime();
   return {
-    alive: ageMs < 15e3,
+    alive: Number.isFinite(ageMs) && ageMs >= -5e3 && ageMs < 15e3,
     ageMs,
     status: st
   };
 }
 
 // src/core/conversation_client.mjs
+var DIRECT_RPC_TIMEOUT_MS = 12e3;
 function getConversationServiceConfig() {
-  let address = process.env.ANTIGRAVITY_LS_ADDRESS || "localhost:5387", csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || "";
+  let address = String(process.env.ANTIGRAVITY_LS_ADDRESS || "localhost:5387").trim() || "localhost:5387", csrfToken = String(process.env.ANTIGRAVITY_CSRF_TOKEN || "").trim();
   return { address, csrfToken, available: !!csrfToken };
 }
 function isConversationApiAvailable(globalDataDir2) {
@@ -29321,35 +29736,44 @@ function isConversationApiAvailable(globalDataDir2) {
   let ds = readDaemonStatus(globalDataDir2);
   return !!(ds.alive && ds.status?.conversationServiceAvailable);
 }
-async function callConversationRpcDirect(method, body) {
+async function callConversationRpcDirect(method, body, timeoutMs = DIRECT_RPC_TIMEOUT_MS) {
   let { address, csrfToken } = getConversationServiceConfig();
   if (!csrfToken)
     throw new Error("ANTIGRAVITY_CSRF_TOKEN is not available in this process environment");
-  let resp = await fetch(`http://${address}/product.v1.ConversationService/${method}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Connect-Protocol-Version": "1",
-      "x-antigravity-csrf-token": csrfToken
-    },
-    body: JSON.stringify(body || {})
-  }), text = await resp.text(), parsed = {};
-  if (text)
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = { raw: text };
-    }
-  if (!resp.ok)
-    throw new Error(`ConversationService/${method} HTTP ${resp.status}: ${JSON.stringify(parsed)}`);
-  return parsed;
+  let ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    let resp = await fetch(`http://${address}/product.v1.ConversationService/${method}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        "x-antigravity-csrf-token": csrfToken
+      },
+      body: JSON.stringify(body || {}),
+      signal: ctrl.signal
+    }), text = await resp.text(), parsed = {};
+    if (text)
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { raw: text };
+      }
+    if (!resp.ok)
+      throw new Error(`ConversationService/${method} HTTP ${resp.status}: ${JSON.stringify(parsed)}`);
+    return parsed;
+  } catch (err) {
+    throw err?.name === "AbortError" ? new Error(`ConversationService/${method} timed out after ${timeoutMs}ms`) : err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 async function callConversationRpc(method, body, globalDataDir2, extraEventFields = {}) {
   return getConversationServiceConfig().available ? callConversationRpcDirect(method, body) : (await callDaemonEvent(
     { type: "conv_rpc", method, body: body || {}, ...extraEventFields },
     15e3,
     globalDataDir2
-  )).result;
+  ))?.result || {};
 }
 async function createConversation({
   projectId,
@@ -29358,41 +29782,83 @@ async function createConversation({
   model,
   tags,
   promptText,
-  registerThread
+  registerThread,
+  globalDataDir: globalDataDir2
 }) {
   let body = {};
   projectId && projectId !== "outside-of-project" && (body.projectId = projectId), environmentId && body.projectId && (body.environmentId = environmentId), title && (body.title = title), model && model !== "inherit" && (body.model = model), tags && tags.length > 0 && (body.tags = tags), promptText && (body.prompt = [{ text: promptText }]);
-  let res = await callConversationRpc("CreateConversation", body, void 0, registerThread ? { registerThread } : {});
-  return res.conversation || res;
+  let res = await callConversationRpc("CreateConversation", body, globalDataDir2, registerThread ? { registerThread } : {});
+  return res?.conversation || res;
 }
-async function getConversation(conversationId) {
-  let res = await callConversationRpc("GetConversation", { conversationId });
-  return res.conversation || res;
+async function getConversation(conversationId, globalDataDir2) {
+  let res = await callConversationRpc("GetConversation", { conversationId }, globalDataDir2);
+  return res?.conversation || res;
+}
+async function listConversationsPage({
+  projectId,
+  parentConversationId,
+  tags,
+  pageSize = 50,
+  pageToken,
+  includeArchived = !1,
+  globalDataDir: globalDataDir2
+} = {}) {
+  let body = { pageSize, includeArchived };
+  projectId && (body.projectId = projectId), parentConversationId !== void 0 && (body.parentConversationId = parentConversationId), tags && tags.length > 0 && (body.tags = tags), pageToken && (body.pageToken = pageToken);
+  let res = await callConversationRpc("ListConversations", body, globalDataDir2);
+  return {
+    conversations: Array.isArray(res?.conversations) ? res.conversations : [],
+    nextPageToken: res?.nextPageToken || ""
+  };
 }
 async function listConversations({
   projectId,
   parentConversationId,
   tags,
   pageSize = 50,
-  includeArchived = !1
+  pageToken,
+  includeArchived = !1,
+  globalDataDir: globalDataDir2
 } = {}) {
-  let body = { pageSize, includeArchived };
-  return projectId && (body.projectId = projectId), parentConversationId !== void 0 && (body.parentConversationId = parentConversationId), tags && tags.length > 0 && (body.tags = tags), (await callConversationRpc("ListConversations", body)).conversations || [];
-}
-async function updateConversation(conversationId, annotations) {
-  return callConversationRpc("UpdateConversation", {
-    conversationId,
-    annotations
+  let { conversations } = await listConversationsPage({
+    projectId,
+    parentConversationId,
+    tags,
+    pageSize,
+    pageToken,
+    includeArchived,
+    globalDataDir: globalDataDir2
   });
+  return conversations;
+}
+async function updateConversation(conversationId, annotations, globalDataDir2) {
+  return callConversationRpc(
+    "UpdateConversation",
+    {
+      conversationId,
+      annotations
+    },
+    globalDataDir2
+  );
 }
 
 // src/core/upgrade.mjs
 import fs8 from "node:fs";
-import os2 from "node:os";
+import os3 from "node:os";
 import path7 from "node:path";
-var BRAIN_ROOT = path7.join(os2.homedir(), ".gemini", "antigravity", "brain");
+var BRAIN_ROOT = path7.join(os3.homedir(), ".gemini", "antigravity", "brain"), VALID_CONV_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
 function extractTranscriptDigest(conversationId) {
-  let tPath = path7.join(BRAIN_ROOT, conversationId, ".system_generated", "logs", "transcript.jsonl");
+  let cid = String(conversationId || "").trim();
+  if (!cid || !VALID_CONV_ID_RE.test(cid))
+    return {
+      hasTranscript: !1,
+      model: null,
+      tokenUsage: {},
+      firstUserText: "",
+      lastReplyText: "",
+      turnCount: 0
+    };
+  let tPath = path7.join(BRAIN_ROOT, cid, ".system_generated", "logs", "transcript.jsonl");
   if (!fs8.existsSync(tPath))
     return {
       hasTranscript: !1,
@@ -29413,10 +29879,12 @@ function extractTranscriptDigest(conversationId) {
       }
       if (obj.type === "USER_INPUT" && typeof obj.content == "string") {
         if (turnCount++, !firstUserText) {
-          let cleaned = obj.content.replace(/<USER_REQUEST>\s*/gi, "").replace(/\s*<\/USER_REQUEST>[\s\S]*/gi, "").replace(/\s+/g, " ").trim();
+          let extracted = obj.content, openIdx = extracted.search(/<USER_REQUEST>/i), closeIdx = extracted.toLowerCase().lastIndexOf("</user_request>");
+          openIdx >= 0 && closeIdx > openIdx ? extracted = extracted.slice(openIdx + 14, closeIdx) : extracted = extracted.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "").replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "");
+          let cleaned = extracted.replace(/\s+/g, " ").trim();
           cleaned && (firstUserText = cleaned.slice(0, 220));
         }
-      } else obj.type === "PLANNER_RESPONSE" && (obj.model && (model = obj.model), typeof obj.input_tokens == "number" && (totalIn += obj.input_tokens), typeof obj.cache_read_tokens == "number" && (totalCache += obj.cache_read_tokens), typeof obj.output_tokens == "number" && (totalOut += obj.output_tokens), typeof obj.content == "string" && obj.content.trim() && (lastReplyText = obj.content.trim()));
+      } else (obj.type === "PLANNER_RESPONSE" || obj.type === "CHECKPOINT") && (obj.model && (model = obj.model), typeof obj.input_tokens == "number" && (totalIn += obj.input_tokens), typeof obj.cache_read_tokens == "number" && (totalCache += obj.cache_read_tokens), typeof obj.output_tokens == "number" && (totalOut += obj.output_tokens), obj.type === "PLANNER_RESPONSE" && typeof obj.content == "string" && obj.content.trim() && (lastReplyText = obj.content.trim()));
     }
     return {
       hasTranscript: !0,
@@ -29462,26 +29930,28 @@ function scanExistingProjectDocs(defaultDir) {
   }
   return docs;
 }
-async function listAllProjectNativeConversations(projectId, { includeArchived = !1, maxItems = 100 } = {}) {
-  let collected = [], pageToken, guard = 0;
-  for (; collected.length < maxItems && guard < 5; ) {
+async function listAllProjectNativeConversations(projectId, { includeArchived = !1, maxItems = 100, listPageFn = null, globalDataDir: globalDataDir2 = void 0 } = {}) {
+  let collected = [], seenIds = /* @__PURE__ */ new Set(), seenTokens = /* @__PURE__ */ new Set(), pageToken = "", guard = 0, reachedEnd = !1, fetchPage = listPageFn || listConversationsPage;
+  for (; collected.length < maxItems && guard < 10; ) {
     guard++;
-    let body = {
+    let page = await fetchPage({
       projectId,
       includeArchived: !!includeArchived,
-      pageSize: Math.min(50, maxItems - collected.length)
-    };
-    pageToken && (body.pageToken = pageToken);
-    let items = await listConversations({
-      projectId,
-      includeArchived: !!includeArchived,
-      pageSize: Math.min(100, maxItems)
-    });
-    for (let c of items || [])
-      c?.id && !collected.some((x) => x.id === c.id) && collected.push(c);
-    break;
+      pageSize: Math.min(100, maxItems - collected.length),
+      pageToken: pageToken || void 0,
+      globalDataDir: globalDataDir2
+    }), items = Array.isArray(page) ? page : Array.isArray(page?.conversations) ? page.conversations : [];
+    for (let c of items)
+      if (c?.id && !seenIds.has(c.id) && (seenIds.add(c.id), collected.push(c), collected.length >= maxItems))
+        break;
+    let nextToken = Array.isArray(page) ? "" : String(page?.nextPageToken || "").trim();
+    if (!nextToken || seenTokens.has(nextToken) || items.length === 0) {
+      reachedEnd = !nextToken || items.length === 0;
+      break;
+    }
+    seenTokens.add(nextToken), pageToken = nextToken;
   }
-  return collected;
+  return collected._reachedEnd = reachedEnd, collected;
 }
 async function syncExistingProjectConversations({
   projectKey,
@@ -29499,14 +29969,15 @@ async function syncExistingProjectConversations({
     throw new Error(
       `Project '${proj.name}' is not linked to a native Antigravity projectId yet. Run hub_attach_current_project from inside a conversation belonging to that native project first.`
     );
-  let listFn = conversationApi?.listConversations || listConversations, updateFn = conversationApi?.updateConversation || updateConversation, canArchiveNative = !!(archiveImportedResolved && proj.archiveResolvedThreads !== !1 && (conversationApi?.updateConversation || isConversationApiAvailable(dataDir))), nativeConvs = conversationApi?.listConversations ? await listFn({
+  let listFn = conversationApi?.listConversations || ((args) => listConversations({ ...args, globalDataDir: dataDir })), updateFn = conversationApi?.updateConversation || ((cid, ann) => updateConversation(cid, ann, dataDir)), canArchiveNative = !!(archiveImportedResolved && proj.archiveResolvedThreads !== !1 && (conversationApi?.updateConversation || isConversationApiAvailable(dataDir))), nativeConvs = conversationApi?.listConversations ? await listFn({
     projectId: proj.antigravityProjectId,
     includeArchived: !!includeArchived,
     pageSize: Math.min(100, Math.max(1, maxImport))
   }) : await listAllProjectNativeConversations(proj.antigravityProjectId, {
     includeArchived,
-    maxItems: Math.min(100, Math.max(1, maxImport))
-  }), existingThreads = listThreads(proj.defaultDir, { includeResolved: !0 }), existingConvIds = new Set(existingThreads.map((t) => t.conversationId).filter(Boolean)), coordId = proj.coordinatorConversationId || null, registry2 = loadRegistry(dataDir), cutoffMs = archiveOlderThanDays > 0 ? Date.now() - archiveOlderThanDays * 864e5 : 0, imported = [], skippedExisting = 0, skippedCoordinator = 0, skippedOtherProject = 0, archivedNativeCount = 0, archiveFailedCount = 0;
+    maxItems: Math.min(100, Math.max(1, maxImport)),
+    globalDataDir: dataDir
+  }), existingThreads = listThreads(proj.defaultDir, { includeResolved: !0 }), existingConvIds = new Set(existingThreads.map((t) => t.conversationId).filter(Boolean)), coordId = proj.coordinatorConversationId || null, registry2 = loadRegistry(dataDir), cutoffMs = archiveOlderThanDays > 0 ? Date.now() - archiveOlderThanDays * 864e5 : 0, imported = [], registryBatch = [], skippedExisting = 0, skippedCoordinator = 0, skippedOtherProject = 0, archivedNativeCount = 0, archiveFailedCount = 0;
   for (let conv of nativeConvs || []) {
     let cid = conv?.id;
     if (!cid) continue;
@@ -29525,17 +29996,10 @@ async function syncExistingProjectConversations({
     }
     let title = (conv.annotations?.title || "").trim() || (conv.state?.summary || "").trim().slice(0, 64) || `\u5386\u53F2\u5BF9\u8BDD ${cid.slice(0, 8)}`, digest = extractTranscriptDigest(cid), updatedIso = conv.state?.updateTime || conv.metadata?.createTime || nowIso(), updatedMs = new Date(updatedIso).getTime() || Date.now(), runState = conv.state?.runState || "RUN_STATE_IDLE", isArchived = !!conv.annotations?.archived, status = "idle";
     runState === "RUN_STATE_RUNNING" ? status = "working" : (isArchived || cutoffMs > 0 && updatedMs < cutoffMs) && (status = "resolved");
-    let nativeArchiveSynced = null;
-    if (status === "resolved" && !isArchived && canArchiveNative)
-      try {
-        await updateFn(cid, { archived: !0 }), archivedNativeCount++, nativeArchiveSynced = !0;
-      } catch (archErr) {
-        archiveFailedCount++, nativeArchiveSynced = !1, console.error(`[project-hub] archive imported overdue thread ${cid} failed:`, archErr.message);
-      }
     let summary = summarizeLine(
       digest.lastReplyText || conv.state?.summary || digest.firstUserText,
       "\u4ECE\u539F\u751F\u9879\u76EE\u6536\u7F16\u7684\u5386\u53F2\u8BA8\u8BBA\u4E32"
-    ), thread = createThreadRecord(proj.defaultDir, {
+    ), hasTokens = !!(digest.hasTranscript && (digest.tokenUsage.inputTokens || digest.tokenUsage.cacheReadTokens || digest.tokenUsage.outputTokens)), thread = createThreadRecord(proj.defaultDir, {
       conversationId: cid,
       title,
       brief: digest.firstUserText || conv.state?.summary || "",
@@ -29543,9 +30007,18 @@ async function syncExistingProjectConversations({
       workDir: proj.defaultDir,
       status,
       statusSummary: summary,
-      unread: !1
+      unread: !1,
+      tokenUsage: hasTokens ? digest.tokenUsage : {}
     });
-    digest.hasTranscript && (digest.tokenUsage.inputTokens || digest.tokenUsage.outputTokens) && updateThreadRecord(proj.defaultDir, thread.id, { tokenUsage: digest.tokenUsage }), registerThreadConversation(proj.key, thread.id, cid, title, dataDir), existingConvIds.add(cid), imported.push({
+    registryBatch.push({ threadId: thread.id, conversationId: cid, title }), existingConvIds.add(cid);
+    let nativeArchiveSynced = null;
+    if (status === "resolved" && !isArchived && canArchiveNative)
+      try {
+        await updateFn(cid, { archived: !0 }), archivedNativeCount++, nativeArchiveSynced = !0;
+      } catch (archErr) {
+        archiveFailedCount++, nativeArchiveSynced = !1, console.error(`[project-hub] archive imported overdue thread ${cid} failed:`, archErr.message);
+      }
+    imported.push({
       threadId: thread.id,
       conversationId: cid,
       title,
@@ -29559,15 +30032,16 @@ async function syncExistingProjectConversations({
       lastReplyExcerpt: digest.lastReplyText
     });
   }
-  let detectedDocs = scanExistingProjectDocs(proj.defaultDir), legacyTopicPath = null;
-  if (writeLegacyDigestTopic && (imported.length > 0 || detectedDocs.length > 0)) {
+  registryBatch.length > 0 && registerThreadConversationsBatch(proj.key, registryBatch, dataDir);
+  let detectedDocs = scanExistingProjectDocs(proj.defaultDir), legacyTopicPath = null, legacyPath = path7.join(proj.defaultDir, ".project-hub", "memory", "topics", "legacy-history.md"), legacyExists = fs8.existsSync(legacyPath);
+  if (writeLegacyDigestTopic && (imported.length > 0 || detectedDocs.length > 0 && !legacyExists)) {
     let lines = [
-      `# ${proj.name} \u2014 \u5386\u53F2\u9879\u76EE\u5347\u7EA7\u6458\u8981`,
+      legacyExists ? `## \u589E\u91CF\u5386\u53F2\u540C\u6B65\u6458\u8981 (${nowIso()})` : `# ${proj.name} \u2014 \u5386\u53F2\u9879\u76EE\u5347\u7EA7\u6458\u8981`,
       "",
       `> \u81EA\u52A8\u751F\u6210\u4E8E ${nowIso()}\uFF08\u5171\u6536\u7F16 ${imported.length} \u6761\u5386\u53F2\u8BA8\u8BBA\u4E32\uFF0C\u68C0\u6D4B\u5230 ${detectedDocs.length} \u4E2A\u5DF2\u6709\u9879\u76EE\u8BF4\u660E\u6587\u6863\uFF09\u3002`,
       ""
     ];
-    if (detectedDocs.length > 0) {
+    if (!legacyExists && detectedDocs.length > 0) {
       lines.push("## \u5DF2\u68C0\u6D4B\u5230\u7684\u672C\u5730\u9879\u76EE\u6587\u6863\uFF08\u53EA\u8BFB\u5F15\u7528\uFF0C\u539F\u6587\u4EF6\u672A\u4FEE\u6539\uFF09");
       for (let d of detectedDocs)
         lines.push(`- \`${d.name}\` (${d.bytes}B): \`${d.path}\``);
@@ -29582,14 +30056,15 @@ async function syncExistingProjectConversations({
           `- \u72B6\u6001\uFF1A\`${item.status}\` | \u6A21\u578B\uFF1A\`${item.model}\` | \u66F4\u65B0\uFF1A${item.updatedAt} | \u8F6E\u6B21\uFF1A${item.turnCount}`
         ), item.firstUserText && lines.push(`- \u521D\u59CB\u4E3B\u9898\uFF1A${item.firstUserText}`), item.lastReplyExcerpt && lines.push(`- \u6700\u8FD1\u7ED3\u8BBA\u8282\u9009\uFF1A${item.lastReplyExcerpt.replace(/\r?\n/g, " ").slice(0, 280)}`), lines.push("");
     }
+    let mode = legacyExists ? "append" : "replace";
     legacyTopicPath = writeMemory(proj.defaultDir, {
       target: "topic",
       topicName: "legacy-history",
       content: lines.join(`
 `),
-      mode: "replace"
+      mode
     }).path;
-  }
+  } else writeLegacyDigestTopic && legacyExists && (legacyTopicPath = legacyPath);
   addActivityLog(proj.defaultDir, {
     eventType: "project_upgraded_sync",
     summary: `Imported ${imported.length} native thread(s) (skipped ${skippedExisting} existing${archivedNativeCount > 0 ? `, archived ${archivedNativeCount} overdue` : ""})`
@@ -29650,7 +30125,7 @@ async function reconcileResolvedThreadArchives({ projectKey, limit = 150, conver
     };
   if (!!!conversationApi && !isConversationApiAvailable(dataDir))
     throw new Error("Antigravity ConversationService \u5F53\u524D\u4E0D\u53EF\u7528\uFF0C\u8BF7\u786E\u8BA4\u5B88\u62A4\u8FDB\u7A0B\u6B63\u5E38\u8FD0\u884C\u540E\u91CD\u8BD5\u3002");
-  let listFn = conversationApi?.listConversations || listConversations, getFn = conversationApi?.getConversation || getConversation, updateFn = conversationApi?.updateConversation || updateConversation, coordId = proj.coordinatorConversationId || null, resolvedThreads = listThreads(proj.defaultDir, { status: "resolved", includeResolved: !0 }).filter((t) => t.conversationId && t.conversationId !== coordId).slice(0, Math.max(1, limit));
+  let listFn = conversationApi?.listConversations || ((args) => listConversations({ ...args, globalDataDir: dataDir })), getFn = conversationApi?.getConversation || ((cid) => getConversation(cid, dataDir)), updateFn = conversationApi?.updateConversation || ((cid, ann) => updateConversation(cid, ann, dataDir)), coordId = proj.coordinatorConversationId || null, resolvedThreads = listThreads(proj.defaultDir, { status: "resolved", includeResolved: !0 }).filter((t) => t.conversationId && t.conversationId !== coordId).slice(0, Math.max(1, limit));
   if (resolvedThreads.length === 0)
     return {
       ok: !0,
@@ -29666,16 +30141,20 @@ async function reconcileResolvedThreadArchives({ projectKey, limit = 150, conver
   let nativeUnarchivedMap = null, nativeListComplete = !1;
   if (proj.antigravityProjectId && proj.antigravityProjectId !== "outside-of-project")
     try {
-      let items = await listFn({
+      let items = conversationApi?.listConversations ? await listFn({
         projectId: proj.antigravityProjectId,
         includeArchived: !1,
         pageSize: 200
+      }) : await listAllProjectNativeConversations(proj.antigravityProjectId, {
+        includeArchived: !1,
+        maxItems: 400,
+        globalDataDir: dataDir
       });
       if (Array.isArray(items)) {
         nativeUnarchivedMap = /* @__PURE__ */ new Map();
         for (let c of items)
           c?.id && nativeUnarchivedMap.set(c.id, c);
-        nativeListComplete = items.length < 200;
+        nativeListComplete = conversationApi?.listConversations ? items.length < 200 : !!items._reachedEnd;
       }
     } catch {
       nativeUnarchivedMap = null;
@@ -29735,10 +30214,30 @@ async function reconcileResolvedThreadArchives({ projectKey, limit = 150, conver
 // src/core/updater.mjs
 import { execFile } from "node:child_process";
 import fs9 from "node:fs";
-import os3 from "node:os";
+import os4 from "node:os";
 import path8 from "node:path";
 import { fileURLToPath } from "node:url";
-var __dirname = path8.dirname(fileURLToPath(import.meta.url)), DEFAULT_PLUGIN_ROOT = fs9.existsSync(path8.join(__dirname, "app.html")) ? path8.resolve(__dirname, "..") : path8.resolve(__dirname, "..", ".."), DEFAULT_GITHUB_REPO = "TheMGVA/antigravity-project-hub", AUTO_CHECK_TTL_MS = 900 * 1e3, MANUAL_CHECK_COOLDOWN_MS = 8e3, HTTP_TIMEOUT_MS = 7e3, DOWNLOAD_TIMEOUT_MS = 45e3, PRESERVED_TOP_NAMES = /* @__PURE__ */ new Set([".git", ".github", "node_modules", "release", ".DS_Store"]), updateMemo = {
+var UPDATING_STALE_MS = 180 * 1e3;
+function psQuote(value) {
+  return `'${String(value ?? "").replace(/'/g, "''")}'`;
+}
+function sleepSync3(ms) {
+  let arr = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(arr, 0, 0, ms);
+}
+var __dirname = path8.dirname(fileURLToPath(import.meta.url));
+function detectDefaultPluginRoot() {
+  let candidates = [path8.resolve(__dirname, ".."), path8.resolve(__dirname, "..", "..")];
+  for (let cand of candidates)
+    try {
+      let mf = path8.join(cand, "plugin.json");
+      if (!fs9.existsSync(mf)) continue;
+      if (JSON.parse(fs9.readFileSync(mf, "utf8").replace(/^\uFEFF/, ""))?.name === "project-hub") return cand;
+    } catch {
+    }
+  return fs9.existsSync(path8.join(__dirname, "app.html")) ? path8.resolve(__dirname, "..") : path8.resolve(__dirname, "..", "..");
+}
+var DEFAULT_PLUGIN_ROOT = detectDefaultPluginRoot(), DEFAULT_GITHUB_REPO = "TheMGVA/antigravity-project-hub", AUTO_CHECK_TTL_MS = 900 * 1e3, MANUAL_CHECK_COOLDOWN_MS = 8e3, HTTP_TIMEOUT_MS = 7e3, DOWNLOAD_TIMEOUT_MS = 45e3, PRESERVED_TOP_NAMES = /* @__PURE__ */ new Set([".git", ".github", "node_modules", "release", ".DS_Store"]), updateMemo = {
   checkedAtMs: 0,
   lastManualForceMs: 0,
   latestVersion: "",
@@ -29789,17 +30288,17 @@ function saveUpdaterPrefs(patch, globalDataDir2) {
   return writeJsonAtomic(path8.join(dir, "updater-prefs.json"), next), next;
 }
 function readPersistedUpdateStatus(globalDataDir2, rootDir = DEFAULT_PLUGIN_ROOT) {
-  let dir = resolveGlobalDataDir(globalDataDir2), prefs = loadUpdaterPrefs(dir), saved = readJsonSafe(path8.join(dir, "update-status.json"), null), currentVersion = getInstalledPluginVersion(rootDir), latestVersion = saved?.latestVersion || updateMemo.latestVersion || currentVersion, hasUpdate = !!(parseSemverTuple(latestVersion) && compareSemver(latestVersion, currentVersion) > 0), repo = getTargetRepo();
+  let dir = resolveGlobalDataDir(globalDataDir2), prefs = loadUpdaterPrefs(dir), saved = readJsonSafe(path8.join(dir, "update-status.json"), null), currentVersion = getInstalledPluginVersion(rootDir), latestVersion = saved?.latestVersion || updateMemo.latestVersion || currentVersion, hasUpdate = !!(parseSemverTuple(latestVersion) && compareSemver(latestVersion, currentVersion) > 0), repo = getTargetRepo(), persistedUpdating = !!saved?.updating && Number(saved?.updatingStartedAtMs || 0) > 0 && Date.now() - Number(saved.updatingStartedAtMs) < UPDATING_STALE_MS;
   return {
     currentVersion,
     latestVersion,
     hasUpdate,
-    updating: !!(activeUpdatePromise || saved?.updating),
-    checkedAtMs: saved?.checkedAtMs || updateMemo.checkedAtMs || 0,
-    releaseUrl: saved?.releaseUrl || updateMemo.releaseUrl || `https://github.com/${repo}/releases/latest`,
-    releaseNotes: saved?.releaseNotes || updateMemo.releaseNotes || "",
-    lastUpdateResult: saved?.lastUpdateResult || lastUpdateResult,
-    error: saved?.error || updateMemo.error || null,
+    updating: !!(activeUpdatePromise || persistedUpdating),
+    checkedAtMs: saved ? saved.checkedAtMs || 0 : updateMemo.checkedAtMs || 0,
+    releaseUrl: (saved ? saved.releaseUrl : updateMemo.releaseUrl) || `https://github.com/${repo}/releases/latest`,
+    releaseNotes: saved ? saved.releaseNotes || "" : updateMemo.releaseNotes || "",
+    lastUpdateResult: saved ? saved.lastUpdateResult ?? lastUpdateResult : lastUpdateResult,
+    error: saved ? saved.error ?? null : updateMemo.error || null,
     autoInstallUpdates: prefs.autoInstallUpdates
   };
 }
@@ -29834,18 +30333,23 @@ async function fetchJsonWithTimeout(url2, headers = {}, timeoutMs = HTTP_TIMEOUT
       cache: "no-store",
       signal: ctrl.signal
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      let httpErr = new Error(`HTTP ${res.status}`);
+      throw httpErr.httpStatus = res.status, httpErr;
+    }
     return await res.json();
   } catch (fetchErr) {
+    if (fetchErr?.httpStatus) throw fetchErr;
     if (process.platform === "win32") {
       let ps = [
         "$ErrorActionPreference = 'Stop'",
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
         "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
         "$wc = New-Object System.Net.WebClient",
         "$wc.Encoding = [System.Text.Encoding]::UTF8",
         "$wc.Headers.Add('User-Agent', 'antigravity-project-hub-updater')",
-        ...headers.Accept ? [`$wc.Headers.Add('Accept', ${JSON.stringify(headers.Accept)})`] : [],
-        `$wc.DownloadString(${JSON.stringify(url2)})`
+        ...headers.Accept ? [`$wc.Headers.Add('Accept', ${psQuote(headers.Accept)})`] : [],
+        `$wc.DownloadString(${psQuote(url2)})`
       ].join("; "), { stdout } = await execFileAsync(
         "powershell.exe",
         ["-NoProfile", "-NonInteractive", "-Command", ps],
@@ -29879,7 +30383,7 @@ async function fetchBufferWithTimeout(url2, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
     let ab = await res.arrayBuffer();
     return Buffer.from(ab);
   } catch (fetchErr) {
-    let tmpFile = path8.join(os3.tmpdir(), `hub-dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.bin`);
+    let tmpFile = path8.join(os4.tmpdir(), `hub-dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.bin`);
     try {
       if (process.platform === "win32") {
         let ps = [
@@ -29887,7 +30391,7 @@ async function fetchBufferWithTimeout(url2, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
           "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
           "$wc = New-Object System.Net.WebClient",
           "$wc.Headers.Add('User-Agent', 'antigravity-project-hub-updater')",
-          `$wc.DownloadFile(${JSON.stringify(url2)}, ${JSON.stringify(tmpFile)})`
+          `$wc.DownloadFile(${psQuote(url2)}, ${psQuote(tmpFile)})`
         ].join("; ");
         await execFileAsync(
           "powershell.exe",
@@ -29991,7 +30495,7 @@ async function fetchLatestReleaseTagByRedirect(repo = getTargetRepo(), timeoutMs
       let ps = [
         "$ErrorActionPreference = 'Stop'",
         "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
-        `$req = [System.Net.HttpWebRequest]::Create(${JSON.stringify(latestUrl)})`,
+        `$req = [System.Net.HttpWebRequest]::Create(${psQuote(latestUrl)})`,
         "$req.Method = 'HEAD'",
         "$req.AllowAutoRedirect = $false",
         "$req.UserAgent = 'antigravity-project-hub-updater'",
@@ -30087,7 +30591,7 @@ async function checkPluginUpdate({ force = !1, globalDataDir: globalDataDir2, ro
     let clean = String(version2 || "").trim().replace(/^v/i, "");
     if (!parseSemverTuple(clean)) return;
     let cmp = bestVersion ? compareSemver(clean, bestVersion) : 1;
-    cmp > 0 ? (bestVersion = clean, bestSource = source, url2 && (releaseUrl = url2), dlUrl && (downloadUrl = dlUrl), releaseNotes = notes || "") : cmp === 0 && (notes && !releaseNotes && (releaseNotes = notes), dlUrl && source === "release_api" && (downloadUrl = dlUrl), url2 && releaseUrl === defaultReleasePage && (releaseUrl = url2));
+    cmp > 0 ? (bestVersion = clean, bestSource = source, releaseUrl = url2 || defaultReleasePage, downloadUrl = dlUrl || "", releaseNotes = notes || "") : cmp === 0 && (notes && !releaseNotes && (releaseNotes = notes), dlUrl && source === "release_api" && (downloadUrl = dlUrl), url2 && releaseUrl === defaultReleasePage && (releaseUrl = url2));
   };
   if (relSettled.status === "fulfilled" && relSettled.value) {
     let rel = relSettled.value, tagVer = String(rel.tag_name || "").trim().replace(/^v/i, ""), zipAsset = (Array.isArray(rel.assets) ? rel.assets : []).find(
@@ -30160,9 +30664,9 @@ function locateExtractedPluginRoot(extractDir) {
 async function extractZipCrossPlatform(zipPath, extractDir) {
   if (fs9.mkdirSync(extractDir, { recursive: !0 }), process.platform === "win32") {
     let psScript = [
-      '$ErrorActionPreference = "Stop"',
+      "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.IO.Compression.FileSystem",
-      `[System.IO.Compression.ZipFile]::ExtractToDirectory(${JSON.stringify(zipPath)}, ${JSON.stringify(extractDir)})`
+      `[System.IO.Compression.ZipFile]::ExtractToDirectory(${psQuote(zipPath)}, ${psQuote(extractDir)})`
     ].join("; ");
     try {
       await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", psScript]);
@@ -30172,7 +30676,7 @@ async function extractZipCrossPlatform(zipPath, extractDir) {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `Expand-Archive -LiteralPath ${JSON.stringify(zipPath)} -DestinationPath ${JSON.stringify(extractDir)} -Force`
+        `Expand-Archive -LiteralPath ${psQuote(zipPath)} -DestinationPath ${psQuote(extractDir)} -Force`
       ]);
       return;
     }
@@ -30183,7 +30687,21 @@ async function extractZipCrossPlatform(zipPath, extractDir) {
     await execFileAsync("python3", ["-m", "zipfile", "-e", zipPath, extractDir]);
   }
 }
+function assertSafeExtractedTree(rootDir) {
+  let realRoot = fs9.realpathSync(rootDir), walk = (cur) => {
+    for (let entry of fs9.readdirSync(cur, { withFileTypes: !0 })) {
+      let full = path8.join(cur, entry.name), lstat = fs9.lstatSync(full);
+      if (lstat.isSymbolicLink())
+        throw new Error(`\u66F4\u65B0\u5305\u5305\u542B\u4E0D\u53D7\u652F\u6301\u7684\u7B26\u53F7\u94FE\u63A5: ${entry.name}`);
+      if (!isPathWithin(full, realRoot))
+        throw new Error(`\u66F4\u65B0\u5305\u8DEF\u5F84\u8D8A\u754C: ${entry.name}`);
+      lstat.isDirectory() && walk(full);
+    }
+  };
+  walk(realRoot);
+}
 async function validateExtractedCandidate(candidateRoot) {
+  assertSafeExtractedTree(candidateRoot);
   let manifestPath = path8.join(candidateRoot, "plugin.json");
   if (!fs9.existsSync(manifestPath)) throw new Error("\u66F4\u65B0\u5305\u7F3A\u5C11 plugin.json");
   let manifest = JSON.parse(fs9.readFileSync(manifestPath, "utf8"));
@@ -30221,7 +30739,33 @@ function collectRelativeFiles(rootDir, prefix = "") {
 function copyFileAtomic(srcFile, dstFile) {
   fs9.mkdirSync(path8.dirname(dstFile), { recursive: !0 });
   let tmpFile = `${dstFile}.tmp.${process.pid}.${Date.now()}`;
-  fs9.copyFileSync(srcFile, tmpFile), fs9.renameSync(tmpFile, dstFile);
+  fs9.copyFileSync(srcFile, tmpFile);
+  let lastErr = null;
+  for (let attempt = 0; attempt < 8; attempt++)
+    try {
+      fs9.renameSync(tmpFile, dstFile);
+      return;
+    } catch (e) {
+      if (lastErr = e, e && (e.code === "EPERM" || e.code === "EBUSY" || e.code === "EACCES")) {
+        sleepSync3(20 * (attempt + 1));
+        continue;
+      }
+      break;
+    }
+  try {
+    fs9.copyFileSync(srcFile, dstFile);
+    try {
+      fs9.unlinkSync(tmpFile);
+    } catch {
+    }
+    return;
+  } catch (e2) {
+    try {
+      fs9.unlinkSync(tmpFile);
+    } catch {
+    }
+    throw lastErr || e2;
+  }
 }
 var ATOMIC_CRITICAL_FILES = /* @__PURE__ */ new Set([
   "plugin.json",
@@ -30236,7 +30780,7 @@ function copyPluginTree(srcRoot, dstRoot) {
     for (let entry of fs9.readdirSync(curSrc, { withFileTypes: !0 })) {
       if (!relPrefix && PRESERVED_TOP_NAMES.has(entry.name) || entry.name === ".DS_Store") continue;
       let rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name, srcPath = path8.join(curSrc, entry.name), dstPath = path8.join(curDst, entry.name);
-      entry.isDirectory() ? walkCopy(srcPath, dstPath, rel) : ATOMIC_CRITICAL_FILES.has(rel) ? deferredCritical.push([srcPath, dstPath]) : fs9.copyFileSync(srcPath, dstPath);
+      entry.isSymbolicLink() || (entry.isDirectory() ? walkCopy(srcPath, dstPath, rel) : ATOMIC_CRITICAL_FILES.has(rel) ? deferredCritical.push([srcPath, dstPath]) : fs9.copyFileSync(srcPath, dstPath));
     }
   };
   walkCopy(srcRoot, dstRoot);
@@ -30247,9 +30791,8 @@ function stampSidecarRev(targetRoot) {
   try {
     let scPath = path8.join(targetRoot, "sidecars", "hub-daemon", "sidecar.json");
     if (!fs9.existsSync(scPath)) return;
-    let parsed = JSON.parse(fs9.readFileSync(scPath, "utf8"));
-    parsed.env = { ...parsed.env || {}, PROJECT_HUB_DAEMON_REV: String(Date.now()) }, fs9.writeFileSync(scPath, JSON.stringify(parsed, null, 2) + `
-`, "utf8");
+    let parsed = JSON.parse(fs9.readFileSync(scPath, "utf8").replace(/^\uFEFF/, ""));
+    parsed.env = { ...parsed.env || {}, PROJECT_HUB_DAEMON_REV: String(Date.now()) }, writeJsonAtomic(scPath, parsed);
   } catch {
   }
 }
@@ -30303,14 +30846,17 @@ async function performPluginUpdate({
   if (activeUpdatePromise) return activeUpdatePromise;
   let run = (async () => {
     let previousVersion = getInstalledPluginVersion(targetRoot), repo = getTargetRepo(), isLiveRoot = path8.resolve(targetRoot) === path8.resolve(DEFAULT_PLUGIN_ROOT);
-    persistUpdateStatus({ ...getUpdateSnapshot(globalDataDir2, targetRoot), updating: !0 }, globalDataDir2);
+    persistUpdateStatus(
+      { ...getUpdateSnapshot(globalDataDir2, targetRoot), updating: !0, updatingStartedAtMs: Date.now() },
+      globalDataDir2
+    );
     try {
       if (!customZipBuffer && isLiveRoot) {
         let gitRes = await tryGitFastForwardUpdate(targetRoot, previousVersion);
         if (gitRes) {
           if (!gitRes.updated) {
             let snap2 = getUpdateSnapshot(globalDataDir2, targetRoot);
-            return persistUpdateStatus(snap2, globalDataDir2), {
+            return persistUpdateStatus({ ...snap2, updating: !1 }, globalDataDir2), {
               ok: !0,
               updated: !1,
               channel: "git",
@@ -30343,14 +30889,14 @@ async function performPluginUpdate({
             channel: "git",
             restarting: !0,
             mcpReloadScheduled: canRefreshMcp,
-            mcpServerRefreshed: canRefreshMcp,
+            mcpServerRefreshed: !1,
             previousVersion,
             currentVersion: gitRes.version,
             message: canRefreshMcp ? `\u5DF2\u901A\u8FC7 Git \u66F4\u65B0\u81F3 v${gitRes.version}\uFF01MCP \u670D\u52A1\u7AEF\u4E0E\u540E\u53F0\u5B88\u62A4\u8FDB\u7A0B\u5C06\u5728\u7EA6 2 \u79D2\u5185\u5E73\u6ED1\u70ED\u91CD\u8F7D\uFF0C\u7A0D\u540E\u91CD\u5F00\u9762\u677F\u5373\u53EF\u4F7F\u7528\u5168\u90E8\u65B0\u529F\u80FD\u3002` : `\u5DF2\u901A\u8FC7 Git \u66F4\u65B0\u81F3 v${gitRes.version}\uFF01\u5B88\u62A4\u8FDB\u7A0B\u6B63\u5728\u70ED\u91CD\u542F\uFF0C\u5173\u6389\u518D\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\u3002`
           };
         }
       }
-      let stageDir = path8.join(os3.tmpdir(), `project-hub-upd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`), zipPath = path8.join(stageDir, "package.zip"), extractDir = path8.join(stageDir, "extracted"), backupDir = path8.join(stageDir, "backup");
+      let stageDir = path8.join(os4.tmpdir(), `project-hub-upd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`), zipPath = path8.join(stageDir, "package.zip"), extractDir = path8.join(stageDir, "extracted"), backupDir = path8.join(stageDir, "backup");
       fs9.mkdirSync(stageDir, { recursive: !0 });
       try {
         let buf = customZipBuffer;
@@ -30382,8 +30928,14 @@ async function performPluginUpdate({
             message: `\u5F53\u524D\u5DF2\u662F\u6700\u65B0\u7248\u672C v${previousVersion}`
           };
         }
+        let existingManifestPath = path8.join(targetRoot, "plugin.json");
+        if (fs9.existsSync(existingManifestPath)) {
+          let existingManifest = JSON.parse(fs9.readFileSync(existingManifestPath, "utf8").replace(/^\uFEFF/, ""));
+          if (existingManifest?.name && existingManifest.name !== "project-hub")
+            throw new Error(`\u76EE\u6807\u5B89\u88C5\u76EE\u5F55\u4E0D\u662F project-hub\uFF08\u68C0\u6D4B\u5230 ${existingManifest.name}\uFF09\uFF0C\u5DF2\u4E2D\u6B62\u66F4\u65B0`);
+        }
         fs9.mkdirSync(backupDir, { recursive: !0 }), fs9.existsSync(targetRoot) ? copyPluginTree(targetRoot, backupDir) : fs9.mkdirSync(targetRoot, { recursive: !0 });
-        let oldRelFiles = fs9.existsSync(targetRoot) ? collectRelativeFiles(targetRoot) : [], newRelSet = new Set(collectRelativeFiles(candidateRoot));
+        let oldRelFiles = fs9.existsSync(targetRoot) ? collectRelativeFiles(targetRoot) : [], oldRelSet = new Set(oldRelFiles), newRelFiles = collectRelativeFiles(candidateRoot), newRelSet = new Set(newRelFiles);
         try {
           copyPluginTree(candidateRoot, targetRoot);
           for (let oldRel of oldRelFiles)
@@ -30391,6 +30943,12 @@ async function performPluginUpdate({
         } catch (applyErr) {
           try {
             copyPluginTree(backupDir, targetRoot);
+            for (let newRel of newRelFiles)
+              if (!oldRelSet.has(newRel))
+                try {
+                  fs9.rmSync(path8.join(targetRoot, ...newRel.split("/")), { force: !0 });
+                } catch {
+                }
           } catch {
           }
           throw new Error(`\u5199\u5165\u66F4\u65B0\u6587\u4EF6\u5931\u8D25\uFF0C\u5DF2\u81EA\u52A8\u56DE\u6EDA: ${applyErr.message}`);
@@ -30420,7 +30978,7 @@ async function performPluginUpdate({
           channel: "zip",
           restarting: isLiveRoot,
           mcpReloadScheduled: canRefreshMcp,
-          mcpServerRefreshed: canRefreshMcp,
+          mcpServerRefreshed: !1,
           previousVersion,
           currentVersion: installedNow,
           message: canRefreshMcp ? `\u5DF2\u5B89\u5168\u66F4\u65B0\u81F3 v${installedNow}\uFF01MCP \u670D\u52A1\u7AEF\u4E0E\u5B88\u62A4\u8FDB\u7A0B\u5C06\u5728\u7EA6 2 \u79D2\u5185\u5E73\u6ED1\u70ED\u91CD\u8F7D\uFF08\u65E0\u65AD\u8FDE\u62A5\u9519\uFF09\uFF0C\u7A0D\u540E\u91CD\u5F00\u9762\u677F\u5373\u53EF\u4F7F\u7528\u5168\u90E8\u65B0\u529F\u80FD\u3002` : `\u5DF2\u5B89\u5168\u66F4\u65B0\u81F3 v${installedNow}\uFF01\u5B88\u62A4\u8FDB\u7A0B\u4E0E Hooks \u5DF2\u70ED\u91CD\u8F7D\uFF0C\u91CD\u5F00\u9762\u677F\u5373\u53EF\u52A0\u8F7D\u65B0\u754C\u9762\u3002`
@@ -30481,9 +31039,9 @@ async function handleUpdaterAction(data = {}, { globalDataDir: globalDataDir2, r
 
 // src/core/transcript.mjs
 import fs10 from "node:fs";
-import os4 from "node:os";
+import os5 from "node:os";
 import path9 from "node:path";
-var DEFAULT_BRAIN_ROOT = path9.join(os4.homedir(), ".gemini", "antigravity", "brain"), VALID_CONV_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/, MAX_ITEM_CHARS = 16e3;
+var DEFAULT_BRAIN_ROOT = path9.join(os5.homedir(), ".gemini", "antigravity", "brain"), VALID_CONV_ID_RE2 = /^[a-zA-Z0-9_-]{6,128}$/, MAX_ITEM_CHARS = 16e3, transcriptViewCache = /* @__PURE__ */ new Map();
 function safeJsonParse(str) {
   try {
     return JSON.parse(str);
@@ -30494,8 +31052,8 @@ function safeJsonParse(str) {
 function cleanUserInputText(raw) {
   if (!raw || typeof raw != "string")
     return { text: "", injectedContext: !1, viaPanelFollowup: !1 };
-  let text = raw, reqMatch = text.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i);
-  reqMatch ? text = reqMatch[1] : text = text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "").replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, ""), text = text.trim();
+  let text = raw, openIdx = text.search(/<USER_REQUEST>/i), closeIdx = text.toLowerCase().lastIndexOf("</user_request>");
+  openIdx >= 0 && closeIdx > openIdx ? text = text.slice(openIdx + 14, closeIdx) : text = text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "").replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, ""), text = text.trim();
   let viaPanelFollowup = !1;
   /^\[Project Hub (?:面板追问|协调者追加指令)\]/.test(text) && (viaPanelFollowup = !0, text = text.replace(/^\[Project Hub (?:面板追问|协调者追加指令)\]\s*/i, "").trim());
   let injectedContext = !1;
@@ -30512,7 +31070,11 @@ function cleanUserInputText(raw) {
 }
 function parseSystemMessage(raw) {
   if (!raw || typeof raw != "string") return null;
-  let lastOpen = raw.lastIndexOf("<SYSTEM_MESSAGE>"), lastClose = raw.lastIndexOf("</SYSTEM_MESSAGE>"), inner = (lastOpen >= 0 && lastClose > lastOpen ? raw.slice(lastOpen + 16, lastClose) : raw).trim();
+  let blockMatch = raw.match(/<SYSTEM_MESSAGE>\s*(\[Message\][\s\S]*?)\s*<\/SYSTEM_MESSAGE>/i), inner = blockMatch ? blockMatch[1].trim() : "";
+  if (!inner) {
+    let lastOpen = raw.lastIndexOf("<SYSTEM_MESSAGE>"), lastClose = raw.lastIndexOf("</SYSTEM_MESSAGE>");
+    inner = (lastOpen >= 0 && lastClose > lastOpen ? raw.slice(lastOpen + 16, lastClose) : raw).trim();
+  }
   if (!inner || /sender=[^\s]+\/task-\d+/i.test(inner) || /\[Project Hub (?:自动上下文注入|记忆热同步|共享记忆增量同步|协调者协议热升级|上下文压缩后协议保鲜提醒|记忆同步提醒)/.test(inner))
     return null;
   let msgMatch = inner.match(/^\[Message\][^\n]*?content=([\s\S]*)$/i);
@@ -30527,10 +31089,16 @@ function parseSystemMessage(raw) {
 }
 function parseAskQuestionCalls(toolCalls) {
   if (!Array.isArray(toolCalls)) return null;
-  let askCall = toolCalls.find((tc) => tc && tc.name === "ask_question");
+  let askCall = toolCalls.find(
+    (tc) => tc && (tc.name === "ask_question" || tc.name === "ask_user_question")
+  );
   if (!askCall) return null;
-  let rawQuestions = askCall.args?.questions, parsed = null;
-  return Array.isArray(rawQuestions) ? parsed = rawQuestions : typeof rawQuestions == "string" && (parsed = safeJsonParse(rawQuestions)), !Array.isArray(parsed) || parsed.length === 0 ? [{ question: "\u8BA8\u8BBA\u4E32\u6B63\u5728\u7B49\u5F85\u4F60\u5728\u539F\u751F\u754C\u9762\u505A\u51FA\u9009\u62E9", options: [] }] : parsed.slice(0, 6).map((q) => ({
+  let argsObj = typeof askCall.args == "string" ? safeJsonParse(askCall.args) || {} : askCall.args || askCall.arguments || {}, rawQuestions = argsObj?.questions, parsed = null;
+  if (Array.isArray(rawQuestions) ? parsed = rawQuestions : typeof rawQuestions == "string" && (parsed = safeJsonParse(rawQuestions)), !Array.isArray(parsed) || parsed.length === 0) {
+    let single = argsObj?.question || argsObj?.prompt;
+    return [{ question: String(single || "\u8BA8\u8BBA\u4E32\u6B63\u5728\u7B49\u5F85\u4F60\u5728\u539F\u751F\u754C\u9762\u505A\u51FA\u9009\u62E9").slice(0, 400), options: [] }];
+  }
+  return parsed.slice(0, 6).map((q) => ({
     question: String(q?.question || "\u8BF7\u9009\u62E9").slice(0, 400),
     options: Array.isArray(q?.options) ? q.options.slice(0, 8).map((o) => String(o).slice(0, 160)) : []
   }));
@@ -30556,7 +31124,7 @@ function loadFullLinesMap(fullPath, neededSteps) {
       let idx = Number(stepMatch[1]);
       if (!neededSteps.has(idx)) continue;
       let obj = safeJsonParse(line);
-      obj && typeof obj.content == "string" && map2.set(idx, obj.content);
+      obj && typeof obj.step_index == "number" && neededSteps.has(obj.step_index) && typeof obj.content == "string" && map2.set(obj.step_index, obj.content);
     }
   } catch {
   }
@@ -30564,7 +31132,7 @@ function loadFullLinesMap(fullPath, neededSteps) {
 }
 function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_BRAIN_ROOT } = {}) {
   let cid = String(conversationId || "").trim();
-  if (!cid || !VALID_CONV_ID_RE.test(cid))
+  if (!cid || !VALID_CONV_ID_RE2.test(cid))
     return {
       exists: !1,
       conversationId: cid,
@@ -30605,7 +31173,10 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
       pendingAskQuestion: null
     };
   }
-  let signature = `${Math.trunc(stat.mtimeMs)}:${stat.size}`, raw = "";
+  let signature = `${Math.trunc(stat.mtimeMs)}:${stat.size}`, fullSig = getFileSig(fullPath), maxItems = Math.max(5, Math.min(200, Number(limit) || 80)), cacheKey = `${cid}|${maxItems}|${brainRoot}`, cacheSig = `${signature}|${fullSig}`, cached2 = transcriptViewCache.get(cacheKey);
+  if (cached2 && cached2.cacheSig === cacheSig)
+    return cached2.result;
+  let raw = "";
   try {
     raw = fs10.readFileSync(compactPath, "utf8");
   } catch {
@@ -30663,23 +31234,43 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
       });
       continue;
     }
+    if ((obj.type === "TOOL_RESULT" || obj.type === "GENERIC") && pendingAskQuestion) {
+      let resStr = typeof obj.content == "string" ? obj.content : JSON.stringify(obj.content || obj.output || "");
+      obj.status !== "ERROR" && !/cancel|error|denied/i.test(resStr) && (pendingAskQuestion = null);
+      continue;
+    }
+    if (obj.type === "CHECKPOINT") {
+      obj.model && (lastModel = obj.model), typeof obj.input_tokens == "number" && (totalIn += obj.input_tokens), typeof obj.cache_read_tokens == "number" && (totalCache += obj.cache_read_tokens), typeof obj.output_tokens == "number" && (totalOut += obj.output_tokens);
+      continue;
+    }
     if (obj.type === "PLANNER_RESPONSE") {
       obj.model && (lastModel = obj.model), typeof obj.input_tokens == "number" && (totalIn += obj.input_tokens), typeof obj.cache_read_tokens == "number" && (totalCache += obj.cache_read_tokens), typeof obj.output_tokens == "number" && (totalOut += obj.output_tokens);
-      let askQuestions = parseAskQuestionCalls(obj.tool_calls), visibleRaw = typeof content == "string" ? content.trim() : "";
+      let askQuestions = parseAskQuestionCalls(obj.tool_calls);
+      !askQuestions && pendingAskQuestion && (pendingAskQuestion = null);
+      let visibleRaw = typeof content == "string" ? content.trim() : "";
       if (visibleRaw) {
         flushTools();
-        let hubSummary = "", hubWaiting = "", hubMemories = [], sumMatch = visibleRaw.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
+        let hubSummary = "", hubWaiting = "", hubMemories = [], sumLineMatches = [...visibleRaw.matchAll(/^\s*\[HUB_SUMMARY:\s*(.+?)\]\s*$/gim)], sumMatch = sumLineMatches.length > 0 ? sumLineMatches[sumLineMatches.length - 1] : visibleRaw.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
         sumMatch && (hubSummary = sumMatch[1].trim());
-        let waitMatch = visibleRaw.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
+        let waitLineMatches = [...visibleRaw.matchAll(/^\s*\[HUB_WAITING:\s*(.+?)\]\s*$/gim)], waitMatch = waitLineMatches.length > 0 ? waitLineMatches[waitLineMatches.length - 1] : visibleRaw.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
         waitMatch && (hubWaiting = waitMatch[1].trim());
-        let memRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi, mm;
-        for (; (mm = memRe.exec(visibleRaw)) !== null && hubMemories.length < 5; ) {
+        let memLineRe = /^\s*\[HUB_MEMORY:\s*(.+?)\]\s*$/gim, mm;
+        for (; (mm = memLineRe.exec(visibleRaw)) !== null && hubMemories.length < 5; ) {
           let mTxt = mm[1].trim();
           mTxt && !hubMemories.includes(mTxt) && hubMemories.push(mTxt);
         }
-        let cleanedReply = visibleRaw.replace(/\n?\s*\[HUB_SUMMARY:\s*[^\]]+\]\s*/gi, `
+        if (hubMemories.length === 0) {
+          let memInlineRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi;
+          for (; (mm = memInlineRe.exec(visibleRaw)) !== null && hubMemories.length < 5; ) {
+            let mTxt = mm[1].trim();
+            mTxt && !hubMemories.includes(mTxt) && hubMemories.push(mTxt);
+          }
+        }
+        let cleanedReply = visibleRaw.replace(/^\s*\[HUB_(?:SUMMARY|WAITING|MEMORY):\s*.+?\]\s*$/gim, "").replace(/\n?\s*\[HUB_SUMMARY:\s*[^\]]+\]\s*/gi, `
 `).replace(/\n?\s*\[HUB_WAITING:\s*[^\]]+\]\s*/gi, `
 `).replace(/\n?\s*\[HUB_MEMORY:\s*[^\]]+\]\s*/gi, `
+`).replace(/\n{3,}/g, `
+
 `).trim().slice(0, MAX_ITEM_CHARS);
         items.push({
           kind: "assistant",
@@ -30720,8 +31311,7 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
     }
   }
   flushTools();
-  let maxItems = Math.max(10, Math.min(200, Number(limit) || 80)), totalItems = items.length, sliced = totalItems > maxItems ? items.slice(totalItems - maxItems) : items;
-  return {
+  let totalItems = items.length, sliced = totalItems > maxItems ? items.slice(totalItems - maxItems) : items, result = {
     exists: !0,
     conversationId: cid,
     signature,
@@ -30736,69 +31326,75 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
     },
     pendingAskQuestion
   };
+  return transcriptViewCache.size > 40 && transcriptViewCache.clear(), transcriptViewCache.set(cacheKey, { cacheSig, result }), result;
 }
 
 // src/core/usage.mjs
 import fs11 from "node:fs";
-import os5 from "node:os";
+import os6 from "node:os";
 import path10 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
-var DEFAULT_BRAIN_ROOT2 = path10.join(os5.homedir(), ".gemini", "antigravity", "brain"), DEFAULT_UM_DATA_DIR = path10.join(
-  os5.homedir(),
+var DEFAULT_BRAIN_ROOT2 = path10.join(os6.homedir(), ".gemini", "antigravity", "brain"), DEFAULT_UM_DATA_DIR = path10.join(
+  os6.homedir(),
   ".gemini",
   "antigravity",
   "sidecar_data",
   "usage-monitor",
   "panel",
   "data"
-), DEFAULT_UM_PLUGIN_DIR = path10.join(os5.homedir(), ".gemini", "config", "plugins", "usage-monitor"), TSL_FLAG_IMAGE_GEN = 2, UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, transcriptStatsCache = /* @__PURE__ */ new Map(), sqliteGraphCache = /* @__PURE__ */ new Map();
+), DEFAULT_UM_PLUGIN_DIR = path10.join(os6.homedir(), ".gemini", "config", "plugins", "usage-monitor"), TSL_FLAG_IMAGE_GEN = 2, UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, SQLITE_IN_CHUNK = 400, pricingCache = /* @__PURE__ */ new Map(), transcriptStatsCache = /* @__PURE__ */ new Map(), sqliteGraphCache = /* @__PURE__ */ new Map(), sqliteStepsCache = /* @__PURE__ */ new Map();
 function readJsonQuiet(filePath) {
   try {
-    return fs11.existsSync(filePath) ? JSON.parse(fs11.readFileSync(filePath, "utf8")) : null;
+    return fs11.existsSync(filePath) ? JSON.parse(fs11.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")) : null;
   } catch {
     return null;
-  }
-}
-function getFileSig(filePath) {
-  try {
-    if (!filePath || !fs11.existsSync(filePath)) return "";
-    let st = fs11.statSync(filePath);
-    return `${Math.trunc(st.mtimeMs)}:${st.size}`;
-  } catch {
-    return "";
   }
 }
 function loadOptionalUsageMonitorPricing({
   umDataDir = DEFAULT_UM_DATA_DIR,
   umPluginDir = DEFAULT_UM_PLUGIN_DIR
 } = {}) {
-  let remoteCache = readJsonQuiet(path10.join(umDataDir, "remote_pricing_cache.json")), catalog = readJsonQuiet(path10.join(umPluginDir, "pricing-catalog.json")), pricing = remoteCache?.pricing && typeof remoteCache.pricing == "object" ? { ...catalog?.pricing || {}, ...remoteCache.pricing } : catalog?.pricing && typeof catalog.pricing == "object" ? catalog.pricing : null, sqlitePath = path10.join(umDataDir, "trajectory_store.sqlite"), sqliteAvailable = fs11.existsSync(sqlitePath);
+  let remotePath = path10.join(umDataDir, "remote_pricing_cache.json"), catalogPath = path10.join(umPluginDir, "pricing-catalog.json"), settingsPath = path10.join(umDataDir, "settings.json"), fxPath = path10.join(umDataDir, "fx_rates_cache.json"), sqlitePath = path10.join(umDataDir, "trajectory_store.sqlite"), sqliteAvailable = fs11.existsSync(sqlitePath), pricingSig = [
+    getFileSig(remotePath),
+    getFileSig(catalogPath),
+    getFileSig(settingsPath),
+    getFileSig(fxPath),
+    sqliteAvailable ? "1" : "0"
+  ].join("|"), cacheKey = `${umDataDir}|${umPluginDir}`, cached2 = pricingCache.get(cacheKey);
+  if (cached2 && cached2.sig === pricingSig)
+    return cached2.info;
+  let remoteCache = readJsonQuiet(remotePath), catalog = readJsonQuiet(catalogPath), pricing = remoteCache?.pricing && typeof remoteCache.pricing == "object" ? { ...catalog?.pricing || {}, ...remoteCache.pricing } : catalog?.pricing && typeof catalog.pricing == "object" ? catalog.pricing : null, info;
   if (!pricing || Object.keys(pricing).length === 0)
-    return {
+    info = {
       available: !1,
-      sqliteAvailable: !1,
-      sqlitePath: "",
+      sqliteAvailable,
+      sqlitePath: sqliteAvailable ? sqlitePath : "",
       pricing: null,
       placeholders: {},
       currency: "USD",
       fxRate: 1,
-      currencySymbol: "$"
+      currencySymbol: "$",
+      pricingSig
     };
-  let placeholders = {
-    ...catalog?.placeholders || {},
-    ...remoteCache?.placeholders || {}
-  }, settings = readJsonQuiet(path10.join(umDataDir, "settings.json")), fxCache = readJsonQuiet(path10.join(umDataDir, "fx_rates_cache.json")), currency = "USD", fxRate = 1, currencySymbol = "$", prefCur = String(settings?.displayCurrency || "USD").toUpperCase(), symbols = { USD: "$", CNY: "\xA5", EUR: "\u20AC", GBP: "\xA3", JPY: "\xA5", HKD: "HK$", TWD: "NT$" };
-  return prefCur !== "USD" && prefCur !== "AUTO" && fxCache?.rates?.[prefCur] > 0 && (currency = prefCur, fxRate = Number(fxCache.rates[prefCur]), currencySymbol = symbols[prefCur] || `${prefCur} `), {
-    available: !0,
-    sqliteAvailable,
-    sqlitePath,
-    pricing,
-    placeholders,
-    currency,
-    fxRate,
-    currencySymbol,
-    catalogVersion: remoteCache?.catalogVersion || catalog?.catalogVersion || ""
-  };
+  else {
+    let placeholders = {
+      ...catalog?.placeholders || {},
+      ...remoteCache?.placeholders || {}
+    }, settings = readJsonQuiet(settingsPath), fxCache = readJsonQuiet(fxPath), currency = "USD", fxRate = 1, currencySymbol = "$", prefCur = String(settings?.displayCurrency || "USD").toUpperCase(), symbols = { USD: "$", CNY: "\xA5", EUR: "\u20AC", GBP: "\xA3", JPY: "\xA5", HKD: "HK$", TWD: "NT$" };
+    prefCur !== "USD" && prefCur !== "AUTO" && fxCache?.rates?.[prefCur] > 0 && (currency = prefCur, fxRate = Number(fxCache.rates[prefCur]), currencySymbol = symbols[prefCur] || `${prefCur} `), info = {
+      available: !0,
+      sqliteAvailable,
+      sqlitePath,
+      pricing,
+      placeholders,
+      currency,
+      fxRate,
+      currencySymbol,
+      catalogVersion: remoteCache?.catalogVersion || catalog?.catalogVersion || "",
+      pricingSig
+    };
+  }
+  return pricingCache.size > 32 && pricingCache.clear(), pricingCache.set(cacheKey, { sig: pricingSig, info }), info;
 }
 function resolveModelRate(modelCandidates, timestampMs, umInfo) {
   if (!umInfo?.available || !umInfo.pricing) return null;
@@ -30810,7 +31406,7 @@ function resolveModelRate(modelCandidates, timestampMs, umInfo) {
     let lower = key.toLowerCase(), bestKey = "";
     for (let k of Object.keys(umInfo.pricing)) {
       let kl = k.toLowerCase();
-      lower.startsWith(kl) && kl.length > bestKey.length && (bestKey = k);
+      (lower === kl || lower.startsWith(kl) && /^[-_.:/@ ]/.test(lower.charAt(kl.length))) && kl.length > bestKey.length && (bestKey = k);
     }
     if (bestKey) {
       entry = umInfo.pricing[bestKey];
@@ -30826,14 +31422,14 @@ function resolveModelRate(modelCandidates, timestampMs, umInfo) {
           input: Number(ph.input ?? entry.input) || 0,
           cache: Number(ph.cache ?? entry.cache) || 0,
           output: Number(ph.output ?? entry.output) || 0,
-          imageOutput: typeof ph.imageOutput == "number" && ph.imageOutput > 0 ? ph.imageOutput : typeof entry.imageOutput == "number" && entry.imageOutput > 0 ? entry.imageOutput : null
+          imageOutput: typeof ph.imageOutput == "number" && ph.imageOutput >= 0 ? ph.imageOutput : typeof entry.imageOutput == "number" && entry.imageOutput >= 0 ? entry.imageOutput : null
         };
     }
   return {
     input: Number(entry.input) || 0,
     cache: Number(entry.cache) || 0,
     output: Number(entry.output) || 0,
-    imageOutput: typeof entry.imageOutput == "number" && entry.imageOutput > 0 ? entry.imageOutput : null
+    imageOutput: typeof entry.imageOutput == "number" && entry.imageOutput >= 0 ? entry.imageOutput : null
   };
 }
 function calcStepUsd({ inputTokens, cacheReadTokens, outputTokens, isImageGen = !1 }, rate) {
@@ -30866,7 +31462,7 @@ function loadSqliteLineageGraph(sqlitePath) {
         } catch {
           continue;
         }
-        if (meta3?.parentConversationId && addEdge(meta3.parentConversationId, lower), meta3?.rootConversationId && addEdge(meta3.rootConversationId, lower), Array.isArray(meta3?.subagentRefs))
+        if (meta3?.parentConversationId ? addEdge(meta3.parentConversationId, lower) : meta3?.rootConversationId && addEdge(meta3.rootConversationId, lower), Array.isArray(meta3?.subagentRefs))
           for (let ref of meta3.subagentRefs) {
             let refId = typeof ref == "string" ? ref : ref?.cascadeId || ref?.conversationId || ref?.id;
             refId && addEdge(lower, refId);
@@ -30901,45 +31497,59 @@ function collectSqliteDescendants(rootCid, graph, stopAtRootIds = null) {
 function readSqliteStepsForIds(sqlitePath, lowerIds, graph, umInfo) {
   let byLower = /* @__PURE__ */ new Map();
   if (!sqlitePath || !lowerIds.length) return byLower;
-  let exactIds = [];
-  for (let l of lowerIds) {
-    let ex = graph?.exactIdByLower?.get(l) || l;
-    exactIds.push(ex);
-  }
+  let uniqueLower = Array.from(new Set(lowerIds.map((l) => String(l || "").toLowerCase()).filter(Boolean))), cacheSig = `${graph?.sig || getFileSig(sqlitePath)}|${umInfo?.pricingSig || ""}`, slot = sqliteStepsCache.get(sqlitePath);
+  (!slot || slot.cacheSig !== cacheSig) && (slot = { cacheSig, map: /* @__PURE__ */ new Map() }, sqliteStepsCache.size > 16 && sqliteStepsCache.clear(), sqliteStepsCache.set(sqlitePath, slot));
+  let missingLowers = [];
+  for (let l of uniqueLower)
+    if (slot.map.has(l)) {
+      let cached2 = slot.map.get(l);
+      cached2 && byLower.set(l, cached2);
+    } else
+      missingLowers.push(l);
+  if (missingLowers.length === 0) return byLower;
+  let exactIds = missingLowers.map((l) => graph?.exactIdByLower?.get(l) || l);
   for (let attempt = 0; attempt < 2; attempt++) {
     let db = null;
     try {
       db = new DatabaseSync2(sqlitePath, { readOnly: !0 }), db.exec("PRAGMA busy_timeout = 3000;");
-      let placeholdersSql = exactIds.map(() => "?").join(","), rows = db.prepare(`SELECT cascade_id, accounting_json FROM steps WHERE cascade_id IN (${placeholdersSql}) ORDER BY cascade_id, pos ASC`).all(...exactIds);
-      for (let row of rows) {
-        let lower = String(row.cascade_id || "").toLowerCase(), rec = byLower.get(lower);
-        rec || (rec = {
-          inputTokens: 0,
-          cacheReadTokens: 0,
-          outputTokens: 0,
-          turns: 0,
-          lastModel: null,
-          maxStepIndex: -1,
-          costUsd: 0,
-          unpricedTokens: 0
-        }, byLower.set(lower, rec));
-        let t = null;
-        try {
-          t = JSON.parse(row.accounting_json);
-        } catch {
-          continue;
+      let fetched = /* @__PURE__ */ new Map();
+      for (let off = 0; off < exactIds.length; off += SQLITE_IN_CHUNK) {
+        let chunk = exactIds.slice(off, off + SQLITE_IN_CHUNK), placeholdersSql = chunk.map(() => "?").join(","), rows = db.prepare(`SELECT cascade_id, accounting_json FROM steps WHERE cascade_id IN (${placeholdersSql}) ORDER BY cascade_id, pos ASC`).all(...chunk);
+        for (let row of rows) {
+          let lower = String(row.cascade_id || "").toLowerCase(), rec = fetched.get(lower);
+          rec || (rec = {
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            outputTokens: 0,
+            turns: 0,
+            lastModel: null,
+            maxStepIndex: -1,
+            costUsd: 0,
+            unpricedTokens: 0
+          }, fetched.set(lower, rec));
+          let t = null;
+          try {
+            t = JSON.parse(row.accounting_json);
+          } catch {
+            continue;
+          }
+          if (!Array.isArray(t)) continue;
+          let stepIdx = typeof t[0] == "number" ? t[0] : -1;
+          stepIdx > rec.maxStepIndex && (rec.maxStepIndex = stepIdx);
+          let createdAtMs = Number(t[1] || 0), isImageGen = !!(Number(t[2] || 0) & TSL_FLAG_IMAGE_GEN), modelKey = String(t[3] || "").trim(), responseModel = String(t[4] || "").trim(), inTok = Number(t[9] || 0), cacheTok = Number(t[10] || 0), outTok = Number(t[11] || 0), resolvedModel = modelKey && umInfo.placeholders?.[modelKey]?.modelId || responseModel || modelKey || null;
+          if (resolvedModel && (rec.lastModel = resolvedModel), rec.inputTokens += inTok, rec.cacheReadTokens += cacheTok, rec.outputTokens += outTok, rec.turns += 1, umInfo?.available) {
+            let rate = resolveModelRate([modelKey, responseModel, rec.lastModel], createdAtMs, umInfo), usd = calcStepUsd(
+              { inputTokens: inTok, cacheReadTokens: cacheTok, outputTokens: outTok, isImageGen },
+              rate
+            );
+            usd !== null ? rec.costUsd += usd : inTok + cacheTok + outTok > 0 && (rec.unpricedTokens += inTok + cacheTok + outTok);
+          }
         }
-        if (!Array.isArray(t)) continue;
-        let stepIdx = typeof t[0] == "number" ? t[0] : -1;
-        stepIdx > rec.maxStepIndex && (rec.maxStepIndex = stepIdx);
-        let createdAtMs = Number(t[1] || 0), isImageGen = !!(Number(t[2] || 0) & TSL_FLAG_IMAGE_GEN), modelKey = String(t[3] || "").trim(), responseModel = String(t[4] || "").trim(), inTok = Number(t[9] || 0), cacheTok = Number(t[10] || 0), outTok = Number(t[11] || 0), resolvedModel = modelKey && umInfo.placeholders?.[modelKey]?.modelId || responseModel || modelKey || null;
-        if (resolvedModel && (rec.lastModel = resolvedModel), rec.inputTokens += inTok, rec.cacheReadTokens += cacheTok, rec.outputTokens += outTok, rec.turns += 1, umInfo?.available) {
-          let rate = resolveModelRate([modelKey, responseModel, rec.lastModel], createdAtMs, umInfo), usd = calcStepUsd(
-            { inputTokens: inTok, cacheReadTokens: cacheTok, outputTokens: outTok, isImageGen },
-            rate
-          );
-          usd !== null ? rec.costUsd += usd : inTok + cacheTok + outTok > 0 && (rec.unpricedTokens += inTok + cacheTok + outTok);
-        }
+      }
+      for (let l of missingLowers) {
+        let rec = fetched.get(l) || null;
+        slot.map.set(l, rec), rec && byLower.set(l, rec);
       }
       return byLower;
     } catch (err) {
@@ -30959,6 +31569,7 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
     conversationId: cid,
     inputTokens: 0,
     cacheReadTokens: 0,
+    cacheWriteTokens: 0,
     outputTokens: 0,
     totalTokens: 0,
     turns: 0,
@@ -30970,10 +31581,10 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
   if (!cid || !/^[a-zA-Z0-9_-]{6,128}$/.test(cid)) return empty;
   let tPath = path10.join(brainRoot, cid, ".system_generated", "logs", "transcript.jsonl"), sig = getFileSig(tPath);
   if (!sig) return empty;
-  let cacheKey = `${cid}|${afterStepIndex}|${umInfo?.available ? umInfo.catalogVersion || "um" : "no-um"}|${brainRoot}`, cached2 = transcriptStatsCache.get(cacheKey);
+  let cacheKey = `${cid}|${afterStepIndex}|${umInfo?.pricingSig || (umInfo?.available ? umInfo.catalogVersion || "um" : "no-um")}|${brainRoot}`, cached2 = transcriptStatsCache.get(cacheKey);
   if (cached2 && cached2.sig === sig)
     return cached2.stats;
-  let inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, candidateChildUuids = /* @__PURE__ */ new Set(), subagentToolCallIds = /* @__PURE__ */ new Set();
+  let inputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, candidateChildUuids = /* @__PURE__ */ new Set(), subagentToolCallIds = /* @__PURE__ */ new Set();
   try {
     let raw = fs11.readFileSync(tPath, "utf8"), selfLower = cid.toLowerCase();
     for (let line of raw.split(/\r?\n/)) {
@@ -31012,10 +31623,13 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
       if (obj.type !== "PLANNER_RESPONSE" && obj.type !== "CHECKPOINT") continue;
       let stepIdx = typeof obj.step_index == "number" ? obj.step_index : -1;
       if (afterStepIndex >= 0 && stepIdx <= afterStepIndex) continue;
-      let inTok = typeof obj.input_tokens == "number" ? obj.input_tokens : 0, cacheTok = typeof obj.cache_read_tokens == "number" ? obj.cache_read_tokens : 0, outTok = typeof obj.output_tokens == "number" ? obj.output_tokens : 0;
-      if (obj.model && (lastModel = obj.model), inputTokens += inTok, cacheReadTokens += cacheTok, outputTokens += outTok, (inTok + cacheTok + outTok > 0 || obj.type === "PLANNER_RESPONSE") && (turns += 1), umInfo?.available && inTok + cacheTok + outTok > 0) {
-        let tsMs = obj.created_at ? new Date(obj.created_at).getTime() : 0, rate = resolveModelRate([obj.model, lastModel], tsMs, umInfo), usd = calcStepUsd({ inputTokens: inTok, cacheReadTokens: cacheTok, outputTokens: outTok }, rate);
-        usd !== null ? costUsd += usd : unpricedTokens += inTok + cacheTok + outTok;
+      let inTok = typeof obj.input_tokens == "number" ? obj.input_tokens : 0, cacheTok = typeof obj.cache_read_tokens == "number" ? obj.cache_read_tokens : 0, cacheWriteTok = typeof obj.cache_write_tokens == "number" ? obj.cache_write_tokens : typeof obj.cache_creation_input_tokens == "number" ? obj.cache_creation_input_tokens : 0, outTok = typeof obj.output_tokens == "number" ? obj.output_tokens : 0;
+      if (obj.model && (lastModel = obj.model), inputTokens += inTok, cacheReadTokens += cacheTok, cacheWriteTokens += cacheWriteTok, outputTokens += outTok, (inTok + cacheTok + cacheWriteTok + outTok > 0 || obj.type === "PLANNER_RESPONSE") && (turns += 1), umInfo?.available && inTok + cacheTok + cacheWriteTok + outTok > 0) {
+        let tsMs = obj.created_at ? new Date(obj.created_at).getTime() : 0, rate = resolveModelRate([obj.model, lastModel], tsMs, umInfo), usd = calcStepUsd(
+          { inputTokens: inTok + cacheWriteTok, cacheReadTokens: cacheTok, outputTokens: outTok },
+          rate
+        );
+        usd !== null ? costUsd += usd : unpricedTokens += inTok + cacheTok + cacheWriteTok + outTok;
       }
     }
   } catch {
@@ -31029,8 +31643,9 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
     conversationId: cid,
     inputTokens,
     cacheReadTokens,
+    cacheWriteTokens,
     outputTokens,
-    totalTokens: inputTokens + cacheReadTokens + outputTokens,
+    totalTokens: inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens,
     turns,
     lastModel,
     costUsd: umInfo?.available ? costUsd : null,
@@ -31039,6 +31654,22 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
   };
   return transcriptStatsCache.size > 600 && transcriptStatsCache.clear(), transcriptStatsCache.set(cacheKey, { sig, stats }), stats;
 }
+function discoverConversationTreeIds(cid, umInfo, { brainRoot, graph, stopAtRootIds }) {
+  let lowerRoot = cid.toLowerCase(), inSqliteGraph = !!(graph && graph.exactIdByLower.has(lowerRoot)), visited = new Set(
+    inSqliteGraph ? collectSqliteDescendants(lowerRoot, graph, stopAtRootIds) : [lowerRoot]
+  );
+  if (!inSqliteGraph) {
+    let queue = [cid];
+    for (; queue.length > 0 && visited.size < 300; ) {
+      let curExact = queue.shift(), parsed = parseTranscriptUsage(curExact, umInfo, { brainRoot, afterStepIndex: -1 });
+      for (let childId of parsed.childConversationIds) {
+        let childLower = childId.toLowerCase();
+        stopAtRootIds && stopAtRootIds.has(childLower) || visited.has(childLower) || (visited.add(childLower), queue.push(childId));
+      }
+    }
+  }
+  return Array.from(visited);
+}
 function computeConversationUsage(conversationId, umInfo, opts = {}) {
   let brainRoot = opts.brainRoot || DEFAULT_BRAIN_ROOT2, stopAtRootIds = opts.stopAtRootIds instanceof Set ? opts.stopAtRootIds : null, cid = String(conversationId || "").trim();
   if (!cid || !/^[a-zA-Z0-9_-]{6,128}$/.test(cid))
@@ -31046,6 +31677,7 @@ function computeConversationUsage(conversationId, umInfo, opts = {}) {
       conversationId: cid,
       inputTokens: 0,
       cacheReadTokens: 0,
+      cacheWriteTokens: 0,
       outputTokens: 0,
       totalTokens: 0,
       turns: 0,
@@ -31057,36 +31689,27 @@ function computeConversationUsage(conversationId, umInfo, opts = {}) {
       source: "empty",
       cascadeBreakdowns: []
     };
-  let graph = umInfo?.sqliteAvailable ? loadSqliteLineageGraph(umInfo.sqlitePath) : null, lowerRoot = cid.toLowerCase(), inSqliteGraph = !!(graph && graph.exactIdByLower.has(lowerRoot)), visited = new Set(
-    inSqliteGraph ? collectSqliteDescendants(lowerRoot, graph, stopAtRootIds) : [lowerRoot]
-  );
-  if (!inSqliteGraph) {
-    let queue = [lowerRoot];
-    for (; queue.length > 0 && visited.size < 300; ) {
-      let cur = queue.shift(), parsed = parseTranscriptUsage(cur, umInfo, { brainRoot, afterStepIndex: -1 });
-      for (let childId of parsed.childConversationIds)
-        stopAtRootIds && stopAtRootIds.has(childId) || visited.has(childId) || (visited.add(childId), queue.push(childId));
-    }
-  }
-  let allIds = Array.from(visited), sqliteByLower = graph ? readSqliteStepsForIds(umInfo.sqlitePath, allIds, graph, umInfo) : /* @__PURE__ */ new Map(), inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, usedSqlite = !1, cascadeBreakdowns = [];
+  let graph = opts.preloadedGraph !== void 0 ? opts.preloadedGraph : umInfo?.sqliteAvailable ? loadSqliteLineageGraph(umInfo.sqlitePath) : null, lowerRoot = cid.toLowerCase(), allIds = Array.isArray(opts.precomputedAllIds) ? opts.precomputedAllIds : discoverConversationTreeIds(cid, umInfo, { brainRoot, graph, stopAtRootIds }), sqliteByLower = opts.preloadedSqliteByLower instanceof Map ? opts.preloadedSqliteByLower : graph ? readSqliteStepsForIds(umInfo.sqlitePath, allIds, graph, umInfo) : /* @__PURE__ */ new Map(), inputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, usedSqlite = !1, cascadeBreakdowns = [];
   for (let idLower of allIds) {
-    let cIn = 0, cCache = 0, cOut = 0, cTurns = 0, cCost = 0, cUnpriced = 0, sq = sqliteByLower.get(idLower);
+    let exactCid = graph?.exactIdByLower?.get(idLower) || (idLower === lowerRoot ? cid : idLower), cIn = 0, cCache = 0, cCacheWrite = 0, cOut = 0, cTurns = 0, cCost = 0, cUnpriced = 0, sq = sqliteByLower.get(idLower);
     if (sq && sq.turns > 0) {
-      usedSqlite = !0, cIn += sq.inputTokens, cCache += sq.cacheReadTokens, cOut += sq.outputTokens, cTurns += sq.turns, (idLower === lowerRoot && sq.lastModel || !lastModel && sq.lastModel) && (lastModel = sq.lastModel), umInfo?.available && (cCost += sq.costUsd, cUnpriced += sq.unpricedTokens);
-      let delta = parseTranscriptUsage(idLower, umInfo, {
-        brainRoot,
-        afterStepIndex: sq.maxStepIndex
-      });
-      delta.totalTokens > 0 && (cIn += delta.inputTokens, cCache += delta.cacheReadTokens, cOut += delta.outputTokens, cTurns += delta.turns, idLower === lowerRoot && delta.lastModel && (lastModel = delta.lastModel), umInfo?.available && typeof delta.costUsd == "number" && (cCost += delta.costUsd, cUnpriced += delta.unpricedTokens));
+      if (usedSqlite = !0, cIn += sq.inputTokens, cCache += sq.cacheReadTokens, cCacheWrite += sq.cacheWriteTokens || 0, cOut += sq.outputTokens, cTurns += sq.turns, (idLower === lowerRoot && sq.lastModel || !lastModel && sq.lastModel) && (lastModel = sq.lastModel), umInfo?.available && (cCost += sq.costUsd, cUnpriced += sq.unpricedTokens), sq.maxStepIndex >= 0) {
+        let delta = parseTranscriptUsage(exactCid, umInfo, {
+          brainRoot,
+          afterStepIndex: sq.maxStepIndex
+        });
+        delta.totalTokens > 0 && (cIn += delta.inputTokens, cCache += delta.cacheReadTokens, cCacheWrite += delta.cacheWriteTokens || 0, cOut += delta.outputTokens, cTurns += delta.turns, idLower === lowerRoot && delta.lastModel && (lastModel = delta.lastModel), umInfo?.available && typeof delta.costUsd == "number" && (cCost += delta.costUsd, cUnpriced += delta.unpricedTokens));
+      }
     } else {
-      let tr = parseTranscriptUsage(idLower, umInfo, { brainRoot, afterStepIndex: -1 });
-      cIn += tr.inputTokens, cCache += tr.cacheReadTokens, cOut += tr.outputTokens, cTurns += tr.turns, (idLower === lowerRoot && tr.lastModel || !lastModel && tr.lastModel) && (lastModel = tr.lastModel), umInfo?.available && typeof tr.costUsd == "number" && (cCost += tr.costUsd, cUnpriced += tr.unpricedTokens);
+      let tr = parseTranscriptUsage(exactCid, umInfo, { brainRoot, afterStepIndex: -1 });
+      cIn += tr.inputTokens, cCache += tr.cacheReadTokens, cCacheWrite += tr.cacheWriteTokens || 0, cOut += tr.outputTokens, cTurns += tr.turns, (idLower === lowerRoot && tr.lastModel || !lastModel && tr.lastModel) && (lastModel = tr.lastModel), umInfo?.available && typeof tr.costUsd == "number" && (cCost += tr.costUsd, cUnpriced += tr.unpricedTokens);
     }
-    inputTokens += cIn, cacheReadTokens += cCache, outputTokens += cOut, turns += cTurns, costUsd += cCost, unpricedTokens += cUnpriced, cascadeBreakdowns.push({
+    inputTokens += cIn, cacheReadTokens += cCache, cacheWriteTokens += cCacheWrite, outputTokens += cOut, turns += cTurns, costUsd += cCost, unpricedTokens += cUnpriced, cascadeBreakdowns.push({
       cascadeId: idLower,
       isSubagent: idLower !== lowerRoot,
       inputTokens: cIn,
       cacheReadTokens: cCache,
+      cacheWriteTokens: cCacheWrite,
       outputTokens: cOut,
       costUsd: umInfo?.available ? cCost : null,
       unpricedTokens: umInfo?.available ? cUnpriced : 0
@@ -31096,8 +31719,9 @@ function computeConversationUsage(conversationId, umInfo, opts = {}) {
     conversationId: cid,
     inputTokens,
     cacheReadTokens,
+    cacheWriteTokens,
     outputTokens,
-    totalTokens: inputTokens + cacheReadTokens + outputTokens,
+    totalTokens: inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens,
     turns,
     subagentCount: Math.max(0, allIds.length - 1),
     lastModel,
@@ -31109,19 +31733,39 @@ function computeConversationUsage(conversationId, umInfo, opts = {}) {
   };
 }
 function computeProjectUsageSummary(proj, opts = {}) {
-  let umInfo = loadOptionalUsageMonitorPricing(opts), threads = listThreads(proj.defaultDir, { includeResolved: !0 }), entries = [], seenCids = /* @__PURE__ */ new Set(), knownRootIds = /* @__PURE__ */ new Set();
+  let umInfo = loadOptionalUsageMonitorPricing(opts), brainRoot = opts.brainRoot || DEFAULT_BRAIN_ROOT2, threads = Array.isArray(opts.threads) ? opts.threads : listThreads(proj.defaultDir, { includeResolved: !0 }), entries = [], seenCids = /* @__PURE__ */ new Set(), knownRootIds = /* @__PURE__ */ new Set();
   proj.coordinatorConversationId && knownRootIds.add(proj.coordinatorConversationId.toLowerCase());
   for (let th of threads)
     th.conversationId && knownRootIds.add(th.conversationId.toLowerCase());
   let makeStopSet = (selfCid) => {
     let selfLower = String(selfCid || "").toLowerCase(), s = new Set(knownRootIds);
     return s.delete(selfLower), s;
+  }, graph = umInfo?.sqliteAvailable ? loadSqliteLineageGraph(umInfo.sqlitePath) : null, treeIdsByRoot = /* @__PURE__ */ new Map(), unionLowerIds = /* @__PURE__ */ new Set(), collectRootTree = (cid) => {
+    let clean = String(cid || "").trim();
+    if (!clean || !/^[a-zA-Z0-9_-]{6,128}$/.test(clean)) return;
+    let lower = clean.toLowerCase();
+    if (treeIdsByRoot.has(lower)) return;
+    let ids = discoverConversationTreeIds(clean, umInfo, {
+      brainRoot,
+      graph,
+      stopAtRootIds: makeStopSet(clean)
+    });
+    treeIdsByRoot.set(lower, ids);
+    for (let id of ids) unionLowerIds.add(id);
   };
+  proj.coordinatorConversationId && collectRootTree(proj.coordinatorConversationId);
+  for (let th of threads)
+    th.conversationId && collectRootTree(th.conversationId);
+  let sqliteByLower = graph && unionLowerIds.size > 0 ? readSqliteStepsForIds(umInfo.sqlitePath, Array.from(unionLowerIds), graph, umInfo) : /* @__PURE__ */ new Map();
   if (proj.coordinatorConversationId) {
-    seenCids.add(proj.coordinatorConversationId.toLowerCase());
+    let coordLower = proj.coordinatorConversationId.toLowerCase();
+    seenCids.add(coordLower);
     let st = computeConversationUsage(proj.coordinatorConversationId, umInfo, {
       ...opts,
-      stopAtRootIds: makeStopSet(proj.coordinatorConversationId)
+      stopAtRootIds: makeStopSet(proj.coordinatorConversationId),
+      preloadedGraph: graph,
+      preloadedSqliteByLower: sqliteByLower,
+      precomputedAllIds: treeIdsByRoot.get(coordLower)
     });
     entries.push({
       id: "coordinator",
@@ -31130,6 +31774,7 @@ function computeProjectUsageSummary(proj, opts = {}) {
       title: `\u9879\u76EE\u534F\u8C03\u8005 \xB7 ${proj.name}`,
       role: "coordinator",
       status: "active",
+      artifactCount: 0,
       model: st.lastModel || proj.models?.coordinator || "inherit",
       ...st
     });
@@ -31140,8 +31785,11 @@ function computeProjectUsageSummary(proj, opts = {}) {
     cidLower && seenCids.add(cidLower);
     let live = th.conversationId ? computeConversationUsage(th.conversationId, umInfo, {
       ...opts,
-      stopAtRootIds: makeStopSet(th.conversationId)
-    }) : null, fallbackIn = Number(th.tokenUsage?.inputTokens) || 0, fallbackCache = Number(th.tokenUsage?.cacheReadTokens) || 0, fallbackOut = Number(th.tokenUsage?.outputTokens) || 0, useLive = live && live.totalTokens > 0, inputTokens = useLive ? live.inputTokens : fallbackIn, cacheReadTokens = useLive ? live.cacheReadTokens : fallbackCache, outputTokens = useLive ? live.outputTokens : fallbackOut, totalTokens2 = inputTokens + cacheReadTokens + outputTokens, costUsd = null, unpricedTokens = 0;
+      stopAtRootIds: makeStopSet(th.conversationId),
+      preloadedGraph: graph,
+      preloadedSqliteByLower: sqliteByLower,
+      precomputedAllIds: treeIdsByRoot.get(cidLower)
+    }) : null, fallbackIn = Number(th.tokenUsage?.inputTokens) || 0, fallbackCache = Number(th.tokenUsage?.cacheReadTokens) || 0, fallbackCacheWrite = Number(th.tokenUsage?.cacheWriteTokens) || 0, fallbackOut = Number(th.tokenUsage?.outputTokens) || 0, useLive = live && live.totalTokens > 0, inputTokens = useLive ? live.inputTokens : fallbackIn, cacheReadTokens = useLive ? live.cacheReadTokens : fallbackCache, cacheWriteTokens = useLive ? live.cacheWriteTokens || 0 : fallbackCacheWrite, outputTokens = useLive ? live.outputTokens : fallbackOut, totalTokens2 = inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens, costUsd = null, unpricedTokens = 0;
     if (umInfo.available)
       if (useLive && typeof live.costUsd == "number")
         costUsd = live.costUsd, unpricedTokens = live.unpricedTokens || 0;
@@ -31160,8 +31808,10 @@ function computeProjectUsageSummary(proj, opts = {}) {
       model: useLive && live.lastModel || th.model || "inherit",
       turns: useLive ? live.turns : 0,
       subagentCount: useLive ? live.subagentCount : 0,
+      artifactCount: Array.isArray(th.artifacts) ? th.artifacts.length : 0,
       inputTokens,
       cacheReadTokens,
+      cacheWriteTokens,
       outputTokens,
       totalTokens: totalTokens2,
       costUsd,
@@ -31171,15 +31821,19 @@ function computeProjectUsageSummary(proj, opts = {}) {
       cascadeBreakdowns: useLive ? live.cascadeBreakdowns : null
     });
   }
-  let totalInputTokens = 0, totalCacheReadTokens = 0, totalOutputTokens = 0, totalTokens = 0, totalCostUsd = 0, totalUnpricedTokens = 0, countedCascadeIds = /* @__PURE__ */ new Set(), countedSubagentIds = /* @__PURE__ */ new Set();
+  let totalInputTokens = 0, totalCacheReadTokens = 0, totalCacheWriteTokens = 0, totalOutputTokens = 0, totalTokens = 0, totalCostUsd = 0, totalUnpricedTokens = 0, countedCascadeIds = /* @__PURE__ */ new Set(), countedSubagentIds = /* @__PURE__ */ new Set();
   for (let e of entries)
     if (Array.isArray(e.cascadeBreakdowns) && e.cascadeBreakdowns.length > 0)
-      for (let b of e.cascadeBreakdowns)
-        countedCascadeIds.has(b.cascadeId) || (countedCascadeIds.add(b.cascadeId), b.isSubagent && countedSubagentIds.add(b.cascadeId), totalInputTokens += b.inputTokens, totalCacheReadTokens += b.cacheReadTokens, totalOutputTokens += b.outputTokens, totalTokens += b.inputTokens + b.cacheReadTokens + b.outputTokens, umInfo.available && typeof b.costUsd == "number" && (totalCostUsd += b.costUsd, totalUnpricedTokens += b.unpricedTokens || 0));
+      for (let b of e.cascadeBreakdowns) {
+        if (countedCascadeIds.has(b.cascadeId)) continue;
+        countedCascadeIds.add(b.cascadeId), b.isSubagent && countedSubagentIds.add(b.cascadeId);
+        let bCacheWrite = b.cacheWriteTokens || 0;
+        totalInputTokens += b.inputTokens, totalCacheReadTokens += b.cacheReadTokens, totalCacheWriteTokens += bCacheWrite, totalOutputTokens += b.outputTokens, totalTokens += b.inputTokens + b.cacheReadTokens + bCacheWrite + b.outputTokens, umInfo.available && typeof b.costUsd == "number" && (totalCostUsd += b.costUsd, totalUnpricedTokens += b.unpricedTokens || 0);
+      }
     else {
       let syntheticKey = e.conversationId ? e.conversationId.toLowerCase() : `thread:${e.id}`;
       if (countedCascadeIds.has(syntheticKey)) continue;
-      countedCascadeIds.add(syntheticKey), totalInputTokens += e.inputTokens, totalCacheReadTokens += e.cacheReadTokens, totalOutputTokens += e.outputTokens, totalTokens += e.totalTokens, umInfo.available && typeof e.costUsd == "number" && (totalCostUsd += e.costUsd, totalUnpricedTokens += e.unpricedTokens || 0);
+      countedCascadeIds.add(syntheticKey), totalInputTokens += e.inputTokens, totalCacheReadTokens += e.cacheReadTokens, totalCacheWriteTokens += e.cacheWriteTokens || 0, totalOutputTokens += e.outputTokens, totalTokens += e.totalTokens, umInfo.available && typeof e.costUsd == "number" && (totalCostUsd += e.costUsd, totalUnpricedTokens += e.unpricedTokens || 0);
     }
   let totalSubagents = countedSubagentIds.size, items = entries.map((e) => {
     let { cascadeBreakdowns: _omit, ...publicEntry } = e;
@@ -31188,7 +31842,14 @@ function computeProjectUsageSummary(proj, opts = {}) {
       sharePct: totalTokens > 0 ? Math.round(e.totalTokens / totalTokens * 1e3) / 10 : 0,
       displayCost: umInfo.available && typeof e.costUsd == "number" ? Math.round(e.costUsd * umInfo.fxRate * 1e4) / 1e4 : null
     };
-  }).sort((a, b) => b.totalTokens - a.totalTokens);
+  }).sort((a, b) => b.totalTokens - a.totalTokens), resolvedThreadsCount = threads.filter((t) => t.status === "resolved").length, activeThreadsCount = threads.length - resolvedThreadsCount, artifactsCount = 0, pinnedFilesCount = 0, topicsCount = 0;
+  try {
+    artifactsCount = Array.isArray(opts.artifacts) ? opts.artifacts.length : listLibraryArtifacts(proj.defaultDir, { threads }).length, pinnedFilesCount = Array.isArray(opts.pinned) ? opts.pinned.length : readPinnedFiles(proj.defaultDir).length;
+    let topicsDir = getProjectHubPaths(proj.defaultDir).memoryTopicsDir;
+    fs11.existsSync(topicsDir) && (topicsCount = fs11.readdirSync(topicsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".md")).length);
+  } catch {
+  }
+  let filesCount = pinnedFilesCount + artifactsCount;
   return {
     projectKey: proj.key,
     projectName: proj.name,
@@ -31197,9 +31858,17 @@ function computeProjectUsageSummary(proj, opts = {}) {
     currency: umInfo.currency,
     currencySymbol: umInfo.currencySymbol,
     fxRate: umInfo.fxRate,
+    artifactsCount,
+    filesCount,
+    pinnedFilesCount,
+    topicsCount,
+    threadsCount: threads.length,
+    activeThreadsCount,
+    resolvedThreadsCount,
     totals: {
       inputTokens: totalInputTokens,
       cacheReadTokens: totalCacheReadTokens,
+      cacheWriteTokens: totalCacheWriteTokens,
       outputTokens: totalOutputTokens,
       totalTokens,
       subagentCount: totalSubagents,
@@ -31214,10 +31883,11 @@ function computeProjectUsageSummary(proj, opts = {}) {
 }
 
 // src/core/composer.mjs
+import crypto4 from "node:crypto";
 import fs12 from "node:fs";
-import os6 from "node:os";
+import os7 from "node:os";
 import path11 from "node:path";
-var IGNORE_DIRS = /* @__PURE__ */ new Set([
+var completionsCache = /* @__PURE__ */ new Map(), COMPLETIONS_TTL_MS = 12e3, IGNORE_DIRS = /* @__PURE__ */ new Set([
   ".git",
   ".project-hub",
   "node_modules",
@@ -31235,44 +31905,48 @@ var IGNORE_DIRS = /* @__PURE__ */ new Set([
   ".idea",
   ".vscode"
 ]), MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
-function collectProjectEntries(rootDir, { maxFiles = 120, maxDirs = 60, maxDepth = 4 } = {}) {
+function collectProjectEntries(rootDir, { maxFiles = 120, maxDirs = 60, maxDepth = 4, maxVisited = 1500 } = {}) {
   let files = [], dirs = [];
   if (!rootDir || !fs12.existsSync(rootDir)) return { files, dirs };
-  let walk = (dir, depth) => {
-    if (depth > maxDepth || files.length >= maxFiles && dirs.length >= maxDirs) return;
+  let visited = 0, queue = [{ dir: rootDir, depth: 0 }];
+  for (; queue.length > 0 && visited < maxVisited && (files.length < maxFiles || dirs.length < maxDirs); ) {
+    let { dir, depth } = queue.shift();
+    if (depth > maxDepth) continue;
     let entries;
     try {
       entries = fs12.readdirSync(dir, { withFileTypes: !0 });
     } catch {
-      return;
+      continue;
     }
     entries.sort((a, b) => a.isDirectory() !== b.isDirectory() ? a.isDirectory() ? -1 : 1 : a.name.localeCompare(b.name));
     for (let ent of entries) {
-      if (files.length >= maxFiles && dirs.length >= maxDirs) break;
-      if (ent.name.startsWith(".") && ent.name !== ".env.example" && ent.name !== ".gemini") continue;
+      if (visited++, visited >= maxVisited || files.length >= maxFiles && dirs.length >= maxDirs) break;
+      if (ent.name.startsWith(".") && ent.name !== ".env.example") continue;
       let full = path11.join(dir, ent.name);
       if (ent.isDirectory()) {
         if (IGNORE_DIRS.has(ent.name)) continue;
         let rel = path11.relative(rootDir, full).replace(/\\/g, "/");
-        dirs.length < maxDirs && depth < 3 && ent.name !== ".gemini" && dirs.push({ name: `${ent.name}/`, rel: `${rel}/`, path: full }), walk(full, depth + 1);
+        dirs.length < maxDirs && depth < 3 && dirs.push({ name: `${ent.name}/`, rel: `${rel}/`, path: full }), depth < maxDepth && queue.push({ dir: full, depth: depth + 1 });
       } else if (ent.isFile()) {
-        if (files.length >= maxFiles || dir.endsWith(".gemini") || dir.includes(`${path11.sep}.gemini${path11.sep}`)) continue;
+        if (files.length >= maxFiles) continue;
         let rel = path11.relative(rootDir, full).replace(/\\/g, "/");
         files.push({ name: ent.name, rel, path: full });
       }
     }
-  };
-  return walk(rootDir, 0), { files, dirs };
+  }
+  return { files, dirs };
 }
 function discoverRuleFiles(proj) {
   let rules = [], seen = /* @__PURE__ */ new Set(), addRule = (filePath, label, rel) => {
-    if (!(!filePath || seen.has(filePath) || !fs12.existsSync(filePath))) {
+    if (!filePath || !fs12.existsSync(filePath)) return;
+    let norm = normalizePathWin(filePath);
+    if (!seen.has(norm)) {
       try {
         if (!fs12.statSync(filePath).isFile()) return;
       } catch {
         return;
       }
-      seen.add(filePath), rules.push({ kind: "rule", label, rel, path: filePath });
+      seen.add(norm), rules.push({ kind: "rule", label, rel, path: filePath });
     }
   };
   addRule(
@@ -31282,7 +31956,8 @@ function discoverRuleFiles(proj) {
   );
   let roots = proj.linkedDirs?.length ? proj.linkedDirs : [{ path: proj.defaultDir, label: path11.basename(proj.defaultDir), isDefault: !0 }];
   for (let dirObj of roots) {
-    let base = dirObj.path, prefix = dirObj.isDefault ? "" : `${dirObj.label}/`;
+    if (!dirObj?.path) continue;
+    let base = dirObj.path, prefix = dirObj.isDefault ? "" : `${dirObj.label || path11.basename(base)}/`;
     addRule(path11.join(base, "AGENTS.md"), `${prefix}AGENTS.md`, "\u9879\u76EE Agent \u89C4\u5219"), addRule(path11.join(base, "GEMINI.md"), `${prefix}GEMINI.md`, "\u9879\u76EE Gemini \u89C4\u5219");
     let rulesDir = path11.join(base, ".gemini", "rules");
     if (fs12.existsSync(rulesDir))
@@ -31292,7 +31967,7 @@ function discoverRuleFiles(proj) {
       } catch {
       }
   }
-  let globalRulesDir = path11.join(os6.homedir(), ".gemini", "config", "rules");
+  let globalRulesDir = path11.join(os7.homedir(), ".gemini", "config", "rules");
   if (fs12.existsSync(globalRulesDir))
     try {
       for (let ent of fs12.readdirSync(globalRulesDir, { withFileTypes: !0 }))
@@ -31313,8 +31988,8 @@ function discoverMcpServers() {
           serverName: name
         }));
   };
-  addFromConfig(path11.join(os6.homedir(), ".gemini", "config", "mcp_config.json"), "\u7528\u6237\u914D\u7F6E");
-  let pluginsDir = path11.join(os6.homedir(), ".gemini", "config", "plugins");
+  addFromConfig(path11.join(os7.homedir(), ".gemini", "config", "mcp_config.json"), "\u7528\u6237\u914D\u7F6E");
+  let pluginsDir = path11.join(os7.homedir(), ".gemini", "config", "plugins");
   if (fs12.existsSync(pluginsDir))
     try {
       for (let ent of fs12.readdirSync(pluginsDir, { withFileTypes: !0 }))
@@ -31325,7 +32000,7 @@ function discoverMcpServers() {
 }
 function readSkillHeader(skillMdPath, sourceTag) {
   try {
-    let raw = fs12.readFileSync(skillMdPath, "utf8").slice(0, 1400), nameMatch = raw.match(/^name:\s*(.+)$/m), descMatch = raw.match(/^description:\s*(?:>-?\s*\n\s*)?(.+)$/m), folderName = path11.basename(path11.dirname(skillMdPath));
+    let fmMatch = fs12.readFileSync(skillMdPath, "utf8").slice(0, 1800).match(/^---\r?\n([\s\S]*?)\r?\n---/), fm = fmMatch ? fmMatch[1] : "", nameMatch = fm.match(/^name:\s*(.+)$/m), descMatch = fm.match(/^description:\s*(?:[>|][-+]?\s*\r?\n\s*)?(.+)$/m), folderName = path11.basename(path11.dirname(skillMdPath));
     return {
       name: nameMatch ? nameMatch[1].trim().replace(/^["']|["']$/g, "") : folderName,
       description: (descMatch ? descMatch[1].trim().replace(/^["']|["']$/g, "") : "\u6280\u80FD\u6307\u4EE4").slice(0, 90),
@@ -31350,15 +32025,15 @@ function discoverInstalledSkills(projectDefaultDir) {
       } catch {
       }
   };
-  projectDefaultDir && addFromSkillsDir(path11.join(projectDefaultDir, ".gemini", "skills"), "\u5DE5\u4F5C\u533A\u6280\u80FD"), addFromSkillsDir(path11.join(os6.homedir(), ".gemini", "config", "skills"), "\u7528\u6237\u6280\u80FD");
-  let pluginsDir = path11.join(os6.homedir(), ".gemini", "config", "plugins");
+  projectDefaultDir && addFromSkillsDir(path11.join(projectDefaultDir, ".gemini", "skills"), "\u5DE5\u4F5C\u533A\u6280\u80FD"), addFromSkillsDir(path11.join(os7.homedir(), ".gemini", "config", "skills"), "\u7528\u6237\u6280\u80FD");
+  let pluginsDir = path11.join(os7.homedir(), ".gemini", "config", "plugins");
   if (fs12.existsSync(pluginsDir))
     try {
       for (let ent of fs12.readdirSync(pluginsDir, { withFileTypes: !0 }))
         ent.isDirectory() && addFromSkillsDir(path11.join(pluginsDir, ent.name, "skills"), `\u63D2\u4EF6 ${ent.name}`);
     } catch {
     }
-  let builtinSkillsDir = path11.join(os6.homedir(), ".gemini", "antigravity", "builtin", "skills");
+  let builtinSkillsDir = path11.join(os7.homedir(), ".gemini", "antigravity", "builtin", "skills");
   if (fs12.existsSync(builtinSkillsDir))
     try {
       for (let ent of fs12.readdirSync(builtinSkillsDir, { withFileTypes: !0 })) {
@@ -31478,21 +32153,33 @@ var BUILTIN_PANEL_COMMANDS = [
     template: ""
   }
 ];
-function getThreadComposerCompletions(proj) {
+function getThreadComposerCompletions(proj, { bypassCache = !1 } = {}) {
+  let cacheKey = `${proj.key}|${proj.defaultDir}|${(proj.linkedDirs || []).map((d) => d?.path || "").join(",")}`;
+  if (!bypassCache) {
+    let cached2 = completionsCache.get(cacheKey);
+    if (cached2 && Date.now() - cached2.ts < COMPLETIONS_TTL_MS)
+      return cached2.data;
+  }
   let pinned = readPinnedFiles(proj.defaultDir) || [], pinnedMentions = [], rootFolders = [], subFolders = [], files = [], seenPaths = /* @__PURE__ */ new Set();
-  for (let p of pinned)
-    !p?.path || seenPaths.has(p.path) || (seenPaths.add(p.path), pinnedMentions.push({
+  for (let p of pinned) {
+    if (!p?.path) continue;
+    let norm = normalizePathWin(p.path);
+    if (seenPaths.has(norm)) continue;
+    seenPaths.add(norm);
+    let baseLbl = String(p.label || path11.basename(p.path) || p.path).replace(/[\\/]+$/, "");
+    pinnedMentions.push({
       kind: p.isDir ? "dir" : "file",
       pinned: !0,
-      label: p.isDir ? `${String(p.label || path11.basename(p.path)).replace(/\/+$/, "")}/` : p.label || path11.basename(p.path),
+      label: p.isDir ? `${baseLbl}/` : p.label || path11.basename(p.path),
       rel: p.isDir ? `\u7F6E\u9876\u6587\u4EF6\u5939 \xB7 ${p.path}` : p.label || path11.basename(p.path),
       path: p.path
-    }));
+    });
+  }
   let dirRoots = proj.linkedDirs?.length ? proj.linkedDirs : [{ path: proj.defaultDir, label: path11.basename(proj.defaultDir), isDefault: !0 }];
   for (let dirObj of dirRoots) {
     if (!dirObj?.path || !fs12.existsSync(dirObj.path)) continue;
-    let baseLabel = dirObj.label || path11.basename(dirObj.path) || dirObj.path;
-    seenPaths.has(dirObj.path) || (seenPaths.add(dirObj.path), rootFolders.push({
+    let baseLabel = String(dirObj.label || path11.basename(dirObj.path) || dirObj.path).replace(/[\\/]+$/, ""), rootNorm = normalizePathWin(dirObj.path);
+    seenPaths.has(rootNorm) || (seenPaths.add(rootNorm), rootFolders.push({
       kind: "dir",
       pinned: !1,
       label: `${baseLabel}/`,
@@ -31500,22 +32187,26 @@ function getThreadComposerCompletions(proj) {
       path: dirObj.path
     }));
     let collected = collectProjectEntries(dirObj.path, { maxFiles: 120, maxDirs: 60, maxDepth: 4 });
-    for (let d of collected.dirs)
-      seenPaths.has(d.path) || subFolders.length >= 70 || (seenPaths.add(d.path), subFolders.push({
+    for (let d of collected.dirs) {
+      let dn = normalizePathWin(d.path);
+      seenPaths.has(dn) || subFolders.length >= 70 || (seenPaths.add(dn), subFolders.push({
         kind: "dir",
         pinned: !1,
         label: dirObj.isDefault ? d.rel : `${baseLabel}/${d.rel}`,
         rel: `\u6587\u4EF6\u5939 \xB7 ${d.path}`,
         path: d.path
       }));
-    for (let f of collected.files)
-      seenPaths.has(f.path) || files.length >= 160 || (seenPaths.add(f.path), files.push({
+    }
+    for (let f of collected.files) {
+      let fn = normalizePathWin(f.path);
+      seenPaths.has(fn) || files.length >= 160 || (seenPaths.add(fn), files.push({
         kind: "file",
         pinned: !1,
         label: f.name,
         rel: dirObj.isDefault ? f.rel : `${baseLabel}/${f.rel}`,
         path: f.path
       }));
+    }
   }
   let mem = getMemoryStatus(proj.defaultDir), topics = [
     {
@@ -31553,25 +32244,44 @@ function getThreadComposerCompletions(proj) {
     category: s.sourceTag || "\u6280\u80FD",
     description: `${s.sourceTag || "\u6280\u80FD"} \xB7 ${s.description}`,
     template: `\u8BF7\u5148\u4F7F\u7528 read_file \u9605\u8BFB\u6280\u80FD\u6587\u6863 \`${s.path}\` \u5E76\u4E25\u683C\u9075\u5FAA\u5176\u6307\u5F15\u5B8C\u6210\u4EE5\u4E0B\u4EFB\u52A1\uFF1A`
-  }));
-  return {
+  })), result = {
     mentions: [...pinnedMentions, ...rootFolders, ...subFolders, ...topics, ...rules, ...threads, ...files, ...mcpServers],
     slashCommands: [...BUILTIN_PANEL_COMMANDS, ...skills]
   };
+  return completionsCache.size > 24 && completionsCache.clear(), completionsCache.set(cacheKey, { ts: Date.now(), data: result }), result;
 }
 function stageThreadAttachment(defaultDir, { filename, base64Data }) {
-  let safeName = path11.basename(String(filename || "attachment.bin")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "attachment.bin", cleanB64 = String(base64Data || "").replace(/^data:[^;]+;base64,/, "").trim();
+  let rawName = path11.basename(String(filename || "attachment.bin")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").trim();
+  if ((!rawName || rawName === "." || rawName === "..") && (rawName = "attachment.bin"), rawName.length > 120) {
+    let ext = path11.extname(rawName).slice(0, 20);
+    rawName = rawName.slice(0, Math.max(1, 120 - ext.length)) + ext;
+  }
+  let safeName = rawName, cleanB64 = String(base64Data || "").replace(/^data:[^,]*;base64,/i, "").trim();
   if (!cleanB64)
     throw new Error("\u9644\u4EF6\u5185\u5BB9\u4E3A\u7A7A");
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(cleanB64))
+    throw new Error("\u9644\u4EF6 Base64 \u6570\u636E\u683C\u5F0F\u65E0\u6548");
+  let maxB64Len = Math.ceil(MAX_ATTACHMENT_BYTES * 4 / 3) + 64;
+  if (cleanB64.length > maxB64Len)
+    throw new Error(`\u5355\u4E2A\u9644\u4EF6\u8D85\u8FC7 ${(MAX_ATTACHMENT_BYTES / (1024 * 1024)).toFixed(0)} MB \u4E0A\u9650`);
   let buf = Buffer.from(cleanB64, "base64");
   if (buf.length === 0)
     throw new Error("\u9644\u4EF6\u89E3\u7801\u540E\u4E3A\u7A7A");
   if (buf.length > MAX_ATTACHMENT_BYTES)
     throw new Error(`\u5355\u4E2A\u9644\u4EF6\u8D85\u8FC7 ${(MAX_ATTACHMENT_BYTES / (1024 * 1024)).toFixed(0)} MB \u4E0A\u9650`);
-  let paths = getProjectHubPaths(defaultDir), uploadsDir = path11.join(paths.hubDir, "uploads");
+  let uploadsDir = getProjectHubPaths(defaultDir).uploadsDir;
   ensureDir(uploadsDir);
-  let finalName = `${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}-${safeName}`, outPath = path11.join(uploadsDir, finalName);
-  return fs12.writeFileSync(outPath, buf), {
+  let stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19), suffix = crypto4.randomBytes(4).toString("hex"), finalName = `${stamp}-${suffix}-${safeName}`, outPath = path11.join(uploadsDir, finalName), tmpPath = `${outPath}.tmp.${process.pid}`;
+  try {
+    fs12.writeFileSync(tmpPath, buf), fs12.renameSync(tmpPath, outPath);
+  } catch {
+    try {
+      fs12.unlinkSync(tmpPath);
+    } catch {
+    }
+    fs12.writeFileSync(outPath, buf);
+  }
+  return {
     filename: safeName,
     storedName: finalName,
     path: outPath,
@@ -31583,7 +32293,8 @@ function stageThreadAttachment(defaultDir, { filename, base64Data }) {
 import fs13 from "node:fs";
 import path12 from "node:path";
 import { execFile as execFile2 } from "node:child_process";
-var PICKER_TIMEOUT_MS = 18e4;
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+var __dirname2 = path12.dirname(fileURLToPath2(import.meta.url)), PICKER_TIMEOUT_MS = 18e4;
 function runExecFile(cmd, args, opts = {}) {
   return new Promise((resolve) => {
     execFile2(
@@ -31611,8 +32322,20 @@ function normalizePickedPath(rawPath) {
   let cleaned = String(rawPath || "").replace(/\r?\n/g, "").trim();
   return cleaned ? cleaned.length > 1 && !/^[A-Za-z]:[\\/]$/.test(cleaned) ? cleaned.replace(/[\\/]+$/, "") : cleaned : "";
 }
+function formatDirLabel(picked) {
+  return picked ? picked === "/" || /^[A-Za-z]:[\\/]$/.test(picked) ? picked : `${(path12.basename(picked) || picked).replace(/[\\/]+$/, "")}/` : "";
+}
+function resolveValidInitialDir(initialDir) {
+  if (!initialDir) return "";
+  try {
+    let abs = path12.resolve(initialDir);
+    if (fs13.existsSync(abs) && fs13.statSync(abs).isDirectory()) return abs;
+  } catch {
+  }
+  return "";
+}
 async function pickLocalFolder({ title = "\u9009\u62E9\u8981\u9644\u52A0\u7684\u6587\u4EF6\u5939", initialDir = "", pluginRoot: pluginRoot2 = "" } = {}) {
-  let safeTitle = String(title || "\u9009\u62E9\u6587\u4EF6\u5939").slice(0, 100), validInit = initialDir && fs13.existsSync(initialDir) ? initialDir : "";
+  let safeTitle = String(title || "\u9009\u62E9\u6587\u4EF6\u5939").replace(/^[-]+/, "").trim().slice(0, 100) || "\u9009\u62E9\u6587\u4EF6\u5939", validInit = resolveValidInitialDir(initialDir);
   if (process.platform === "win32") {
     let psExe = path12.join(
       process.env.SystemRoot || "C:\\Windows",
@@ -31622,6 +32345,8 @@ async function pickLocalFolder({ title = "\u9009\u62E9\u8981\u9644\u52A0\u7684\u
       "powershell.exe"
     ), scriptPath = [
       pluginRoot2 ? path12.join(pluginRoot2, "src", "sidecar", "pick_folder.ps1") : "",
+      path12.resolve(__dirname2, "..", "sidecar", "pick_folder.ps1"),
+      path12.resolve(__dirname2, "..", "src", "sidecar", "pick_folder.ps1"),
       path12.resolve("src", "sidecar", "pick_folder.ps1")
     ].filter(Boolean).find((p) => fs13.existsSync(p));
     if (!scriptPath)
@@ -31643,7 +32368,13 @@ async function pickLocalFolder({ title = "\u9009\u62E9\u8981\u9644\u52A0\u7684\u
       ok: !0,
       cancelled: !1,
       path: picked2,
-      label: `${path12.basename(picked2) || picked2}/`
+      label: formatDirLabel(picked2)
+    } : !res2.ok && (res2.stderr || res2.error) ? {
+      ok: !1,
+      cancelled: !1,
+      path: "",
+      label: "",
+      error: (res2.stderr || res2.error).slice(0, 240)
     } : { ok: !0, cancelled: !0, path: "", label: "" };
   }
   if (process.platform === "darwin") {
@@ -31668,27 +32399,51 @@ async function pickLocalFolder({ title = "\u9009\u62E9\u8981\u9644\u52A0\u7684\u
       ok: !0,
       cancelled: !1,
       path: picked2,
-      label: `${path12.basename(picked2) || picked2}/`
+      label: formatDirLabel(picked2)
+    } : !res2.ok && (res2.stderr || res2.error) ? {
+      ok: !1,
+      cancelled: !1,
+      path: "",
+      label: "",
+      error: (res2.stderr || res2.error).slice(0, 240)
     } : { ok: !0, cancelled: !0, path: "", label: "" };
   }
   let zenArgs = ["--file-selection", "--directory", `--title=${safeTitle}`];
   validInit && zenArgs.push(`--filename=${validInit.replace(/\/?$/, "/")}`);
   let res = await runExecFile("zenity", zenArgs);
-  !res.ok && /ENOENT/i.test(String(res.error || "")) && (res = await runExecFile("kdialog", ["--getexistingdirectory", validInit || ".", "--title", safeTitle]));
+  if (!res.ok && res.code === "ENOENT" && (res = await runExecFile("kdialog", ["--title", safeTitle, "--getexistingdirectory", validInit || "."]), !res.ok && res.code === "ENOENT"))
+    return {
+      ok: !1,
+      cancelled: !1,
+      path: "",
+      label: "",
+      error: "\u672A\u68C0\u6D4B\u5230 Linux \u6587\u4EF6\u5939\u9009\u62E9\u5DE5\u5177\uFF08zenity / kdialog\uFF09\uFF0C\u8BF7\u624B\u52A8\u8F93\u5165\u8DEF\u5F84\u6216\u5B89\u88C5 zenity"
+    };
   let picked = normalizePickedPath(res.stdout);
   return picked ? {
     ok: !0,
     cancelled: !1,
     path: picked,
-    label: `${path12.basename(picked) || picked}/`
+    label: formatDirLabel(picked)
+  } : !res.ok && res.code !== 1 && (res.stderr || res.error) ? {
+    ok: !1,
+    cancelled: !1,
+    path: "",
+    label: "",
+    error: (res.stderr || res.error).slice(0, 240)
   } : { ok: !0, cancelled: !0, path: "", label: "" };
 }
 
 // src/server/index.mjs
-var __dirname2 = path13.dirname(fileURLToPath2(import.meta.url)), pluginRoot = fs14.existsSync(path13.join(__dirname2, "app.html")) ? path13.resolve(__dirname2, "..") : path13.resolve(__dirname2, "..", ".."), globalDataDir = resolveGlobalDataDir(), uiPrefsPath = path13.join(globalDataDir, "ui-prefs.json");
+var __dirname3 = path13.dirname(fileURLToPath3(import.meta.url)), pluginRoot = fs14.existsSync(path13.join(__dirname3, "app.html")) ? path13.resolve(__dirname3, "..") : path13.resolve(__dirname3, "..", ".."), globalDataDir = resolveGlobalDataDir(), uiPrefsPath = path13.join(globalDataDir, "ui-prefs.json"), SERVER_VERSION = (() => {
+  let v = getInstalledPluginVersion(pluginRoot);
+  return v && v !== "0.0.0" ? v : "1.5.0";
+})();
 function loadUiPrefs() {
+  let raw = readJsonSafe(uiPrefsPath, null);
   return {
-    railCollapsed: !!readJsonSafe(uiPrefsPath, null)?.railCollapsed
+    railCollapsed: !!raw?.railCollapsed,
+    inspectorCollapsed: !!raw?.inspectorCollapsed
   };
 }
 function saveUiPrefs(patch = {}) {
@@ -31697,7 +32452,7 @@ function saveUiPrefs(patch = {}) {
 }
 var APP_URI = "ui://project-hub/app.html", APP_MIME = "text/html;profile=mcp-app", APP_ONLY_META = { ui: { visibility: ["app"] } }, server = new McpServer({
   name: "project-hub",
-  version: "1.4.3"
+  version: SERVER_VERSION
 });
 function okJson(summaryText, structured) {
   return {
@@ -31724,27 +32479,66 @@ function errText(message) {
     content: [{ type: "text", text: `Error: ${message}` }]
   };
 }
+var PROJECT_PATCH_SCHEMA = external_exports.object({
+  name: external_exports.string().min(1).max(120).optional(),
+  description: external_exports.string().max(4e3).optional(),
+  icon: external_exports.string().max(40).optional(),
+  color: external_exports.string().max(32).optional(),
+  antigravityProjectId: external_exports.string().nullable().optional(),
+  coordinatorConversationId: external_exports.string().nullable().optional(),
+  linkedDirs: external_exports.array(
+    external_exports.union([
+      external_exports.string().min(1),
+      external_exports.object({
+        path: external_exports.string().min(1),
+        label: external_exports.string().optional(),
+        isDefault: external_exports.boolean().optional()
+      })
+    ])
+  ).optional(),
+  models: external_exports.object({
+    coordinator: external_exports.string().optional(),
+    threadDefault: external_exports.string().optional(),
+    customPresets: external_exports.array(external_exports.string()).optional()
+  }).passthrough().optional(),
+  memoryConfig: external_exports.object({
+    warnBytes: external_exports.number().int().min(1024).optional(),
+    softLimitBytes: external_exports.number().int().min(2048).optional()
+  }).passthrough().optional(),
+  paused: external_exports.boolean().optional(),
+  archiveResolvedThreads: external_exports.boolean().optional(),
+  crossProjectReadAllowlist: external_exports.array(external_exports.string()).optional(),
+  notifications: external_exports.object({
+    toast: external_exports.boolean().optional(),
+    sound: external_exports.boolean().optional(),
+    overlay: external_exports.boolean().optional(),
+    taskbarFlash: external_exports.boolean().optional()
+  }).passthrough().optional()
+});
+function escapeHtml(s) {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
 function isDirMatchingSession(targetDir, sessLike) {
-  if (!targetDir || !sessLike) return !1;
-  let normTarget = normalizePathWin(targetDir);
-  return [
+  return !targetDir || !sessLike ? !1 : [
     sessLike.defaultDir,
     ...Array.isArray(sessLike.linkedDirs) ? sessLike.linkedDirs : [],
     ...Array.isArray(sessLike.workspacePaths) ? sessLike.workspacePaths : [],
     sessLike.cwd
-  ].filter(Boolean).map((d) => normalizePathWin(d)).includes(normTarget);
+  ].filter(Boolean).some((d) => isPathWithin(targetDir, d) || isPathWithin(d, targetDir));
 }
 async function detectCurrentNativeSession() {
   let sess = readJsonSafe(path13.join(globalDataDir, "last-active-session.json"), null);
   if (!sess?.conversationId) return null;
+  let convMatch = findProjectByConversation(sess.conversationId, globalDataDir);
+  if (convMatch?.mapping?.role === "thread") return null;
   let antigravityProjectId = null, convTitle = "";
   if (isConversationApiAvailable(globalDataDir))
     try {
-      let conv = await getConversation(sess.conversationId), pid = conv?.metadata?.projectId;
+      let conv = await getConversation(sess.conversationId, globalDataDir), pid = conv?.metadata?.projectId;
       pid && pid !== "outside-of-project" && (antigravityProjectId = pid), convTitle = conv?.annotations?.title || conv?.state?.summary || "";
     } catch {
     }
-  let workspaces = Array.isArray(sess.workspacePaths) ? sess.workspacePaths.filter(Boolean) : [], defaultDir = workspaces[0] || sess.cwd || "", linkedDirs = workspaces.slice(1), allProjects = listProjects(globalDataDir).filter((p) => !p.missing), normDefault = defaultDir ? normalizePathWin(defaultDir) : "", dirOwner = normDefault && allProjects.find((p) => p.defaultDir && normalizePathWin(p.defaultDir) === normDefault) || null, nativeOwner = antigravityProjectId && allProjects.find((p) => p.antigravityProjectId === antigravityProjectId) || null, convOwner = findProjectByConversation(sess.conversationId, globalDataDir)?.project || null, existingOwner = dirOwner || nativeOwner || convOwner || null;
+  let workspaces = Array.isArray(sess.workspacePaths) ? sess.workspacePaths.filter(Boolean) : [], defaultDir = workspaces[0] || sess.cwd || "", linkedDirs = workspaces.slice(1), allProjects = listProjects(globalDataDir).filter((p) => !p.missing), normDefault = defaultDir ? normalizePathWin(defaultDir) : "", dirOwner = normDefault && allProjects.find((p) => p.defaultDir && normalizePathWin(p.defaultDir) === normDefault) || null, nativeOwner = antigravityProjectId && allProjects.find((p) => p.antigravityProjectId === antigravityProjectId) || null, convOwner = convMatch?.project || null, existingOwner = dirOwner || nativeOwner || convOwner || null;
   return {
     conversationId: sess.conversationId,
     antigravityProjectId,
@@ -31761,17 +32555,20 @@ async function detectCurrentNativeSession() {
     isCurrentDirRegistered: !!dirOwner
   };
 }
-async function syncNativeArchiveOnStatusChange(proj, thread, newStatus) {
+async function syncNativeArchiveOnStatusChange(proj, thread, prevStatus, newStatus) {
   if (!thread?.conversationId) return { attempted: !1, synced: null, reason: "no_conversation_id" };
   if (proj.archiveResolvedThreads === !1) return { attempted: !1, synced: null, reason: "auto_archive_disabled" };
-  if (newStatus !== "resolved" && newStatus !== "idle" && newStatus !== "working")
+  let enteringResolved = newStatus === "resolved";
+  if (!enteringResolved && !(prevStatus === "resolved" && newStatus !== "resolved"))
     return { attempted: !1, synced: null, reason: "status_not_archive_mapped" };
   if (!isConversationApiAvailable(globalDataDir))
     return { attempted: !0, synced: !1, error: "ConversationService unavailable" };
   try {
-    return await updateConversation(thread.conversationId, {
-      archived: newStatus === "resolved"
-    }), { attempted: !0, synced: !0, error: null };
+    return await updateConversation(
+      thread.conversationId,
+      { archived: enteringResolved },
+      globalDataDir
+    ), { attempted: !0, synced: !0, error: null };
   } catch (e) {
     return console.error("[project-hub] archive sync warning:", e.message), { attempted: !0, synced: !1, error: e.message || "UpdateConversation failed" };
   }
@@ -31781,9 +32578,9 @@ async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { fo
   if (!existing)
     return { notFound: !0 };
   let effectivePatch = { ...patch }, liveRunState = null;
-  if (existing.conversationId && (effectivePatch.status === "resolved" || existing.status === "resolved" && effectivePatch.status === "idle") && isConversationApiAvailable(globalDataDir))
+  if (existing.conversationId && (effectivePatch.status === "resolved" || existing.status === "resolved" && effectivePatch.status && effectivePatch.status !== "resolved") && isConversationApiAvailable(globalDataDir))
     try {
-      liveRunState = (await getConversation(existing.conversationId))?.state?.runState || null;
+      liveRunState = (await getConversation(existing.conversationId, globalDataDir))?.state?.runState || null;
     } catch {
     }
   if (effectivePatch.status === "resolved" && liveRunState === "RUN_STATE_RUNNING" && !force) {
@@ -31800,12 +32597,18 @@ async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { fo
       message: `\u8BA8\u8BBA\u4E32\u300C${existing.title}\u300D\u5F53\u524D\u4ECD\u5728\u540E\u53F0\u8FD0\u884C\u4E2D\uFF08RUN_STATE_RUNNING\uFF09\uFF0C\u5DF2\u81EA\u52A8\u6821\u6B63\u72B6\u6001\u4E3A working\uFF0C\u7981\u6B62\u6807\u4E3A\u5DF2\u89E3\u51B3\u5E76\u5F52\u6863\u3002\u5982\u9700\u5F3A\u5236\u5F52\u6863\u8BF7\u4F20 force=true\u3002`
     };
   }
-  existing.status === "resolved" && effectivePatch.status === "idle" && liveRunState === "RUN_STATE_RUNNING" && (effectivePatch.status = "working");
+  existing.status === "resolved" && effectivePatch.status === "idle" && liveRunState === "RUN_STATE_RUNNING" && (effectivePatch.status = "working"), effectivePatch.status === "resolved" && (effectivePatch.waitingReason === void 0 && (effectivePatch.waitingReason = ""), effectivePatch.unread === void 0 && (effectivePatch.unread = !1));
   let updated = updateThreadRecord(proj.defaultDir, existing.id, effectivePatch), archiveSynced = null, archiveError = null;
   if (updated && effectivePatch.status) {
-    let archRes = await syncNativeArchiveOnStatusChange(proj, updated, effectivePatch.status);
+    let archRes = await syncNativeArchiveOnStatusChange(proj, updated, existing.status, effectivePatch.status);
     archiveSynced = archRes.synced, archiveError = archRes.error || null;
   }
+  if (updated && typeof effectivePatch.title == "string" && effectivePatch.title.trim() && updated.title !== existing.title && updated.conversationId && isConversationApiAvailable(globalDataDir))
+    try {
+      await updateConversation(updated.conversationId, { title: updated.title }, globalDataDir);
+    } catch (e) {
+      console.error("[project-hub] rename sync warning:", e.message);
+    }
   return {
     blockedRunning: !1,
     liveRunState,
@@ -31837,11 +32640,15 @@ async function attachNativeProjectCore({
   ), pinned = !1;
   if (bindAsCoordinator && coordinatorConversationId && (bindCoordinator(config2.key, coordinatorConversationId, antigravityProjectId || null, globalDataDir), isConversationApiAvailable(globalDataDir)))
     try {
-      await updateConversation(coordinatorConversationId, {
-        title: `[\u534F\u8C03\u8005] ${config2.name}`,
-        pinned: !0,
-        tags: ["project-hub", "coordinator", config2.key]
-      }), pinned = !0;
+      await updateConversation(
+        coordinatorConversationId,
+        {
+          title: `[\u534F\u8C03\u8005] ${config2.name}`,
+          pinned: !0,
+          tags: ["project-hub", "coordinator", config2.key]
+        },
+        globalDataDir
+      ), pinned = !0;
     } catch (e) {
       console.error("[project-hub] pin coordinator warning:", e.message);
     }
@@ -31854,27 +32661,20 @@ function requireProject(projectKey) {
   return proj;
 }
 function buildAppSnapshot(selectedKey = null, requestedTab = null) {
-  let daemon = readDaemonStatus(globalDataDir), allProjects = listProjects(globalDataDir).filter((p) => !p.missing), projectSummaries = allProjects.map((p) => {
-    let threads = listThreads(p.defaultDir, { includeResolved: !1 }), waitingCount = threads.filter((t) => t.status === "waiting_on_you" || t.status === "error").length, workingCount = threads.filter((t) => t.status === "working").length, readyCount = threads.filter((t) => t.status === "ready_for_review").length;
-    return {
-      key: p.key,
-      name: p.name,
-      description: p.description || "",
-      icon: p.icon || "folder",
-      color: p.color || "#2563eb",
-      defaultDir: p.defaultDir,
-      coordinatorConversationId: p.coordinatorConversationId || null,
-      paused: !!p.paused,
-      waitingCount,
-      workingCount,
-      readyCount
-    };
-  }), activeKey = (selectedKey && allProjects.some((p) => p.key === selectedKey) ? selectedKey : null) || projectSummaries[0]?.key || null, activeProject = null;
-  if (activeKey) {
-    let p = requireProject(activeKey), threads = listThreads(p.defaultDir, { includeResolved: !0 }), mem = getMemoryStatus(p.defaultDir), instr = readInstructions(p.defaultDir), artifacts = listLibraryArtifacts(p.defaultDir), pinned = readPinnedFiles(p.defaultDir), dashboards = listDashboards(p.defaultDir), routines = listRoutines(p.defaultDir), usagePreview = null, subagentByThreadId = /* @__PURE__ */ new Map();
+  let daemon = readDaemonStatus(globalDataDir), allProjects = listProjects(globalDataDir).filter((p) => !p.missing), activeProjRaw = (selectedKey ? allProjects.find((p) => p.key === selectedKey) : null) || allProjects[0] || null, activeKey = activeProjRaw?.key || null, activeProject = null, activeCounts = null;
+  if (activeProjRaw) {
+    let p = { ...activeProjRaw, missing: !1 }, { threads, routines } = getProjectDbSnapshot(p.defaultDir), mem = getMemoryStatus(p.defaultDir), instr = readInstructions(p.defaultDir), artifacts = listLibraryArtifacts(p.defaultDir, { threads }), pinned = readPinnedFiles(p.defaultDir), dashboards = listDashboards(p.defaultDir), waitingCount = 0, workingCount = 0, readyCount = 0;
+    for (let t of threads)
+      t.status === "waiting_on_you" || t.status === "error" ? waitingCount++ : t.status === "working" ? workingCount++ : t.status === "ready_for_review" && readyCount++;
+    activeCounts = { waitingCount, workingCount, readyCount };
+    let usagePreview = null, subagentByThreadId = /* @__PURE__ */ new Map();
     try {
-      let u = computeProjectUsageSummary(p);
+      let u = computeProjectUsageSummary(p, { threads, artifacts, pinned });
       usagePreview = {
+        inputTokens: u.totals.inputTokens,
+        cacheReadTokens: u.totals.cacheReadTokens,
+        cacheWriteTokens: u.totals.cacheWriteTokens || 0,
+        outputTokens: u.totals.outputTokens,
         totalTokens: u.totals.totalTokens,
         displayCost: u.totals.displayCost,
         currencySymbol: u.currencySymbol,
@@ -31904,8 +32704,24 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
       usagePreview
     };
   }
-  return {
-    version: "1.4.3",
+  let projectSummaries = allProjects.map((p) => {
+    let counts = p.key === activeKey && activeCounts ? activeCounts : getProjectThreadCounts(p.defaultDir);
+    return {
+      key: p.key,
+      name: p.name,
+      description: p.description || "",
+      icon: p.icon || "folder",
+      color: p.color || "#2563eb",
+      defaultDir: p.defaultDir,
+      coordinatorConversationId: p.coordinatorConversationId || null,
+      paused: !!p.paused,
+      updatedAt: p.updatedAt || null,
+      waitingCount: counts.waitingCount,
+      workingCount: counts.workingCount,
+      readyCount: counts.readyCount
+    };
+  }), snapCore = {
+    version: SERVER_VERSION,
     requestedTab: requestedTab || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
@@ -31921,6 +32737,10 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     activeKey,
     activeProject
   };
+  return {
+    snapshotRev: crypto5.createHash("sha1").update(JSON.stringify(snapCore)).digest("hex").slice(0, 16),
+    ...snapCore
+  };
 }
 async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, existingConversationId, scopePaths = [] }) {
   let proj = requireProject(projectKey), chosenModel = model || proj.models?.threadDefault || "inherit", chosenDir = workDir || proj.defaultDir, cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [], fullPrompt = [
@@ -31933,7 +32753,19 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
 ${prompt}`
   ].filter(Boolean).join(`
 
-`), preThreadId = `th_${crypto4.randomBytes(5).toString("hex")}`, convId = existingConversationId || null, dispatchMode = "existing";
+`), preThreadId = `th_${crypto5.randomBytes(5).toString("hex")}`, convId = existingConversationId || null, dispatchMode = "existing";
+  if (convId) {
+    let ownerCheck = findProjectByConversation(convId, globalDataDir);
+    if (ownerCheck && ownerCheck.project.key !== proj.key)
+      throw new Error(
+        `\u8DE8\u9879\u76EE\u4F1A\u8BDD\u51B2\u7A81\uFF1A\u5BF9\u8BDD ${convId} \u5DF2\u5F52\u5C5E\u9879\u76EE\u300C${ownerCheck.project.name}\u300D(${ownerCheck.project.key})\uFF0C\u7981\u6B62\u7EB3\u7BA1\u81F3\u300C${proj.key}\u300D\u3002`
+      );
+    if (ownerCheck?.mapping?.role === "coordinator" || proj.coordinatorConversationId === convId)
+      throw new Error(`\u4F1A\u8BDD ${convId} \u662F\u9879\u76EE\u300C${proj.name}\u300D\u7684\u534F\u8C03\u8005\u4E3B\u5BF9\u8BDD\uFF0C\u4E0D\u80FD\u4F5C\u4E3A\u666E\u901A\u8BA8\u8BBA\u4E32\u6D3E\u53D1\u3002`);
+    let dup = getThreadByConversationId(proj.defaultDir, convId);
+    if (dup)
+      throw new Error(`\u8BE5\u539F\u751F\u4F1A\u8BDD\u5DF2\u5728\u5F53\u524D\u9879\u76EE\u4E2D\u7EB3\u7BA1\u4E3A\u8BA8\u8BBA\u4E32\u300C${dup.title}\u300D(${dup.id})`);
+  }
   convId || (isConversationApiAvailable(globalDataDir) ? (convId = (await createConversation({
     projectId: proj.antigravityProjectId || void 0,
     title,
@@ -31944,7 +32776,8 @@ ${prompt}`
       projectKey: proj.key,
       threadId: preThreadId,
       title
-    }
+    },
+    globalDataDir
   })).id, dispatchMode = "conversation_service") : dispatchMode = "sidecar_fallback");
   let thread = createThreadRecord(proj.defaultDir, {
     id: preThreadId,
@@ -31963,6 +32796,7 @@ ${prompt}`
       projectKey: proj.key,
       threadId: thread.id,
       title,
+      model: chosenModel,
       prompt: fullPrompt
     },
     globalDataDir
@@ -31988,7 +32822,7 @@ async function sendThreadFollowupCore(proj, threadIdOrConvId, { message, attachm
     throw new Error("\u8FFD\u95EE\u5185\u5BB9\u4E0D\u80FD\u4E3A\u7A7A\u3002");
   if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir))
     try {
-      await updateConversation(thread.conversationId, { archived: !1 });
+      await updateConversation(thread.conversationId, { archived: !1 }, globalDataDir);
     } catch {
     }
   let updatedThread = updateThreadRecord(proj.defaultDir, thread.id, {
@@ -32043,18 +32877,29 @@ server.registerResource(
     mimeType: APP_MIME,
     _meta: {
       ui: {
-        prefersBorder: !1
+        prefersBorder: !1,
+        permissions: {
+          clipboardWrite: {}
+        }
       }
     }
   },
   async () => {
-    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path13.join(pluginRoot, "dist", "app.html"), html = fs14.existsSync(htmlPath) ? fs14.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${htmlPath}</p></body></html>`;
+    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path13.join(pluginRoot, "dist", "app.html"), html = fs14.existsSync(htmlPath) ? fs14.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${escapeHtml(htmlPath)}</p></body></html>`;
     return {
       contents: [
         {
           uri: APP_URI,
           mimeType: APP_MIME,
-          text: html
+          text: html,
+          _meta: {
+            ui: {
+              prefersBorder: !1,
+              permissions: {
+                clipboardWrite: {}
+              }
+            }
+          }
         }
       ]
     };
@@ -32101,27 +32946,32 @@ server.registerTool(
     inputSchema: {}
   },
   async () => {
-    let daemon = readDaemonStatus(globalDataDir), convCfg = getConversationServiceConfig(), projects = listProjects(globalDataDir), payload = {
-      globalDataDir,
-      daemon,
-      conversationService: {
-        address: convCfg.address,
-        available: isConversationApiAvailable(globalDataDir),
-        directEnv: convCfg.available
-      },
-      projectCount: projects.length,
-      projects: projects.map((p) => ({
-        key: p.key,
-        name: p.name,
-        defaultDir: p.defaultDir,
-        coordinatorConversationId: p.coordinatorConversationId,
-        paused: !!p.paused
-      }))
-    };
-    return okJson(
-      `Project Hub status: daemon=${daemon.alive ? "alive" : "offline"}, projects=${projects.length}`,
-      payload
-    );
+    try {
+      let daemon = readDaemonStatus(globalDataDir), convCfg = getConversationServiceConfig(), projects = listProjects(globalDataDir), payload = {
+        globalDataDir,
+        daemon,
+        conversationService: {
+          address: convCfg.address,
+          available: isConversationApiAvailable(globalDataDir),
+          directEnv: convCfg.available
+        },
+        projectCount: projects.length,
+        projects: projects.map((p) => ({
+          key: p.key,
+          name: p.name,
+          defaultDir: p.defaultDir,
+          coordinatorConversationId: p.coordinatorConversationId,
+          paused: !!p.paused,
+          missing: !!p.missing
+        }))
+      };
+      return okJson(
+        `Project Hub status: daemon=${daemon.alive ? "alive" : "offline"}, projects=${projects.length}`,
+        payload
+      );
+    } catch (e) {
+      return errText(e.message);
+    }
   }
 );
 server.registerTool(
@@ -32134,28 +32984,41 @@ server.registerTool(
     }
   },
   async ({ timeoutMs = 5e3 }) => {
-    let { id } = enqueueEvent({ type: "ping_daemon" }, globalDataDir), q = getQueuePaths(globalDataDir), donePath = path13.join(q.done, `${id}.json`), failPath = path13.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
-    for (; Date.now() < deadline; ) {
-      if (fs14.existsSync(donePath)) {
-        let res = readJsonSafe(donePath, {});
-        return okJson(`hub-daemon responded to ping ${id}.`, {
-          ok: !0,
-          eventId: id,
-          result: res.result,
-          daemon: readDaemonStatus(globalDataDir)
-        });
+    try {
+      let { id, filePath: pendingPath } = enqueueEvent(
+        { type: "ping_daemon", expiresAt: Date.now() + timeoutMs + 3e3 },
+        globalDataDir
+      ), q = getQueuePaths(globalDataDir, { createDirs: !1 }), donePath = path13.join(q.done, `${id}.json`), failPath = path13.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
+      for (; Date.now() < deadline; ) {
+        if (fs14.existsSync(donePath)) {
+          let res = readJsonSafe(donePath, null);
+          if (res)
+            return okJson(`hub-daemon responded to ping ${id}.`, {
+              ok: !0,
+              eventId: id,
+              result: res.result,
+              daemon: readDaemonStatus(globalDataDir)
+            });
+        }
+        if (fs14.existsSync(failPath)) {
+          let res = readJsonSafe(failPath, null);
+          if (res)
+            return errText(`hub-daemon failed ping ${id}: ${JSON.stringify(res.result)}`);
+        }
+        await new Promise((r) => setTimeout(r, 100));
       }
-      if (fs14.existsSync(failPath)) {
-        let res = readJsonSafe(failPath, {});
-        return errText(`hub-daemon failed ping ${id}: ${JSON.stringify(res.result)}`);
+      try {
+        fs14.unlinkSync(pendingPath);
+      } catch {
       }
-      await new Promise((r) => setTimeout(r, 200));
+      return okJson(`Timed out waiting ${timeoutMs}ms for hub-daemon.`, {
+        ok: !1,
+        eventId: id,
+        daemon: readDaemonStatus(globalDataDir)
+      });
+    } catch (e) {
+      return errText(e.message);
     }
-    return okJson(`Timed out waiting ${timeoutMs}ms for hub-daemon.`, {
-      ok: !1,
-      eventId: id,
-      daemon: readDaemonStatus(globalDataDir)
-    });
   }
 );
 server.registerTool(
@@ -32342,33 +33205,37 @@ server.registerTool(
     inputSchema: {}
   },
   async () => {
-    let projects = listProjects(globalDataDir).map((p) => {
-      if (p.missing) return p;
-      let threads = listThreads(p.defaultDir, { includeResolved: !1 }), mem = getMemoryStatus(p.defaultDir);
-      return {
-        key: p.key,
-        name: p.name,
-        description: p.description,
-        defaultDir: p.defaultDir,
-        linkedDirCount: (p.linkedDirs || []).length,
-        coordinatorConversationId: p.coordinatorConversationId,
-        antigravityProjectId: p.antigravityProjectId,
-        paused: !!p.paused,
-        models: p.models,
-        counts: {
-          waiting: threads.filter((t) => t.status === "waiting_on_you" || t.status === "error").length,
-          working: threads.filter((t) => t.status === "working").length,
-          ready: threads.filter((t) => t.status === "ready_for_review").length,
-          idle: threads.filter((t) => t.status === "idle").length
-        },
-        memory: {
-          indexBytes: mem.index.bytes,
-          level: mem.index.level,
-          topicCount: mem.topics.length
-        }
-      };
-    });
-    return okJson(`Found ${projects.length} project(s).`, { projects });
+    try {
+      let projects = listProjects(globalDataDir).map((p) => {
+        if (p.missing) return p;
+        let counts = getProjectThreadCounts(p.defaultDir), mem = getMemoryStatus(p.defaultDir);
+        return {
+          key: p.key,
+          name: p.name,
+          description: p.description,
+          defaultDir: p.defaultDir,
+          linkedDirCount: (p.linkedDirs || []).length,
+          coordinatorConversationId: p.coordinatorConversationId,
+          antigravityProjectId: p.antigravityProjectId,
+          paused: !!p.paused,
+          models: p.models,
+          counts: {
+            waiting: counts.waitingCount,
+            working: counts.workingCount,
+            ready: counts.readyCount,
+            idle: counts.idleCount
+          },
+          memory: {
+            indexBytes: mem.index.bytes,
+            level: mem.index.level,
+            topicCount: mem.topics.length
+          }
+        };
+      });
+      return okJson(`Found ${projects.length} project(s).`, { projects });
+    } catch (e) {
+      return errText(e.message);
+    }
   }
 );
 server.registerTool(
@@ -32383,22 +33250,27 @@ server.registerTool(
     }
   },
   async ({ projectKey, dirPath, conversationId }) => {
-    let proj = null;
-    if (projectKey ? proj = getProject(projectKey, globalDataDir) : conversationId ? proj = findProjectByConversation(conversationId, globalDataDir)?.project : dirPath && (proj = findProjectByDir(dirPath, globalDataDir)), !proj) return errText("Project not found for given selector.");
-    let threads = listThreads(proj.defaultDir, { includeResolved: !0 }), memory = getMemoryStatus(proj.defaultDir), instructions = readInstructions(proj.defaultDir), dashboards = listDashboards(proj.defaultDir);
-    return okJson(`Project '${proj.name}' (${proj.key})`, {
-      project: proj,
-      instructions: { chars: instructions.chars, limitChars: instructions.limitChars },
-      memory: {
-        indexBytes: memory.index.bytes,
-        warnBytes: memory.index.warnBytes,
-        softLimitBytes: memory.index.softLimitBytes,
-        level: memory.index.level,
-        topics: memory.topics
-      },
-      dashboards,
-      threads
-    });
+    try {
+      let proj = null;
+      if (projectKey ? proj = getProject(projectKey, globalDataDir) : conversationId ? proj = findProjectByConversation(conversationId, globalDataDir)?.project : dirPath && (proj = findProjectByDir(dirPath, globalDataDir)), !proj) return errText("Project not found for given selector.");
+      if (proj.missing) return errText(`Project folder is missing on disk: ${proj.defaultDir}`);
+      let threads = listThreads(proj.defaultDir, { includeResolved: !0 }), memory = getMemoryStatus(proj.defaultDir), instructions = readInstructions(proj.defaultDir), dashboards = listDashboards(proj.defaultDir);
+      return okJson(`Project '${proj.name}' (${proj.key})`, {
+        project: proj,
+        instructions: { chars: instructions.chars, limitChars: instructions.limitChars },
+        memory: {
+          indexBytes: memory.index.bytes,
+          warnBytes: memory.index.warnBytes,
+          softLimitBytes: memory.index.softLimitBytes,
+          level: memory.index.level,
+          topics: memory.topics
+        },
+        dashboards,
+        threads
+      });
+    } catch (e) {
+      return errText(e.message);
+    }
   }
 );
 server.registerTool(
@@ -32422,11 +33294,15 @@ server.registerTool(
       ), pinned = !1;
       if (isConversationApiAvailable(globalDataDir))
         try {
-          await updateConversation(coordinatorConversationId, {
-            title: `[\u534F\u8C03\u8005] ${cfg.name}`,
-            pinned: !0,
-            tags: ["project-hub", "coordinator", projectKey]
-          }), pinned = !0;
+          await updateConversation(
+            coordinatorConversationId,
+            {
+              title: `[\u534F\u8C03\u8005] ${cfg.name}`,
+              pinned: !0,
+              tags: ["project-hub", "coordinator", projectKey]
+            },
+            globalDataDir
+          ), pinned = !0;
         } catch (e) {
           console.error("[project-hub] pin coordinator failed:", e.message);
         }
@@ -32446,7 +33322,7 @@ server.registerTool(
     description: "Update project metadata, linked local folders, model routing defaults, paused flag, cross-project read allowlist, or notification preferences.",
     inputSchema: {
       projectKey: external_exports.string().min(1),
-      patch: external_exports.record(external_exports.string(), external_exports.any())
+      patch: PROJECT_PATCH_SCHEMA
     }
   },
   async ({ projectKey, patch }) => {
@@ -32595,7 +33471,13 @@ server.registerTool(
   },
   async ({ projectKey, title, filePath, threadId, copyToLibrary = !1 }) => {
     try {
-      let proj = requireProject(projectKey), entry = registerArtifact(proj.defaultDir, { title, filePath, threadId, copyToLibrary });
+      let proj = requireProject(projectKey), entry = registerArtifact(proj.defaultDir, {
+        title,
+        filePath,
+        threadId,
+        copyToLibrary,
+        project: proj
+      });
       return okJson(`Registered artifact '${entry.title}' -> ${entry.path}`, { artifact: entry });
     } catch (e) {
       return errText(e.message);
@@ -32750,10 +33632,12 @@ server.registerTool(
     inputSchema: {
       projectKey: external_exports.string().min(1),
       threadIdOrConversationId: external_exports.string().min(1),
+      title: external_exports.string().min(1).max(200).optional(),
       status: external_exports.enum(THREAD_STATUSES).optional(),
       statusSummary: external_exports.string().optional(),
       waitingReason: external_exports.string().optional(),
       unread: external_exports.boolean().optional(),
+      pinned: external_exports.boolean().optional(),
       scopePaths: external_exports.array(external_exports.string().min(1).max(260)).max(12).optional(),
       force: external_exports.boolean().optional(),
       artifacts: external_exports.array(
@@ -32832,7 +33716,7 @@ server.registerTool(
       let transcript = readThreadTranscript(thread.conversationId, { limit }), liveRunState = null;
       if (thread.conversationId && isConversationApiAvailable(globalDataDir))
         try {
-          liveRunState = (await getConversation(thread.conversationId))?.state?.runState || null;
+          liveRunState = (await getConversation(thread.conversationId, globalDataDir))?.state?.runState || null;
         } catch {
         }
       return okJson(
@@ -32860,9 +33744,9 @@ server.registerTool(
   async ({ projectKey, targetConversationId, title, message, force = !1 }) => {
     try {
       let convId = targetConversationId || null, projName = projectKey || "direct";
-      if (!convId && projectKey) {
+      if (projectKey) {
         let proj = requireProject(projectKey);
-        convId = proj.coordinatorConversationId, projName = proj.name;
+        projName = proj.name, convId || (convId = proj.coordinatorConversationId);
       }
       if (!convId)
         return errText("No targetConversationId or bound coordinatorConversationId found.");
@@ -32901,18 +33785,22 @@ server.registerTool(
     }
   },
   async ({ title, body, level, flash, silent }) => {
-    let { id } = enqueueEvent(
-      {
-        type: "notify_user",
-        level,
-        title,
-        body,
-        flash: flash ?? (level === "waiting" || level === "error"),
-        silent: !!silent
-      },
-      globalDataDir
-    );
-    return okJson(`Queued desktop alert ${id}: ${title}`, { eventId: id });
+    try {
+      let { id } = enqueueEvent(
+        {
+          type: "notify_user",
+          level,
+          title,
+          body,
+          flash: flash ?? (level === "waiting" || level === "error"),
+          silent: !!silent
+        },
+        globalDataDir
+      );
+      return okJson(`Queued desktop alert ${id}: ${title}`, { eventId: id });
+    } catch (e) {
+      return errText(e.message);
+    }
   }
 );
 server.registerTool(
@@ -33006,25 +33894,33 @@ server.registerTool(
     }
   },
   async ({ action }) => {
-    if (action === "status") {
-      let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path13.join(globalDataDir, "overlay-state.json"), null);
-      return okJson("Taskbar tray status", { overlayPrefs: daemon.status?.overlayPrefs, state });
+    try {
+      if (action === "status") {
+        let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path13.join(globalDataDir, "overlay-state.json"), null);
+        return okJson("Taskbar tray status", { overlayPrefs: daemon.status?.overlayPrefs, state });
+      }
+      let { id } = enqueueEvent({ type: "overlay_control", action }, globalDataDir);
+      return okJson(`Queued overlay_control(${action}) event ${id}.`, { eventId: id, action });
+    } catch (e) {
+      return errText(e.message);
     }
-    let { id } = enqueueEvent({ type: "overlay_control", action }, globalDataDir);
-    return okJson(`Queued overlay_control(${action}) event ${id}.`, { eventId: id, action });
   }
 );
 server.registerTool(
   "app_snapshot",
   {
     title: "App Snapshot",
-    description: "Fetch live snapshot for Project Hub UI.",
-    inputSchema: { projectKey: external_exports.string().optional() },
+    description: "Fetch live snapshot for Project Hub UI (pass optional ifNoneMatch=snapshotRev for fast unchanged check).",
+    inputSchema: {
+      projectKey: external_exports.string().optional(),
+      ifNoneMatch: external_exports.string().optional()
+    },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey } = {}) => {
+  async ({ projectKey, ifNoneMatch } = {}) => {
     try {
-      return appOk(buildAppSnapshot(projectKey || null));
+      let snap = buildAppSnapshot(projectKey || null);
+      return ifNoneMatch && ifNoneMatch === snap.snapshotRev ? appOk({ unchanged: !0, snapshotRev: snap.snapshotRev }) : appOk(snap);
     } catch (e) {
       return errText(e.message);
     }
@@ -33127,7 +34023,7 @@ server.registerTool(
     description: "Update project settings from the UI.",
     inputSchema: {
       projectKey: external_exports.string().min(1),
-      patch: external_exports.record(external_exports.string(), external_exports.any())
+      patch: PROJECT_PATCH_SCHEMA
     },
     _meta: APP_ONLY_META
   },
@@ -33148,7 +34044,9 @@ server.registerTool(
       projectKey: external_exports.string().min(1),
       title: external_exports.string().min(1),
       prompt: external_exports.string().min(1),
-      model: external_exports.string().optional()
+      model: external_exports.string().optional(),
+      workDir: external_exports.string().optional(),
+      scopePaths: external_exports.array(external_exports.string().min(1).max(260)).max(12).optional()
     },
     _meta: APP_ONLY_META
   },
@@ -33165,12 +34063,14 @@ server.registerTool(
   "app_update_thread",
   {
     title: "App Update Thread",
-    description: "Update thread status / read flag / summary from the UI (guards against archiving RUN_STATE_RUNNING threads).",
+    description: "Update thread status / title / pinned / read flag / summary from the UI (guards against archiving RUN_STATE_RUNNING threads).",
     inputSchema: {
       projectKey: external_exports.string().min(1),
       threadId: external_exports.string().min(1),
+      title: external_exports.string().min(1).max(200).optional(),
       status: external_exports.enum(THREAD_STATUSES).optional(),
       unread: external_exports.boolean().optional(),
+      pinned: external_exports.boolean().optional(),
       statusSummary: external_exports.string().optional(),
       waitingReason: external_exports.string().optional(),
       force: external_exports.boolean().optional()
@@ -33253,7 +34153,14 @@ server.registerTool(
   },
   async ({ projectKey, filePath, label, isDir }) => {
     try {
-      let proj = requireProject(projectKey), res = togglePinnedFile(proj.defaultDir, { filePath, label, isDir });
+      let proj = requireProject(projectKey), normTarget = normalizePathWin(filePath);
+      if (!readPinnedFiles(proj.defaultDir).some(
+        (item) => item?.path && normalizePathWin(item.path) === normTarget
+      ) && !isPathAllowedInProject(proj, filePath) && !listLibraryArtifacts(proj.defaultDir).some(
+        (a) => a?.path && normalizePathWin(a.path) === normTarget
+      ))
+        return errText("Path is outside this project's authorized folders.");
+      let res = togglePinnedFile(proj.defaultDir, { filePath, label, isDir });
       return appOk({ ok: !0, ...res });
     } catch (e) {
       return errText(e.message);
@@ -33425,18 +34332,19 @@ server.registerTool(
   },
   async ({ projectKey, dashboardId, cardId, checkId, done, alsoWakeDaemon = !1 }) => {
     try {
-      let proj = requireProject(projectKey), res = toggleDashboardCheck(proj.defaultDir, { dashboardId, cardId, checkId, done });
-      return alsoWakeDaemon && proj.coordinatorConversationId && enqueueEvent(
+      let proj = requireProject(projectKey), res = toggleDashboardCheck(proj.defaultDir, { dashboardId, cardId, checkId, done }), notifiedDaemon = !1;
+      return alsoWakeDaemon && proj.coordinatorConversationId && (enqueueEvent(
         {
           type: "wake_coordinator",
           projectKey: proj.key,
           projectName: proj.name,
           coordinatorConversationId: proj.coordinatorConversationId,
           title: `\u603B\u89C8\u6253\u52FE \xB7 ${proj.name}`,
-          message: res.notifyText
+          message: res.notifyText,
+          force: !0
         },
         globalDataDir
-      ), appOk({ ok: !0, dashboard: res.dashboard, notifyText: res.notifyText });
+      ), notifiedDaemon = !0), appOk({ ok: !0, dashboard: res.dashboard, notifyText: res.notifyText, notifiedDaemon });
     } catch (e) {
       return errText(e.message);
     }
@@ -33466,7 +34374,8 @@ server.registerTool(
           projectName: proj.name,
           coordinatorConversationId: proj.coordinatorConversationId,
           title: title || `Project Hub \xB7 ${proj.name}`,
-          message
+          message,
+          force: !0
         },
         globalDataDir
       );
@@ -33555,22 +34464,26 @@ server.registerTool(
     _meta: APP_ONLY_META
   },
   async ({ action }) => {
-    if (action === "test_alert") {
-      let testBody = process.platform === "darwin" ? "macOS \u9876\u90E8\u83DC\u5355\u680F\u8109\u51B2\u5FBD\u6807\u3001\u7CFB\u7EDF\u6A2A\u5E45\u901A\u77E5\u4E0E Glass \u63D0\u793A\u97F3\u5747\u5DF2\u89E6\u53D1\uFF01" : process.platform === "win32" ? "\u4EFB\u52A1\u680F\u6258\u76D8\u8109\u51B2\u3001\u7A97\u53E3\u95EA\u70C1\u3001\u63D0\u793A\u97F3\u4E0E Windows \u901A\u77E5\u5747\u5DF2\u89E6\u53D1\uFF01" : "\u684C\u9762\u7CFB\u7EDF\u901A\u77E5\u4E0E\u72B6\u6001\u5237\u65B0\u5747\u5DF2\u89E6\u53D1\uFF01";
-      return enqueueEvent(
-        {
-          type: "notify_user",
-          level: "waiting",
-          title: "Project Hub \xB7 \u63D0\u9192\u6D4B\u8BD5",
-          body: testBody,
-          flash: !0,
-          forceFlash: !0,
-          isTest: !0
-        },
-        globalDataDir
-      ), appOk({ ok: !0 });
+    try {
+      if (action === "test_alert") {
+        let testBody = process.platform === "darwin" ? "macOS \u9876\u90E8\u83DC\u5355\u680F\u8109\u51B2\u5FBD\u6807\u3001\u7CFB\u7EDF\u6A2A\u5E45\u901A\u77E5\u4E0E Glass \u63D0\u793A\u97F3\u5747\u5DF2\u89E6\u53D1\uFF01" : process.platform === "win32" ? "\u4EFB\u52A1\u680F\u6258\u76D8\u8109\u51B2\u3001\u7A97\u53E3\u95EA\u70C1\u3001\u63D0\u793A\u97F3\u4E0E Windows \u901A\u77E5\u5747\u5DF2\u89E6\u53D1\uFF01" : "\u684C\u9762\u7CFB\u7EDF\u901A\u77E5\u4E0E\u72B6\u6001\u5237\u65B0\u5747\u5DF2\u89E6\u53D1\uFF01";
+        return enqueueEvent(
+          {
+            type: "notify_user",
+            level: "waiting",
+            title: "Project Hub \xB7 \u63D0\u9192\u6D4B\u8BD5",
+            body: testBody,
+            flash: !0,
+            forceFlash: !0,
+            isTest: !0
+          },
+          globalDataDir
+        ), appOk({ ok: !0 });
+      }
+      return enqueueEvent({ type: "overlay_control", action }, globalDataDir), appOk({ ok: !0 });
+    } catch (e) {
+      return errText(e.message);
     }
-    return enqueueEvent({ type: "overlay_control", action }, globalDataDir), appOk({ ok: !0 });
   }
 );
 server.registerTool(
@@ -33669,22 +34582,32 @@ server.registerTool(
     inputSchema: {
       projectKey: external_exports.string().min(1),
       threadId: external_exports.string().min(1),
-      limit: external_exports.number().int().min(10).max(200).optional()
+      limit: external_exports.number().int().min(5).max(200).optional(),
+      lastSignature: external_exports.string().optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey, threadId, limit = 80 }) => {
+  async ({ projectKey, threadId, limit = 80, lastSignature }) => {
     try {
       let proj = requireProject(projectKey), thread = getThreadById(proj.defaultDir, threadId);
       if (!thread) return errText(`Thread not found: ${threadId}`);
       let transcript = readThreadTranscript(thread.conversationId, { limit }), liveRunState = null;
       if (thread.conversationId && isConversationApiAvailable(globalDataDir))
         try {
-          liveRunState = (await getConversation(thread.conversationId))?.state?.runState || null;
+          liveRunState = (await getConversation(thread.conversationId, globalDataDir))?.state?.runState || null;
         } catch {
         }
       let currentThread = thread;
-      return thread.unread && (currentThread = updateThreadRecord(proj.defaultDir, thread.id, { unread: !1 }) || thread), appOk({
+      return thread.unread && (currentThread = updateThreadRecord(proj.defaultDir, thread.id, { unread: !1 }) || thread), lastSignature && transcript.signature && lastSignature === transcript.signature ? appOk({
+        unchanged: !0,
+        thread: currentThread,
+        liveRunState,
+        transcript: {
+          exists: transcript.exists,
+          conversationId: transcript.conversationId,
+          signature: transcript.signature
+        }
+      }) : appOk({
         thread: currentThread,
         liveRunState,
         transcript
@@ -33777,7 +34700,7 @@ server.registerTool(
     inputSchema: {
       projectKey: external_exports.string().min(1),
       filename: external_exports.string().min(1).max(240),
-      base64Data: external_exports.string().min(1)
+      base64Data: external_exports.string().min(1).max(115e5)
     },
     _meta: APP_ONLY_META
   },
@@ -33824,16 +34747,17 @@ server.registerTool(
   "app_set_ui_prefs",
   {
     title: "App Save UI Preferences",
-    description: "Persist UI preferences such as collapsible left sidebar state across panel reopens.",
+    description: "Persist UI preferences such as collapsible left sidebar and right inspector state across panel reopens.",
     inputSchema: {
-      railCollapsed: external_exports.boolean().optional()
+      railCollapsed: external_exports.boolean().optional(),
+      inspectorCollapsed: external_exports.boolean().optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ railCollapsed } = {}) => {
+  async ({ railCollapsed, inspectorCollapsed } = {}) => {
     try {
       let patch = {};
-      railCollapsed !== void 0 && (patch.railCollapsed = !!railCollapsed);
+      railCollapsed !== void 0 && (patch.railCollapsed = !!railCollapsed), inspectorCollapsed !== void 0 && (patch.inspectorCollapsed = !!inspectorCollapsed);
       let uiPrefs = saveUiPrefs(patch);
       return appOk({ ok: !0, uiPrefs });
     } catch (e) {
@@ -33858,7 +34782,7 @@ server.registerTool(
       let daemon = readDaemonStatus(globalDataDir), result;
       return daemon.alive ? result = (await callDaemonEvent(
         { type: "updater_action", action, force, autoInstallUpdates },
-        action === "install" ? 65e3 : 18e3,
+        action === "install" ? 12e4 : 25e3,
         globalDataDir
       )).result || {} : result = await handleUpdaterAction(
         { action, force, autoInstallUpdates },
@@ -33874,4 +34798,4 @@ server.registerTool(
 );
 var transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[project-hub] MCP server v1.4.3 ready (globalDataDir=${globalDataDir})`);
+console.error(`[project-hub] MCP server v${SERVER_VERSION} ready (globalDataDir=${globalDataDir})`);

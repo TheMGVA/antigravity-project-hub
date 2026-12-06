@@ -77,13 +77,16 @@ public static class ProjectHubFolderPicker {
         using (var owner = new Form()) {
             owner.TopMost = true;
             owner.ShowInTaskbar = false;
+            owner.Opacity = 0;
             owner.StartPosition = FormStartPosition.Manual;
-            owner.Location = new System.Drawing.Point(-32000, -32000);
+            owner.Location = new System.Drawing.Point(0, 0);
             owner.Size = new System.Drawing.Size(1, 1);
             owner.Show();
             owner.Activate();
 
             IFileDialog dlg = null;
+            IShellItem initItem = null;
+            IShellItem resultItem = null;
             try {
                 dlg = (IFileDialog)new FileOpenDialogCom();
                 uint opts;
@@ -92,23 +95,27 @@ public static class ProjectHubFolderPicker {
                 if (!string.IsNullOrEmpty(title)) {
                     dlg.SetTitle(title);
                 }
-                if (!string.IsNullOrEmpty(initialDir) && System.IO.Directory.Exists(initialDir)) {
-                    Guid shellItemGuid = typeof(IShellItem).GUID;
-                    IShellItem item;
-                    if (SHCreateItemFromParsingName(initialDir, IntPtr.Zero, ref shellItemGuid, out item) == 0 && item != null) {
-                        dlg.SetFolder(item);
+                if (!string.IsNullOrEmpty(initialDir)) {
+                    string normDir = initialDir;
+                    try { normDir = System.IO.Path.GetFullPath(initialDir); } catch {}
+                    if (System.IO.Directory.Exists(normDir)) {
+                        Guid shellItemGuid = typeof(IShellItem).GUID;
+                        if (SHCreateItemFromParsingName(normDir, IntPtr.Zero, ref shellItemGuid, out initItem) == 0 && initItem != null) {
+                            dlg.SetFolder(initItem);
+                        }
                     }
                 }
                 int hr = dlg.Show(owner.Handle);
                 if (hr == ERROR_CANCELLED) return "";
                 if (hr != 0) Marshal.ThrowExceptionForHR(hr);
-                IShellItem result;
-                dlg.GetResult(out result);
-                if (result == null) return "";
+                dlg.GetResult(out resultItem);
+                if (resultItem == null) return "";
                 string path;
-                result.GetDisplayName(SIGDN_FILESYSPATH, out path);
+                resultItem.GetDisplayName(SIGDN_FILESYSPATH, out path);
                 return path ?? "";
             } finally {
+                if (resultItem != null) Marshal.ReleaseComObject(resultItem);
+                if (initItem != null) Marshal.ReleaseComObject(initItem);
                 if (dlg != null) Marshal.ReleaseComObject(dlg);
                 owner.Close();
             }
@@ -124,24 +131,41 @@ if ($CheckCompileOnly) {
   exit 0
 }
 
+$normInitialDir = ""
+if ($InitialDir) {
+  try { $normInitialDir = [System.IO.Path]::GetFullPath($InitialDir) } catch { $normInitialDir = $InitialDir }
+}
+
 try {
-  $picked = [ProjectHubFolderPicker]::PickFolder($Title, $InitialDir)
+  $picked = [ProjectHubFolderPicker]::PickFolder($Title, $normInitialDir)
   if ($picked) {
     Write-Output $picked
   }
 } catch {
   # Fallback to classic WinForms FolderBrowserDialog if COM dialog unavailable
   $fbd = New-Object System.Windows.Forms.FolderBrowserDialog
-  $fbd.Description = $Title
-  $fbd.ShowNewFolderButton = $true
-  if ($InitialDir -and (Test-Path -LiteralPath $InitialDir)) {
-    $fbd.SelectedPath = $InitialDir
-  }
   $owner = New-Object System.Windows.Forms.Form
-  $owner.TopMost = $true
-  $res = $fbd.ShowDialog($owner)
-  $owner.Dispose()
-  if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $fbd.SelectedPath) {
-    Write-Output $fbd.SelectedPath
+  try {
+    $fbd.Description = $Title
+    $fbd.ShowNewFolderButton = $true
+    if ($normInitialDir -and (Test-Path -LiteralPath $normInitialDir -PathType Container)) {
+      $fbd.SelectedPath = $normInitialDir
+    }
+    $owner.TopMost = $true
+    $owner.ShowInTaskbar = false
+    $owner.Opacity = 0
+    $owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+    $owner.Location = New-Object System.Drawing.Point(0, 0)
+    $owner.Size = New-Object System.Drawing.Size(1, 1)
+    $owner.Show()
+    $owner.Activate()
+    $res = $fbd.ShowDialog($owner)
+    if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $fbd.SelectedPath) {
+      Write-Output $fbd.SelectedPath
+    }
+  } finally {
+    try { $owner.Close() } catch {}
+    $owner.Dispose()
+    $fbd.Dispose()
   }
 }

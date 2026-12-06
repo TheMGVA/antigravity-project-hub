@@ -4,7 +4,15 @@
 
 **零外部依赖、开箱即用**：内置预编译的单文件 MCP App（`dist/app.html`）与单文件 MCP Server（`dist/server.mjs`），Hook 与守护进程完全基于 Antigravity 自带的 Node.js 运行时（`node:sqlite` 等内置模块），**安装后无需 `npm install`**，支持 **Windows / macOS / Linux**（Windows 提供原生任务栏托盘徽标、任务栏闪烁与 Toast 弹窗；macOS 提供零依赖原生顶部菜单栏动态状态图标与系统通知）。
 
-[界面预览](#界面预览) · [核心特性](#核心特性) · [安装步骤](#安装步骤零依赖安装即用) · [**📖 详细使用教程**](docs/GUIDE.md) · [English Overview](#english-overview)
+[界面预览](#界面预览) · [v1.5.0 亮点](#v150-重大更新) · [核心特性](#核心特性) · [安装步骤](#安装步骤零依赖安装即用) · [**📖 详细使用教程**](docs/GUIDE.md) · [English Overview](#english-overview)
+
+---
+
+## v1.5.0 重大更新
+
+- **60fps 零抖动渲染架构**：持久化壳层骨架 + 零依赖 Keyed DOM Morpher（滚动位置、中文 IME 输入与未保存草稿 100% 保留），配合 `snapshotRev` / `ifNoneMatch` 增量轮询与 `lastSignature` 局部刷新，彻底告别周期性全量重绘闪烁。
+- **Claude Desktop 级双主题视觉与工作台布局**：完整明/暗色宿主 Token 校准、宽屏三栏布局（可折叠 300px 右侧知识检查器 `inspectorCollapsed`）、2 列「全部项目」目录视图、纸质淡出项目指令卡片、讨论串悬停快捷操作（行内重命名 / 置顶排序 / 解决）与 4 色堆叠用量分析页。
+- **40+ 项底层 / Hook / 守护进程 / 跨平台加固**：`hub-daemon` 异步非阻塞并行事件管线、`usage.mjs` SQLite 批量查询缓存、`registry.mjs` 跨进程文件锁 + BOM 安全解析、`overlay.ps1` / `toast.ps1` / `menubar.jxa` 原生体验修复、以及基于 `.NET ZipArchive` 的 100% POSIX `/` 路径跨平台 Release 打包。
 
 ---
 
@@ -170,7 +178,7 @@ npm run test:smoke
 
 ## English Overview
 
-**Project Hub** brings a Claude-style **Coordinator Project Workspace** natively to **Google Antigravity** (63 MCP tools) — featuring a persistent Project Coordinator, parallel persistent worker threads with an **in-panel conversation viewer (`📎` attachments/paste/drop, `@` file/memory/thread mentions, `/` prompt commands & skills, instant `← Back` navigation), custom project icons/emojis & collapsible sidebar with smooth UI motion, Claude-style project & per-thread token usage breakdown with optional `usage-monitor` cost pricing**, automatic serialized coordinator wakeup, **one-click existing project upgrade** (`hub_upgrade_project` / `🔄 Sync Legacy Threads`), dual-tier memory (`MEMORY.md` + `memory/topics/*.md`) with `PreInvocation` line-diff hot-sync, multi-folder context & artifacts, local 5-field cron routines, live interactive overview dashboards, cross-platform native desktop status icons (**Windows taskbar tray badge/flash/toast + zero-dependency macOS native `NSStatusBar` menu bar badge**), and a **zero-rate-limit GitHub hot-updater with automatic MCP server reload**.
+**Project Hub** brings a Claude-style **Coordinator Project Workspace** natively to **Google Antigravity** (67 MCP tools) — featuring a persistent Project Coordinator, parallel persistent worker threads with an **in-panel conversation viewer (`📎` attachments/paste/drop, `@` file/memory/thread mentions, `/` prompt commands & skills, instant `← Back` navigation), 60fps zero-jank keyed DOM morphing with Light/Dark native host theme calibration, collapsible 300px Right Knowledge Inspector, 2-column Projects Directory, inline thread rename/pin, Claude-style 4-color stacked token usage & optional `usage-monitor` cost breakdown**, automatic serialized coordinator wakeup, **one-click existing project upgrade** (`hub_upgrade_project` / `🔄 Sync Legacy Threads`), dual-tier memory (`MEMORY.md` + `memory/topics/*.md`) with `PreInvocation` line-diff hot-sync, multi-folder context & artifacts, local 5-field cron routines, live interactive overview dashboards, cross-platform native desktop status icons (**Windows taskbar tray badge/flash/toast + zero-dependency macOS native `NSStatusBar` menu bar badge**), and a **zero-rate-limit GitHub hot-updater with automatic MCP server reload & POSIX-safe cross-platform release archives**.
 
 ### Zero-Dependency Install
 No `npm install` needed — both `dist/app.html` and `dist/server.mjs` are pre-bundled and hooks/sidecars use Antigravity's built-in Node.js runtime (`node:sqlite`, etc.):

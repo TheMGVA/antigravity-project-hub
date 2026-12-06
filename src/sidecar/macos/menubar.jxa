@@ -3,6 +3,7 @@
 
 ObjC.import("Cocoa");
 ObjC.import("Foundation");
+ObjC.import("signal");
 ObjC.import("stdlib");
 
 function run(argv) {
@@ -15,6 +16,59 @@ function run(argv) {
 
   var statePath = dataDir + "/overlay-state.json";
   var prefsPath = dataDir + "/overlay-prefs.json";
+  var pidPath = dataDir + "/menubar.pid";
+  var myPid = Number($.NSProcessInfo.processInfo.processIdentifier);
+
+  function isPidAlive(pid) {
+    if (!pid || pid <= 1) return false;
+    try {
+      // POSIX kill(pid, 0): returns 0 if process exists (no NSTask fork/exec overhead)
+      return $.kill(pid, 0) === 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Enforce singleton menubar process via PID lockfile
+  try {
+    var existingPidStr = $.NSString.stringWithContentsOfFileEncodingError(pidPath, $.NSUTF8StringEncoding, null);
+    if (existingPidStr && !existingPidStr.isNil()) {
+      var existingPid = parseInt(ObjC.unwrap(existingPidStr).trim(), 10);
+      if (existingPid && existingPid !== myPid && isPidAlive(existingPid)) {
+        return;
+      }
+    }
+    var pidNs = $.NSString.stringWithString(String(myPid) + "\n");
+    pidNs.writeToFileAtomicallyEncodingError(pidPath, true, $.NSUTF8StringEncoding, null);
+  } catch (e) {}
+
+  function cleanupPidFile() {
+    try {
+      var cur = $.NSString.stringWithContentsOfFileEncodingError(pidPath, $.NSUTF8StringEncoding, null);
+      if (cur && !cur.isNil() && parseInt(ObjC.unwrap(cur).trim(), 10) === myPid) {
+        $.NSFileManager.defaultManager.removeItemAtPathError(pidPath, null);
+      }
+    } catch (e) {}
+  }
+
+  // Track script mtime for hot-reload exit (matching Windows overlay.ps1)
+  var scriptPath = "";
+  var scriptInitMtime = 0;
+  try {
+    var procArgs = $.NSProcessInfo.processInfo.arguments;
+    for (var ai = 0; ai < procArgs.count; ai++) {
+      var argStr = ObjC.unwrap(procArgs.objectAtIndex(ai));
+      if (argStr && /\.jxa$/i.test(argStr)) {
+        scriptPath = argStr;
+        var attrs = $.NSFileManager.defaultManager.attributesOfItemAtPathError(scriptPath, null);
+        if (attrs && !attrs.isNil()) {
+          var modDate = attrs.objectForKey($.NSFileModificationDate);
+          if (modDate && !modDate.isNil()) scriptInitMtime = Number(modDate.timeIntervalSince1970);
+        }
+        break;
+      }
+    }
+  } catch (e) {}
 
   var app = $.NSApplication.sharedApplication;
   // Menu bar accessory only — never clutters the Dock
@@ -27,6 +81,9 @@ function run(argv) {
   var lastMenuSig = "";
   var lastIconKey = "";
   var pulsePhase = false;
+  var attrTitleCache = {};
+  var attrTitleCacheCount = 0;
+  var emptyAttrTitle = $.NSMutableAttributedString.alloc.init;
 
   function readJsonFile(filePath) {
     try {
@@ -48,18 +105,7 @@ function run(argv) {
 
   function isParentAlive() {
     if (!parentPid || parentPid <= 1) return true;
-    try {
-      var task = $.NSTask.alloc.init;
-      task.launchPath = "/bin/kill";
-      task.arguments = ["-0", String(parentPid)];
-      task.standardOutput = $.NSPipe.pipe;
-      task.standardError = $.NSPipe.pipe;
-      task.launch;
-      task.waitUntilExit;
-      return task.terminationStatus === 0;
-    } catch (e) {
-      return true;
-    }
+    return isPidAlive(parentPid);
   }
 
   // Native macOS HIG monochrome template icon:
@@ -176,7 +222,7 @@ function run(argv) {
       var allApps = ws.runningApplications;
       for (var i = 0; i < allApps.count; i++) {
         var ra = allApps.objectAtIndex(i);
-        var nm = ra.localizedName ? ObjC.unwrap(ra.localizedName) : "";
+        var nm = ra.localizedName && !ra.localizedName.isNil() ? ObjC.unwrap(ra.localizedName) : "";
         if (/antigravity/i.test(nm)) {
           ra.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
           return;
@@ -262,12 +308,28 @@ function run(argv) {
         implementation: function () {
           tickCount += 1;
           if (tickCount % 5 === 0 && !isParentAlive()) {
+            cleanupPidFile();
             app.terminate(null);
             return;
           }
 
+          if (scriptPath && scriptInitMtime > 0 && tickCount % 5 === 0) {
+            try {
+              var curAttrs = $.NSFileManager.defaultManager.attributesOfItemAtPathError(scriptPath, null);
+              if (curAttrs && !curAttrs.isNil()) {
+                var curDate = curAttrs.objectForKey($.NSFileModificationDate);
+                if (curDate && !curDate.isNil() && Number(curDate.timeIntervalSince1970) !== scriptInitMtime) {
+                  cleanupPidFile();
+                  app.terminate(null);
+                  return;
+                }
+              }
+            } catch (e) {}
+          }
+
           var prefs = readJsonFile(prefsPath) || { visible: true, muted: false };
           if (prefs.visible === false) {
+            cleanupPidFile();
             app.terminate(null);
             return;
           }
@@ -310,10 +372,18 @@ function run(argv) {
             lastIconKey = iconKey;
             button.image = baseTemplateIcon;
             if (dotRgb || labelText) {
-              button.attributedTitle = makeStatusAttributedTitle(dotRgb, labelText);
+              if (!attrTitleCache[iconKey]) {
+                if (attrTitleCacheCount >= 24) {
+                  attrTitleCache = {};
+                  attrTitleCacheCount = 0;
+                }
+                attrTitleCache[iconKey] = makeStatusAttributedTitle(dotRgb, labelText);
+                attrTitleCacheCount += 1;
+              }
+              button.attributedTitle = attrTitleCache[iconKey];
               button.imagePosition = $.NSImageLeft;
             } else {
-              button.attributedTitle = $.NSMutableAttributedString.alloc.init;
+              button.attributedTitle = emptyAttrTitle;
               button.imagePosition = $.NSImageOnly;
             }
           }
@@ -342,6 +412,7 @@ function run(argv) {
           var prefs = readJsonFile(prefsPath) || { visible: true, muted: false };
           prefs.visible = false;
           writeJsonFile(prefsPath, prefs);
+          cleanupPidFile();
           app.terminate(null);
         }
       }

@@ -3,13 +3,36 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "./paths.mjs";
+import { isPathWithin, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "./paths.mjs";
+
+const UPDATING_STALE_MS = 3 * 60 * 1000;
+
+function psQuote(value) {
+  return `'${String(value ?? "").replace(/'/g, "''")}'`;
+}
+
+function sleepSync(ms) {
+  const arr = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(arr, 0, 0, ms);
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Supports both src/core/updater.mjs (../../) and bundled dist/server.mjs (../)
-const DEFAULT_PLUGIN_ROOT = fs.existsSync(path.join(__dirname, "app.html"))
-  ? path.resolve(__dirname, "..")
-  : path.resolve(__dirname, "..", "..");
+// Safely identify plugin root by verifying plugin.json has name === "project-hub" (never fall back to parent plugins dir!)
+function detectDefaultPluginRoot() {
+  const candidates = [path.resolve(__dirname, ".."), path.resolve(__dirname, "..", "..")];
+  for (const cand of candidates) {
+    try {
+      const mf = path.join(cand, "plugin.json");
+      if (!fs.existsSync(mf)) continue;
+      const parsed = JSON.parse(fs.readFileSync(mf, "utf8").replace(/^\uFEFF/, ""));
+      if (parsed?.name === "project-hub") return cand;
+    } catch {}
+  }
+  return fs.existsSync(path.join(__dirname, "app.html"))
+    ? path.resolve(__dirname, "..")
+    : path.resolve(__dirname, "..", "..");
+}
+const DEFAULT_PLUGIN_ROOT = detectDefaultPluginRoot();
 
 const DEFAULT_GITHUB_REPO = "TheMGVA/antigravity-project-hub";
 const AUTO_CHECK_TTL_MS = 15 * 60 * 1000;
@@ -106,16 +129,20 @@ export function readPersistedUpdateStatus(globalDataDir, rootDir = DEFAULT_PLUGI
     parseSemverTuple(latestVersion) && compareSemver(latestVersion, currentVersion) > 0
   );
   const repo = getTargetRepo();
+  const persistedUpdating =
+    Boolean(saved?.updating) &&
+    Number(saved?.updatingStartedAtMs || 0) > 0 &&
+    Date.now() - Number(saved.updatingStartedAtMs) < UPDATING_STALE_MS;
   return {
     currentVersion,
     latestVersion,
     hasUpdate,
-    updating: Boolean(activeUpdatePromise || saved?.updating),
-    checkedAtMs: saved?.checkedAtMs || updateMemo.checkedAtMs || 0,
-    releaseUrl: saved?.releaseUrl || updateMemo.releaseUrl || `https://github.com/${repo}/releases/latest`,
-    releaseNotes: saved?.releaseNotes || updateMemo.releaseNotes || "",
-    lastUpdateResult: saved?.lastUpdateResult || lastUpdateResult,
-    error: saved?.error || updateMemo.error || null,
+    updating: Boolean(activeUpdatePromise || persistedUpdating),
+    checkedAtMs: saved ? saved.checkedAtMs || 0 : updateMemo.checkedAtMs || 0,
+    releaseUrl: (saved ? saved.releaseUrl : updateMemo.releaseUrl) || `https://github.com/${repo}/releases/latest`,
+    releaseNotes: saved ? saved.releaseNotes || "" : updateMemo.releaseNotes || "",
+    lastUpdateResult: saved ? saved.lastUpdateResult ?? lastUpdateResult : lastUpdateResult,
+    error: saved ? saved.error ?? null : updateMemo.error || null,
     autoInstallUpdates: prefs.autoInstallUpdates
   };
 }
@@ -153,19 +180,26 @@ async function fetchJsonWithTimeout(url, headers = {}, timeoutMs = HTTP_TIMEOUT_
       cache: "no-store",
       signal: ctrl.signal
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const httpErr = new Error(`HTTP ${res.status}`);
+      httpErr.httpStatus = res.status;
+      throw httpErr;
+    }
     return await res.json();
   } catch (fetchErr) {
+    // Do NOT spawn OS proxy fallback if server already replied with an HTTP status (e.g. 403 rate-limit / 404)
+    if (fetchErr?.httpStatus) throw fetchErr;
     // Fallback honoring OS system proxy & native root CA store (critical behind Windows/macOS local proxies!)
     if (process.platform === "win32") {
       const ps = [
         "$ErrorActionPreference = 'Stop'",
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
         "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
         "$wc = New-Object System.Net.WebClient",
         "$wc.Encoding = [System.Text.Encoding]::UTF8",
         "$wc.Headers.Add('User-Agent', 'antigravity-project-hub-updater')",
-        ...(headers.Accept ? [`$wc.Headers.Add('Accept', ${JSON.stringify(headers.Accept)})`] : []),
-        `$wc.DownloadString(${JSON.stringify(url)})`
+        ...(headers.Accept ? [`$wc.Headers.Add('Accept', ${psQuote(headers.Accept)})`] : []),
+        `$wc.DownloadString(${psQuote(url)})`
       ].join("; ");
       const { stdout } = await execFileAsync(
         "powershell.exe",
@@ -211,7 +245,7 @@ async function fetchBufferWithTimeout(url, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
           "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
           "$wc = New-Object System.Net.WebClient",
           "$wc.Headers.Add('User-Agent', 'antigravity-project-hub-updater')",
-          `$wc.DownloadFile(${JSON.stringify(url)}, ${JSON.stringify(tmpFile)})`
+          `$wc.DownloadFile(${psQuote(url)}, ${psQuote(tmpFile)})`
         ].join("; ");
         await execFileAsync(
           "powershell.exe",
@@ -331,7 +365,7 @@ export async function fetchLatestReleaseTagByRedirect(repo = getTargetRepo(), ti
       const ps = [
         "$ErrorActionPreference = 'Stop'",
         "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
-        `$req = [System.Net.HttpWebRequest]::Create(${JSON.stringify(latestUrl)})`,
+        `$req = [System.Net.HttpWebRequest]::Create(${psQuote(latestUrl)})`,
         "$req.Method = 'HEAD'",
         "$req.AllowAutoRedirect = $false",
         "$req.UserAgent = 'antigravity-project-hub-updater'",
@@ -497,8 +531,8 @@ export async function checkPluginUpdate({ force = false, globalDataDir, rootDir 
     if (cmp > 0) {
       bestVersion = clean;
       bestSource = source;
-      if (url) releaseUrl = url;
-      if (dlUrl) downloadUrl = dlUrl;
+      releaseUrl = url || defaultReleasePage;
+      downloadUrl = dlUrl || "";
       releaseNotes = notes || "";
     } else if (cmp === 0) {
       // Enrich equal-version result with releaseNotes or explicit API asset URL if available
@@ -604,9 +638,9 @@ async function extractZipCrossPlatform(zipPath, extractDir) {
   fs.mkdirSync(extractDir, { recursive: true });
   if (process.platform === "win32") {
     const psScript = [
-      '$ErrorActionPreference = "Stop"',
+      "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.IO.Compression.FileSystem",
-      `[System.IO.Compression.ZipFile]::ExtractToDirectory(${JSON.stringify(zipPath)}, ${JSON.stringify(extractDir)})`
+      `[System.IO.Compression.ZipFile]::ExtractToDirectory(${psQuote(zipPath)}, ${psQuote(extractDir)})`
     ].join("; ");
     try {
       await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", psScript]);
@@ -616,7 +650,7 @@ async function extractZipCrossPlatform(zipPath, extractDir) {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        `Expand-Archive -LiteralPath ${JSON.stringify(zipPath)} -DestinationPath ${JSON.stringify(extractDir)} -Force`
+        `Expand-Archive -LiteralPath ${psQuote(zipPath)} -DestinationPath ${psQuote(extractDir)} -Force`
       ]);
       return;
     }
@@ -629,7 +663,28 @@ async function extractZipCrossPlatform(zipPath, extractDir) {
   }
 }
 
+function assertSafeExtractedTree(rootDir) {
+  const realRoot = fs.realpathSync(rootDir);
+  const walk = (cur) => {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, entry.name);
+      const lstat = fs.lstatSync(full);
+      if (lstat.isSymbolicLink()) {
+        throw new Error(`更新包包含不受支持的符号链接: ${entry.name}`);
+      }
+      if (!isPathWithin(full, realRoot)) {
+        throw new Error(`更新包路径越界: ${entry.name}`);
+      }
+      if (lstat.isDirectory()) {
+        walk(full);
+      }
+    }
+  };
+  walk(realRoot);
+}
+
 async function validateExtractedCandidate(candidateRoot) {
+  assertSafeExtractedTree(candidateRoot);
   const manifestPath = path.join(candidateRoot, "plugin.json");
   if (!fs.existsSync(manifestPath)) throw new Error("更新包缺少 plugin.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
@@ -685,7 +740,28 @@ function copyFileAtomic(srcFile, dstFile) {
   fs.mkdirSync(path.dirname(dstFile), { recursive: true });
   const tmpFile = `${dstFile}.tmp.${process.pid}.${Date.now()}`;
   fs.copyFileSync(srcFile, tmpFile);
-  fs.renameSync(tmpFile, dstFile);
+  let lastErr = null;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      fs.renameSync(tmpFile, dstFile);
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (e && (e.code === "EPERM" || e.code === "EBUSY" || e.code === "EACCES")) {
+        sleepSync(20 * (attempt + 1));
+        continue;
+      }
+      break;
+    }
+  }
+  try {
+    fs.copyFileSync(srcFile, dstFile);
+    try { fs.unlinkSync(tmpFile); } catch {}
+    return;
+  } catch (e2) {
+    try { fs.unlinkSync(tmpFile); } catch {}
+    throw lastErr || e2;
+  }
 }
 
 const ATOMIC_CRITICAL_FILES = new Set([
@@ -706,6 +782,7 @@ function copyPluginTree(srcRoot, dstRoot) {
       const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
       const srcPath = path.join(curSrc, entry.name);
       const dstPath = path.join(curDst, entry.name);
+      if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
         walkCopy(srcPath, dstPath, rel);
       } else if (ATOMIC_CRITICAL_FILES.has(rel)) {
@@ -726,9 +803,9 @@ function stampSidecarRev(targetRoot) {
   try {
     const scPath = path.join(targetRoot, "sidecars", "hub-daemon", "sidecar.json");
     if (!fs.existsSync(scPath)) return;
-    const parsed = JSON.parse(fs.readFileSync(scPath, "utf8"));
+    const parsed = JSON.parse(fs.readFileSync(scPath, "utf8").replace(/^\uFEFF/, ""));
     parsed.env = { ...(parsed.env || {}), PROJECT_HUB_DAEMON_REV: String(Date.now()) };
-    fs.writeFileSync(scPath, JSON.stringify(parsed, null, 2) + "\n", "utf8");
+    writeJsonAtomic(scPath, parsed);
   } catch {}
 }
 
@@ -806,7 +883,10 @@ export async function performPluginUpdate({
     const repo = getTargetRepo();
     const isLiveRoot = path.resolve(targetRoot) === path.resolve(DEFAULT_PLUGIN_ROOT);
 
-    persistUpdateStatus({ ...getUpdateSnapshot(globalDataDir, targetRoot), updating: true }, globalDataDir);
+    persistUpdateStatus(
+      { ...getUpdateSnapshot(globalDataDir, targetRoot), updating: true, updatingStartedAtMs: Date.now() },
+      globalDataDir
+    );
 
     try {
       // Channel 1: clean git clone fast-forward
@@ -815,7 +895,7 @@ export async function performPluginUpdate({
         if (gitRes) {
           if (!gitRes.updated) {
             const snap = getUpdateSnapshot(globalDataDir, targetRoot);
-            persistUpdateStatus(snap, globalDataDir);
+            persistUpdateStatus({ ...snap, updating: false }, globalDataDir);
             return {
               ok: true,
               updated: false,
@@ -851,7 +931,7 @@ export async function performPluginUpdate({
             channel: "git",
             restarting: true,
             mcpReloadScheduled: canRefreshMcp,
-            mcpServerRefreshed: canRefreshMcp,
+            mcpServerRefreshed: false,
             previousVersion,
             currentVersion: gitRes.version,
             message: canRefreshMcp
@@ -911,6 +991,15 @@ export async function performPluginUpdate({
           };
         }
 
+        // Guard: refuse mutating/pruning a non-empty directory that is not project-hub
+        const existingManifestPath = path.join(targetRoot, "plugin.json");
+        if (fs.existsSync(existingManifestPath)) {
+          const existingManifest = JSON.parse(fs.readFileSync(existingManifestPath, "utf8").replace(/^\uFEFF/, ""));
+          if (existingManifest?.name && existingManifest.name !== "project-hub") {
+            throw new Error(`目标安装目录不是 project-hub（检测到 ${existingManifest.name}），已中止更新`);
+          }
+        }
+
         // Full backup before mutating installed plugin directory
         fs.mkdirSync(backupDir, { recursive: true });
         if (fs.existsSync(targetRoot)) {
@@ -920,7 +1009,9 @@ export async function performPluginUpdate({
         }
 
         const oldRelFiles = fs.existsSync(targetRoot) ? collectRelativeFiles(targetRoot) : [];
-        const newRelSet = new Set(collectRelativeFiles(candidateRoot));
+        const oldRelSet = new Set(oldRelFiles);
+        const newRelFiles = collectRelativeFiles(candidateRoot);
+        const newRelSet = new Set(newRelFiles);
 
         try {
           copyPluginTree(candidateRoot, targetRoot);
@@ -932,6 +1023,12 @@ export async function performPluginUpdate({
         } catch (applyErr) {
           try {
             copyPluginTree(backupDir, targetRoot);
+            // Also delete any brand-new files added by the failed candidate that didn't exist in backup
+            for (const newRel of newRelFiles) {
+              if (!oldRelSet.has(newRel)) {
+                try { fs.rmSync(path.join(targetRoot, ...newRel.split("/")), { force: true }); } catch {}
+              }
+            }
           } catch {}
           throw new Error(`写入更新文件失败，已自动回滚: ${applyErr.message}`);
         }
@@ -971,7 +1068,7 @@ export async function performPluginUpdate({
           channel: "zip",
           restarting: isLiveRoot,
           mcpReloadScheduled: canRefreshMcp,
-          mcpServerRefreshed: canRefreshMcp,
+          mcpServerRefreshed: false,
           previousVersion,
           currentVersion: installedNow,
           message: canRefreshMcp

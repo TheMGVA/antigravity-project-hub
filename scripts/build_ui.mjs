@@ -18,15 +18,16 @@ export async function buildUiBundle() {
   });
   const js = built.outputFiles[0].text;
 
-  // Escape </script> safely inside inline script block
-  const safeJs = js.replace(/<\/script>/gi, "<\\/script>");
+  // Escape </style, </script, and <!-- safely inside inline style/script blocks
+  const safeCss = css.replace(/<\/style/gi, "<\\/style");
+  const safeJs = js.replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "<\\!--");
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Project Hub</title>
-<style>${css}</style>
+<style>${safeCss}</style>
 </head>
 <body>
 <div id="app"></div>
@@ -39,7 +40,16 @@ export async function buildUiBundle() {
   const distDir = path.join(repoRoot, "dist");
   fs.mkdirSync(distDir, { recursive: true });
   const outPath = path.join(distDir, "app.html");
-  fs.writeFileSync(outPath, html, "utf8");
+  const tmpPath = `${outPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    fs.writeFileSync(tmpPath, html, "utf8");
+    fs.renameSync(tmpPath, outPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
   const kb = (Buffer.byteLength(html, "utf8") / 1024).toFixed(1);
   console.log(`[build_ui] Built self-contained MCP App HTML -> ${outPath} (${kb} KB)`);
   return outPath;

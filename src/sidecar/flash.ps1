@@ -36,10 +36,12 @@ public static class WinFlashHelper {
 }
 "@
 
-$procs = Get-Process | Where-Object {
-  $_.MainWindowHandle -ne [IntPtr]::Zero -and (
-    $_.ProcessName -match 'antigravity' -or $_.MainWindowTitle -match 'Antigravity'
-  )
+if ($Count -lt 1) { $Count = 1 } elseif ($Count -gt 30) { $Count = 30 }
+
+$allProcs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
+$procs = @($allProcs | Where-Object { $_.ProcessName -match '^antigravity$' })
+if ($procs.Count -eq 0) {
+  $procs = @($allProcs | Where-Object { $_.ProcessName -match 'antigravity' -or $_.MainWindowTitle -match 'Antigravity' })
 }
 foreach ($p in $procs) {
   [WinFlashHelper]::Flash($p.MainWindowHandle, [uint32]$Count) | Out-Null

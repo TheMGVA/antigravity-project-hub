@@ -1,8 +1,11 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import {
   ensureDir,
   getProjectHubPaths,
+  isPathWithin,
   normalizePathWin,
   nowIso,
   readJsonSafe,
@@ -10,16 +13,40 @@ import {
 } from "./paths.mjs";
 import { listThreads, updateThreadRecord } from "./db.mjs";
 
+const BRAIN_ARTIFACTS_ROOT = path.join(os.homedir(), ".gemini", "antigravity", "brain");
+
+function resolveRealpathOrNearest(p) {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    // Target does not exist yet -> resolve nearest existing ancestor to catch symlinked parent dirs
+    const tail = [];
+    let cur = abs;
+    while (true) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs;
+      tail.unshift(path.basename(cur));
+      cur = parent;
+      try {
+        return path.join(fs.realpathSync(cur), ...tail);
+      } catch {}
+    }
+  }
+}
+
 export function isPathAllowedInProject(project, targetPath) {
   if (!project || !targetPath) return false;
-  const norm = normalizePathWin(targetPath);
   const allowedRoots = [
     project.defaultDir,
-    ...(project.linkedDirs || []).map((d) => d.path)
+    ...(project.linkedDirs || []).map((d) => (typeof d === "string" ? d : d?.path))
   ].filter(Boolean);
+
+  const realTarget = resolveRealpathOrNearest(targetPath);
   for (const root of allowedRoots) {
-    const r = normalizePathWin(root);
-    if (norm === r || norm.startsWith(r + "/")) return true;
+    if (!isPathWithin(targetPath, root)) continue;
+    const realRoot = resolveRealpathOrNearest(root);
+    if (isPathWithin(realTarget, realRoot)) return true;
   }
   return false;
 }
@@ -72,24 +99,30 @@ function readArtifactsIndex(defaultDir) {
   return Array.isArray(raw) ? raw : [];
 }
 
-export function listLibraryArtifacts(defaultDir) {
+export function listLibraryArtifacts(defaultDir, { threads = null } = {}) {
   const paths = getProjectHubPaths(defaultDir);
-  ensureDir(paths.artifactsDir);
   const byPath = new Map();
 
   // 1. Files directly inside .project-hub/library/artifacts/
-  for (const entry of fs.readdirSync(paths.artifactsDir, { withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const full = path.join(paths.artifactsDir, entry.name);
-    const st = fs.statSync(full);
-    byPath.set(normalizePathWin(full), {
-      title: entry.name.replace(/\.[^.]+$/, ""),
-      filename: entry.name,
-      path: full,
-      bytes: st.size,
-      updatedAt: st.mtime.toISOString(),
-      source: "library"
-    });
+  if (fs.existsSync(paths.artifactsDir)) {
+    for (const entry of fs.readdirSync(paths.artifactsDir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const full = path.join(paths.artifactsDir, entry.name);
+      let st;
+      try {
+        st = fs.statSync(full);
+      } catch {
+        continue;
+      }
+      byPath.set(normalizePathWin(full), {
+        title: entry.name.replace(/\.[^.]+$/, ""),
+        filename: entry.name,
+        path: full,
+        bytes: st.size,
+        updatedAt: st.mtime.toISOString(),
+        source: "library"
+      });
+    }
   }
 
   // 2. Standalone registered artifact pointers (.project-hub/library/artifacts-index.json)
@@ -97,9 +130,17 @@ export function listLibraryArtifacts(defaultDir) {
     if (!art?.path) continue;
     const resolved = path.isAbsolute(art.path) ? art.path : path.join(defaultDir, art.path);
     const norm = normalizePathWin(resolved);
-    if (byPath.has(norm)) continue;
-    const exists = fs.existsSync(resolved);
-    const st = exists ? fs.statSync(resolved) : null;
+    if (byPath.has(norm)) {
+      // Preserve custom registered title on library-copied files instead of bare filename
+      const existing = byPath.get(norm);
+      if (art.title) existing.title = art.title;
+      continue;
+    }
+    let st = null;
+    try {
+      if (fs.existsSync(resolved)) st = fs.statSync(resolved);
+    } catch {}
+    const exists = Boolean(st);
     byPath.set(norm, {
       title: art.title || path.basename(resolved),
       filename: path.basename(resolved),
@@ -111,42 +152,83 @@ export function listLibraryArtifacts(defaultDir) {
     });
   }
 
-  // 3. Artifacts attached to threads
-  for (const th of listThreads(defaultDir, { includeResolved: true })) {
+  // 3. Artifacts attached to threads (reuse caller's pre-fetched threads when provided)
+  const threadList = Array.isArray(threads) ? threads : listThreads(defaultDir, { includeResolved: true });
+  for (const th of threadList) {
     for (const art of th.artifacts || []) {
       if (!art?.path) continue;
       const resolved = path.isAbsolute(art.path) ? art.path : path.join(defaultDir, art.path);
       const norm = normalizePathWin(resolved);
-      const exists = fs.existsSync(resolved);
-      const st = exists ? fs.statSync(resolved) : null;
-      if (!byPath.has(norm)) {
-        byPath.set(norm, {
-          title: art.title || path.basename(resolved),
-          filename: path.basename(resolved),
-          path: resolved,
-          bytes: st ? st.size : 0,
-          missing: !exists,
-          updatedAt: st ? st.mtime.toISOString() : th.updatedAt,
-          threadId: th.id,
-          threadTitle: th.title,
-          source: "thread"
-        });
+      if (byPath.has(norm)) {
+        const existing = byPath.get(norm);
+        if (art.title && existing.source === "library") existing.title = art.title;
+        if (!existing.threadId) {
+          existing.threadId = th.id;
+          existing.threadTitle = th.title;
+        }
+        continue;
       }
+      let st = null;
+      try {
+        if (fs.existsSync(resolved)) st = fs.statSync(resolved);
+      } catch {}
+      const exists = Boolean(st);
+      byPath.set(norm, {
+        title: art.title || path.basename(resolved),
+        filename: path.basename(resolved),
+        path: resolved,
+        bytes: st ? st.size : 0,
+        missing: !exists,
+        updatedAt: st ? st.mtime.toISOString() : th.updatedAt,
+        threadId: th.id,
+        threadTitle: th.title,
+        source: "thread"
+      });
     }
   }
 
-  return [...byPath.values()].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  return [...byPath.values()].sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
 }
 
-export function registerArtifact(defaultDir, { title, filePath, threadId = null, copyToLibrary = false }) {
+export function registerArtifact(
+  defaultDir,
+  { title, filePath, threadId = null, copyToLibrary = false, project = null }
+) {
+  if (!filePath || !String(filePath).trim()) {
+    throw new Error("filePath is required");
+  }
   const paths = getProjectHubPaths(defaultDir);
   ensureDir(paths.artifactsDir);
   const srcPath = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(defaultDir, filePath);
-  let finalPath = srcPath;
+  const effectiveProject = project || { defaultDir, linkedDirs: [] };
+  const allowedToCopy =
+    isPathAllowedInProject(effectiveProject, srcPath) ||
+    (fs.existsSync(BRAIN_ARTIFACTS_ROOT) &&
+      isPathWithin(resolveRealpathOrNearest(srcPath), resolveRealpathOrNearest(BRAIN_ARTIFACTS_ROOT)));
 
-  if (copyToLibrary && fs.existsSync(srcPath) && fs.statSync(srcPath).isFile()) {
-    const dest = path.join(paths.artifactsDir, path.basename(srcPath));
+  let finalPath = srcPath;
+  if (copyToLibrary) {
+    if (!allowedToCopy) {
+      throw new Error("Artifact source path is outside this project's authorized folders.");
+    }
+    if (!fs.existsSync(srcPath) || !fs.statSync(srcPath).isFile()) {
+      throw new Error(`Artifact source file not found: ${srcPath}`);
+    }
+    const safeBase =
+      path.basename(srcPath).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").trim() ||
+      "artifact.dat";
+    const ext = path.extname(safeBase);
+    const stem = ext ? safeBase.slice(0, -ext.length) : safeBase;
+    let dest = path.join(paths.artifactsDir, safeBase);
     if (normalizePathWin(dest) !== normalizePathWin(srcPath)) {
+      let suffix = 2;
+      while (fs.existsSync(dest)) {
+        dest = path.join(paths.artifactsDir, `${stem}-${suffix}${ext}`);
+        suffix++;
+      }
+      if (!isPathWithin(dest, paths.artifactsDir)) {
+        throw new Error("Invalid artifact destination path.");
+      }
       fs.copyFileSync(srcPath, dest);
     }
     finalPath = dest;
@@ -189,7 +271,7 @@ export function browseProjectFolder(project, dirPath) {
     throw new Error(`Directory not found: ${target}`);
   }
 
-  const entries = fs
+  const allEntries = fs
     .readdirSync(target, { withFileTypes: true })
     .filter((d) => !d.name.startsWith("~$") && d.name !== "node_modules" && d.name !== ".git")
     .map((d) => {
@@ -198,22 +280,24 @@ export function browseProjectFolder(project, dirPath) {
       try {
         st = fs.statSync(full);
       } catch {}
+      const isDir = st ? st.isDirectory() : d.isDirectory();
       return {
         name: d.name,
         path: full,
-        isDir: d.isDirectory(),
+        isDir,
         size: st ? st.size : 0,
         updatedAt: st ? st.mtime.toISOString() : null,
-        ext: d.isDirectory() ? "" : path.extname(d.name).toLowerCase()
+        ext: isDir ? "" : path.extname(d.name).toLowerCase()
       };
     })
     .sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
       return (b.updatedAt || "").localeCompare(a.updatedAt || "");
-    })
-    .slice(0, 200);
+    });
+  const totalCount = allEntries.length;
+  const entries = allEntries.slice(0, 200);
 
-  return { dir: target, entries };
+  return { dir: target, entries, totalCount, truncated: totalCount > entries.length };
 }
 
 export function readProjectTextPreview(project, filePath, maxBytes = 48000) {
@@ -221,28 +305,40 @@ export function readProjectTextPreview(project, filePath, maxBytes = 48000) {
   if (!isPathAllowedInProject(project, target)) {
     throw new Error("File is outside this project's authorized folders.");
   }
-  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+  const safeMax = Math.max(1024, Math.min(256_000, Number(maxBytes) || 48000));
+  const ext = path.extname(target).toLowerCase();
+
+  let fd;
+  try {
+    fd = fs.openSync(target, "r");
+  } catch {
     throw new Error(`File not found: ${target}`);
   }
-  const st = fs.statSync(target);
-  const ext = path.extname(target).toLowerCase();
-  if (BINARY_EXTS.has(ext)) {
-    return {
-      path: target,
-      name: path.basename(target),
-      bytes: st.size,
-      binary: true,
-      truncated: false,
-      content: `[二进制文件 ${ext}，${st.size} 字节，无法作为纯文本预览或直接文本挂载]`
-    };
-  }
-  const fd = fs.openSync(target, "r");
   try {
-    const len = Math.min(st.size, maxBytes);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      throw new Error(`File not found: ${target}`);
+    }
+    if (BINARY_EXTS.has(ext)) {
+      return {
+        path: target,
+        name: path.basename(target),
+        bytes: st.size,
+        binary: true,
+        truncated: false,
+        content: `[二进制文件 ${ext}，${st.size} 字节，无法作为纯文本预览或直接文本挂载]`
+      };
+    }
+    const len = Math.min(st.size, safeMax);
     const buf = Buffer.alloc(len);
-    fs.readSync(fd, buf, 0, len, 0);
-    // Check first 4KB for NUL bytes indicating binary content
-    const sample = buf.subarray(0, Math.min(len, 4096));
+    let totalRead = 0;
+    while (totalRead < len) {
+      const n = fs.readSync(fd, buf, totalRead, len - totalRead, totalRead);
+      if (n <= 0) break;
+      totalRead += n;
+    }
+    const actual = buf.subarray(0, totalRead);
+    const sample = actual.subarray(0, Math.min(totalRead, 4096));
     if (sample.includes(0)) {
       return {
         path: target,
@@ -253,13 +349,17 @@ export function readProjectTextPreview(project, filePath, maxBytes = 48000) {
         content: `[检测到二进制内容，${st.size} 字节，无法作为纯文本预览或挂载]`
       };
     }
+    const truncated = st.size > totalRead;
+    // Use StringDecoder.write() when truncated so a split multi-byte UTF-8 character at the boundary isn't turned into \uFFFD
+    const decoder = new StringDecoder("utf8");
+    const content = truncated ? decoder.write(actual) : actual.toString("utf8");
     return {
       path: target,
       name: path.basename(target),
       bytes: st.size,
       binary: false,
-      truncated: st.size > maxBytes,
-      content: buf.toString("utf8")
+      truncated,
+      content
     };
   } finally {
     fs.closeSync(fd);

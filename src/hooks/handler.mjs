@@ -12,6 +12,7 @@ import {
   updateThreadRecord
 } from "../core/db.mjs";
 import {
+  getMemoryIndexStatus,
   getMemoryStatus,
   readInstructions
 } from "../core/memory.mjs";
@@ -68,29 +69,34 @@ function didSelfJustWriteMemory(convId, explicitTranscriptPath = "") {
       if (!fs.existsSync(p)) continue;
       const st = fs.statSync(p);
       if (st.size === 0) continue;
-      const readLen = Math.min(st.size, 12288);
+      const readLen = Math.min(st.size, 65536);
       const buf = Buffer.alloc(readLen);
       fd = fs.openSync(p, "r");
       fs.readSync(fd, buf, 0, readLen, st.size - readLen);
       const lines = buf.toString("utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
-      // Inspect tail lines back to the most recent PLANNER_RESPONSE
-      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 8); i--) {
+      // Scan backward through the current turn (until USER_INPUT) to catch hub_memory_write on MEMORY.md (not topic files)
+      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) {
         let obj;
         try {
           obj = JSON.parse(lines[i]);
         } catch {
           continue;
         }
-        if (obj.type === "PLANNER_RESPONSE") {
-          if (Array.isArray(obj.tool_calls)) {
-            return obj.tool_calls.some((tc) => /hub_memory_write|app_save_memory/i.test(String(tc?.name || "")));
-          }
-          return false;
+        if (obj.type === "USER_INPUT") break;
+        if (obj.type === "PLANNER_RESPONSE" && Array.isArray(obj.tool_calls)) {
+          const wroteIndex = obj.tool_calls.some((tc) => {
+            if (!/hub_memory_write|app_save_memory/i.test(String(tc?.name || ""))) return false;
+            const argsObj =
+              typeof tc.args === "string"
+                ? (() => { try { return JSON.parse(tc.args); } catch { return {}; } })()
+                : tc.args || tc.arguments || {};
+            return argsObj?.target !== "topic";
+          });
+          if (wroteIndex) return true;
         }
       }
-      return false;
     } catch {
-      return false;
+      continue;
     } finally {
       if (fd >= 0) {
         try { fs.closeSync(fd); } catch {}
@@ -100,21 +106,82 @@ function didSelfJustWriteMemory(convId, explicitTranscriptPath = "") {
   return false;
 }
 
-function countTranscriptCheckpoints(convId, explicitTranscriptPath = "") {
+function isInternalSystemMessage(raw) {
+  if (!raw || typeof raw !== "string") return true;
+  const blockMatch = raw.match(/<SYSTEM_MESSAGE>\s*(\[Message\][\s\S]*?)\s*<\/SYSTEM_MESSAGE>/i);
+  let inner = blockMatch ? blockMatch[1].trim() : "";
+  if (!inner) {
+    const lastOpen = raw.lastIndexOf("<SYSTEM_MESSAGE>");
+    const lastClose = raw.lastIndexOf("</SYSTEM_MESSAGE>");
+    inner = (
+      lastOpen >= 0 && lastClose > lastOpen
+        ? raw.slice(lastOpen + "<SYSTEM_MESSAGE>".length, lastClose)
+        : raw
+    ).trim();
+  }
+  if (!inner) return true;
+  if (/sender=[^\s]+\/task-\d+/i.test(inner)) return true;
+  if (
+    /\[Project Hub (?:自动上下文注入|记忆热同步|共享记忆增量同步|协调者协议热升级|上下文压缩后协议保鲜提醒|记忆同步提醒)/.test(
+      inner
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function countTranscriptCheckpointsIncremental(convId, explicitTranscriptPath = "", prevOffset = 0, prevCount = 0) {
   const candidates = [];
   if (explicitTranscriptPath) candidates.push(explicitTranscriptPath);
   if (convId && /^[a-zA-Z0-9_-]{6,128}$/.test(convId)) {
     candidates.push(path.join(DEFAULT_BRAIN_ROOT, convId, ".system_generated", "logs", "transcript.jsonl"));
   }
   for (const p of candidates) {
+    let fd = -1;
     try {
       if (!fs.existsSync(p)) continue;
-      const raw = fs.readFileSync(p, "utf8");
-      const matches = raw.match(/"type"\s*:\s*"CHECKPOINT"/g);
-      return matches ? matches.length : 0;
-    } catch {}
+      const st = fs.statSync(p);
+      let startOffset = Number(prevOffset) || 0;
+      let count = Number(prevCount) || 0;
+      if (st.size < startOffset) {
+        startOffset = 0;
+        count = 0;
+      }
+      if (st.size === startOffset) {
+        return { count, offset: startOffset };
+      }
+      const deltaLen = st.size - startOffset;
+      const buf = Buffer.alloc(deltaLen);
+      fd = fs.openSync(p, "r");
+      let totalRead = 0;
+      while (totalRead < deltaLen) {
+        const n = fs.readSync(fd, buf, totalRead, deltaLen - totalRead, startOffset + totalRead);
+        if (n <= 0) break;
+        totalRead += n;
+      }
+      const chunk = buf.subarray(0, totalRead).toString("utf8");
+      // Only advance offset past the last complete newline so partial lines aren't missed
+      const lastNl = chunk.lastIndexOf("\n");
+      const complete = lastNl >= 0 ? chunk.slice(0, lastNl) : chunk;
+      const consumedBytes = lastNl >= 0 ? Buffer.byteLength(chunk.slice(0, lastNl + 1), "utf8") : totalRead;
+      for (const line of complete.split(/\r?\n/)) {
+        if (!line.includes('"CHECKPOINT"')) continue;
+        try {
+          const obj = JSON.parse(line);
+          if (obj?.type === "CHECKPOINT") count += 1;
+        } catch {}
+      }
+      return { count, offset: startOffset + consumedBytes };
+    } catch {
+      continue;
+    } finally {
+      if (fd >= 0) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
   }
-  return 0;
+  return { count: Number(prevCount) || 0, offset: Number(prevOffset) || 0 };
 }
 
 function countUnsyncedResolvedThreads(defaultDir, memoryUpdatedAt) {
@@ -177,19 +244,48 @@ function resolveProjectContext(payload) {
   return null;
 }
 
-function parseTranscriptFinalReply(transcriptPath) {
-  if (!transcriptPath || !fs.existsSync(transcriptPath)) {
+function loadFullStepContent(compactPath, stepIndex) {
+  if (typeof stepIndex !== "number") return null;
+  const fullPath = path.join(path.dirname(compactPath), "transcript_full.jsonl");
+  if (!fs.existsSync(fullPath)) return null;
+  try {
+    const raw = fs.readFileSync(fullPath, "utf8");
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line || !line.includes(`"step_index":${stepIndex}`) && !line.includes(`"step_index": ${stepIndex}`)) {
+        continue;
+      }
+      try {
+        const obj = JSON.parse(line);
+        if (obj && obj.step_index === stepIndex && typeof obj.content === "string") {
+          return obj.content;
+        }
+      } catch {}
+    }
+  } catch {}
+  return null;
+}
+
+function parseTranscriptFinalReply(transcriptPath, convId = "") {
+  let effectivePath = transcriptPath;
+  if ((!effectivePath || !fs.existsSync(effectivePath)) && convId && /^[a-zA-Z0-9_-]{6,128}$/.test(convId)) {
+    const fallback = path.join(DEFAULT_BRAIN_ROOT, convId, ".system_generated", "logs", "transcript.jsonl");
+    if (fs.existsSync(fallback)) effectivePath = fallback;
+  }
+  if (!effectivePath || !fs.existsSync(effectivePath)) {
     return { text: "", model: null, tokenUsage: {}, lastAskQuestion: "", userTurnCount: 0 };
   }
   try {
-    const raw = fs.readFileSync(transcriptPath, "utf8");
-    const lines = raw.trim().split("\n");
+    const raw = fs.readFileSync(effectivePath, "utf8");
+    const lines = raw.trim().split(/\r?\n/);
     let lastText = "";
+    let lastTextStepIndex = null;
+    let lastTextTruncated = false;
     let lastModel = null;
     let totalIn = 0;
     let totalCache = 0;
     let totalOut = 0;
     let lastAskQuestion = "";
+    let lastAskCallId = "";
     let userTurnCount = 0;
 
     for (const line of lines) {
@@ -202,41 +298,85 @@ function parseTranscriptFinalReply(transcriptPath) {
       }
       if (
         obj.type === "USER_INPUT" ||
-        (obj.type === "SYSTEM_MESSAGE" && /<SYSTEM_MESSAGE>/.test(String(obj.content || "")))
+        (obj.type === "SYSTEM_MESSAGE" &&
+          /<SYSTEM_MESSAGE>/.test(String(obj.content || "")) &&
+          !isInternalSystemMessage(obj.content))
       ) {
-        // User or agentapi send-message started a new turn; clear any prior turn's ask_question flag
+        // User or external agentapi send-message started a new turn; clear prior turn's ask_question & reply state
         lastAskQuestion = "";
+        lastAskCallId = "";
+        lastText = "";
+        lastTextStepIndex = null;
+        lastTextTruncated = false;
         userTurnCount += 1;
-      } else if (obj.type === "GENERIC" && lastAskQuestion) {
-        // If ask_question succeeded (not ERROR / cancelled), user already answered it
-        const contentStr = typeof obj.content === "string" ? obj.content : JSON.stringify(obj.content || "");
-        if (obj.status !== "ERROR" && !/cancel|error|denied/i.test(contentStr)) {
-          lastAskQuestion = "";
+      } else if ((obj.type === "GENERIC" || obj.type === "TOOL_RESULT") && lastAskQuestion) {
+        const resCallId = String(obj.tool_call_id || obj.call_id || obj.id || "").trim();
+        const tName = String(obj.tool_name || obj.name || "").toLowerCase();
+        const matchesAsk =
+          !lastAskCallId ||
+          resCallId === lastAskCallId ||
+          tName === "ask_question" ||
+          tName === "ask_user_question";
+        if (matchesAsk) {
+          const contentStr = typeof obj.content === "string" ? obj.content : JSON.stringify(obj.content || obj.output || "");
+          const isToolError =
+            obj.status === "ERROR" ||
+            obj.is_error === true ||
+            /^(?:Error:|Cancelled|Canceled|User denied)/i.test(contentStr.trim());
+          if (!isToolError) {
+            lastAskQuestion = "";
+            lastAskCallId = "";
+          }
         }
+      } else if (obj.type === "CHECKPOINT") {
+        if (typeof obj.input_tokens === "number") totalIn += obj.input_tokens;
+        if (typeof obj.cache_read_tokens === "number") totalCache += obj.cache_read_tokens;
+        if (typeof obj.output_tokens === "number") totalOut += obj.output_tokens;
       } else if (obj.type === "PLANNER_RESPONSE") {
         if (typeof obj.input_tokens === "number") totalIn += obj.input_tokens;
         if (typeof obj.cache_read_tokens === "number") totalCache += obj.cache_read_tokens;
         if (typeof obj.output_tokens === "number") totalOut += obj.output_tokens;
         if (obj.model) lastModel = obj.model;
+        let sawAskInStep = false;
         if (Array.isArray(obj.tool_calls)) {
           for (const tc of obj.tool_calls) {
             if (tc && /ask_question|ask_user_question/i.test(tc.name || "")) {
+              sawAskInStep = true;
               const argsObj =
                 typeof tc.args === "string"
                   ? (() => { try { return JSON.parse(tc.args); } catch { return {}; } })()
                   : tc.args || tc.arguments || {};
+              const rawQs =
+                typeof argsObj?.questions === "string"
+                  ? (() => { try { return JSON.parse(argsObj.questions); } catch { return []; } })()
+                  : argsObj?.questions;
               const qText =
-                argsObj?.questions?.[0]?.question ||
+                (Array.isArray(rawQs) ? rawQs[0]?.question : null) ||
                 argsObj?.question ||
                 argsObj?.prompt ||
                 "讨论串发起提问，等待您选择或确认";
               lastAskQuestion = String(qText).trim();
+              lastAskCallId = String(tc.id || tc.call_id || tc.tool_call_id || "").trim();
             }
           }
         }
+        if (!sawAskInStep && lastAskQuestion) {
+          lastAskQuestion = "";
+          lastAskCallId = "";
+        }
         if (typeof obj.content === "string" && obj.content.trim()) {
           lastText = obj.content.trim();
+          lastTextStepIndex = typeof obj.step_index === "number" ? obj.step_index : null;
+          lastTextTruncated =
+            Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes("content");
         }
+      }
+    }
+
+    if (lastTextTruncated && lastTextStepIndex !== null) {
+      const fullContent = loadFullStepContent(effectivePath, lastTextStepIndex);
+      if (fullContent && fullContent.trim()) {
+        lastText = fullContent.trim();
       }
     }
 
@@ -257,21 +397,35 @@ function parseTranscriptFinalReply(transcriptPath) {
 }
 
 function extractSummaryAndWaiting(replyText) {
-  const summaryMatch = replyText.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
-  const waitingMatch = replyText.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
+  const src = String(replyText || "");
+  const sumLines = [...src.matchAll(/^\s*\[HUB_SUMMARY:\s*(.+?)\]\s*$/gim)];
+  const summaryMatch =
+    sumLines.length > 0 ? sumLines[sumLines.length - 1] : src.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
+  const waitLines = [...src.matchAll(/^\s*\[HUB_WAITING:\s*(.+?)\]\s*$/gim)];
+  const waitingMatch =
+    waitLines.length > 0 ? waitLines[waitLines.length - 1] : src.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
+
   const memoryNotes = [];
-  const memRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi;
+  const memLineRe = /^\s*\[HUB_MEMORY:\s*(.+?)\]\s*$/gim;
   let mm;
-  while ((mm = memRe.exec(replyText || "")) !== null && memoryNotes.length < 5) {
+  while ((mm = memLineRe.exec(src)) !== null && memoryNotes.length < 5) {
     const clean = mm[1].trim().slice(0, 220);
     if (clean && !memoryNotes.includes(clean)) memoryNotes.push(clean);
+  }
+  if (memoryNotes.length === 0) {
+    const memRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi;
+    while ((mm = memRe.exec(src)) !== null && memoryNotes.length < 5) {
+      const clean = mm[1].trim().slice(0, 220);
+      if (clean && !memoryNotes.includes(clean)) memoryNotes.push(clean);
+    }
   }
 
   let summary = summaryMatch ? summaryMatch[1].trim() : "";
   const waitingReason = waitingMatch ? waitingMatch[1].trim() : "";
 
-  if (!summary && replyText) {
-    const firstLine = replyText
+  if (!summary && src) {
+    const firstLine = src
+      .replace(/^\s*\[HUB_(?:SUMMARY|WAITING|MEMORY):\s*.+?\]\s*$/gim, "")
       .replace(/\[HUB_(?:SUMMARY|WAITING|MEMORY):[^\]]*\]/gi, "")
       .split(/\r?\n/)
       .map((l) => l.replace(/^#+\s*/, "").replace(/^[-*]\s*/, "").replace(/[*`]/g, "").trim())
@@ -343,19 +497,31 @@ function recordLastActiveSession(payload) {
   } catch {}
 }
 
+function isSubagentPayload(payload) {
+  return Boolean(payload?.parentConversationId || payload?.isSubagent);
+}
+
 function handleSessionStart(payload) {
-  recordLastActiveSession(payload);
+  if (!payload?.conversationId || isSubagentPayload(payload)) return {};
   const ctx = resolveProjectContext(payload);
+  // Never let background worker threads overwrite last-active-session.json (prevents Coordinator hijacking)
+  if (!ctx || ctx.role !== "thread") {
+    recordLastActiveSession(payload);
+  }
   if (!ctx) return {};
 
   const { project, role, threadId } = ctx;
   const instr = readInstructions(project.defaultDir);
   const mem = getMemoryStatus(project.defaultDir);
-  const activeThreads = listThreads(project.defaultDir, { includeResolved: false });
+  const activeThreads = role === "coordinator" ? listThreads(project.defaultDir, { includeResolved: false }) : [];
 
-  // Cache MEMORY.md mtime + content snapshot for token-saving Diff hot-sync
+  // Cache MEMORY.md mtime + size + content snapshot for token-saving Diff hot-sync
   const indexMtime = mem.index.updatedAt || "";
-  const initCheckpoints = role === "coordinator" ? countTranscriptCheckpoints(payload.conversationId, payload.transcriptPath) : 0;
+  const indexSig = `${mem.index.mtimeMs || 0}:${mem.index.bytes || 0}`;
+  const cpState =
+    role === "coordinator"
+      ? countTranscriptCheckpointsIncremental(payload.conversationId, payload.transcriptPath, 0, 0)
+      : { count: 0, offset: 0 };
   writeJsonAtomic(getSessionStatePath(payload.conversationId), {
     projectKey: project.key,
     role,
@@ -363,11 +529,13 @@ function handleSessionStart(payload) {
     contextInjected: true,
     threadProtocolInjected: role === "thread",
     memoryUpdatedAt: indexMtime,
+    memorySig: indexSig,
     memoryContent: mem.index.content,
     ...(role === "coordinator"
       ? {
           coordinatorProtocolVersion: COORDINATOR_PROTOCOL_VERSION,
-          seenCheckpointCount: initCheckpoints,
+          seenCheckpointCount: cpState.count,
+          checkpointOffset: cpState.offset,
           lastMemoryNudgeCount: 0
         }
       : {})
@@ -385,17 +553,21 @@ function handleSessionStart(payload) {
 }
 
 function handlePreInvocation(payload) {
-  recordLastActiveSession(payload);
   const convId = payload.conversationId || "";
-  if (!convId) return {};
+  if (!convId || isSubagentPayload(payload)) return {};
 
   const ctx = resolveProjectContext(payload);
+  if (!ctx || ctx.role !== "thread") {
+    recordLastActiveSession(payload);
+  }
   if (!ctx || ctx.project?.missing) return {};
 
   const statePath = getSessionStatePath(convId);
   let sess = readJsonSafe(statePath, null);
-  const mem = getMemoryStatus(ctx.project.defaultDir);
-  const currentUpdatedAt = mem.index.updatedAt || "";
+  // Fast path: only read MEMORY.md index (skip reading all memory/topics/*.md unless full context injection is needed!)
+  const memIdx = getMemoryIndexStatus(ctx.project.defaultDir);
+  const currentUpdatedAt = memIdx.updatedAt || "";
+  const currentMemSig = `${memIdx.mtimeMs || 0}:${memIdx.bytes || 0}`;
   const injectMsgs = [];
   let stateDirty = false;
 
@@ -408,7 +580,8 @@ function handlePreInvocation(payload) {
       contextInjected: false,
       threadProtocolInjected: false,
       memoryUpdatedAt: currentUpdatedAt,
-      memoryContent: mem.index.content
+      memorySig: currentMemSig,
+      memoryContent: memIdx.content
     };
     stateDirty = true;
   }
@@ -419,12 +592,13 @@ function handlePreInvocation(payload) {
   if (ctx.role === "thread") {
     if (!sess.contextInjected) {
       const instr = readInstructions(ctx.project.defaultDir);
+      const fullMem = getMemoryStatus(ctx.project.defaultDir);
       sess.role = "thread";
       sess.threadId = ctx.threadId;
       sess.contextInjected = true;
       sess.threadProtocolInjected = true;
       stateDirty = true;
-      injectMsgs.push(buildProjectContextMessage(ctx.project, "thread", instr, mem));
+      injectMsgs.push(buildProjectContextMessage(ctx.project, "thread", instr, fullMem));
     } else if (!sess.threadProtocolInjected) {
       sess.role = "thread";
       sess.threadId = ctx.threadId;
@@ -435,25 +609,44 @@ function handlePreInvocation(payload) {
   }
 
   // One-shot zero-migration hot-upgrade for existing Coordinator conversations after plugin upgrade
+  // (also supplies full instructions/MEMORY/topics context if SessionStart never ran for this Coordinator!)
   let injectedFullProtocol = false;
   if (ctx.role === "coordinator" && sess.coordinatorProtocolVersion !== COORDINATOR_PROTOCOL_VERSION) {
+    const hadContext = Boolean(sess.contextInjected);
     sess.role = "coordinator";
     sess.contextInjected = true;
     sess.coordinatorProtocolVersion = COORDINATOR_PROTOCOL_VERSION;
-    sess.seenCheckpointCount = countTranscriptCheckpoints(convId, payload.transcriptPath);
+    const cpState = countTranscriptCheckpointsIncremental(convId, payload.transcriptPath, 0, 0);
+    sess.seenCheckpointCount = cpState.count;
+    sess.checkpointOffset = cpState.offset;
     stateDirty = true;
     injectedFullProtocol = true;
-    injectMsgs.push(
-      `[Project Hub 协调者协议热升级 · ${COORDINATOR_PROTOCOL_VERSION}] 本插件已升级，从本轮起请按以下最新协调者行为规范执行（覆盖此前较宽松的旧协议，仅本次一次性同步）：\n\n${COORDINATOR_PROTOCOL_TEXT}`
-    );
+    if (!hadContext) {
+      const instr = readInstructions(ctx.project.defaultDir);
+      const fullMem = getMemoryStatus(ctx.project.defaultDir);
+      const activeThreads = listThreads(ctx.project.defaultDir, { includeResolved: false });
+      injectMsgs.push(
+        `[Project Hub 协调者协议热升级 · ${COORDINATOR_PROTOCOL_VERSION}] 本会话已同步最新项目上下文与协调者行为规范（仅本次一次性同步）：\n\n` +
+          buildProjectContextMessage(ctx.project, "coordinator", instr, fullMem, activeThreads)
+      );
+    } else {
+      injectMsgs.push(
+        `[Project Hub 协调者协议热升级 · ${COORDINATOR_PROTOCOL_VERSION}] 本插件已升级，从本轮起请按以下最新协调者行为规范执行（覆盖此前较宽松的旧协议，仅本次一次性同步）：\n\n${COORDINATOR_PROTOCOL_TEXT}`
+      );
+    }
   }
 
-  // P2: Post-CHECKPOINT protocol freshness reminder for long-running Coordinators
+  // P2: Post-CHECKPOINT protocol freshness reminder for long-running Coordinators (incremental byte-offset scan!)
   if (ctx.role === "coordinator" && !injectedFullProtocol) {
-    const cpCount = countTranscriptCheckpoints(convId, payload.transcriptPath);
     const prevCp = typeof sess.seenCheckpointCount === "number" ? sess.seenCheckpointCount : 0;
-    if (cpCount > prevCp) {
-      sess.seenCheckpointCount = cpCount;
+    const prevOff = typeof sess.checkpointOffset === "number" ? sess.checkpointOffset : 0;
+    const cpState = countTranscriptCheckpointsIncremental(convId, payload.transcriptPath, prevOff, prevCp);
+    if (cpState.offset !== prevOff) {
+      sess.checkpointOffset = cpState.offset;
+      stateDirty = true;
+    }
+    if (cpState.count > prevCp) {
+      sess.seenCheckpointCount = cpState.count;
       stateDirty = true;
       injectMsgs.push(COORDINATOR_PROTOCOL_COMPACT_REMINDER);
     }
@@ -475,10 +668,14 @@ function handlePreInvocation(payload) {
   }
 
   // MEMORY.md changed mid-conversation -> compute token-saving diff (skip self-echo if THIS conversation just called hub_memory_write!)
-  if (currentUpdatedAt && currentUpdatedAt !== sess.memoryUpdatedAt) {
-    const delta = computeMemoryDelta(sess.memoryContent ?? "", mem.index.content);
+  const memChanged =
+    (currentUpdatedAt && currentUpdatedAt !== sess.memoryUpdatedAt) ||
+    (sess.memorySig && currentMemSig !== sess.memorySig);
+  if (memChanged) {
+    const delta = computeMemoryDelta(sess.memoryContent ?? "", memIdx.content);
     sess.memoryUpdatedAt = currentUpdatedAt;
-    sess.memoryContent = mem.index.content;
+    sess.memorySig = currentMemSig;
+    sess.memoryContent = memIdx.content;
     stateDirty = true;
 
     const selfWrote = didSelfJustWriteMemory(convId, payload.transcriptPath);
@@ -486,7 +683,7 @@ function handlePreInvocation(payload) {
       const msg =
         delta.mode === "diff"
           ? `[Project Hub 记忆热同步 · 增量 Diff] 项目「${ctx.project.name}」的 MEMORY.md 刚有更新（本次仅注入变更片段，节省约 ${delta.savedChars} 字符）：\n\n\`\`\`diff\n${delta.text}\n\`\`\``
-          : `[Project Hub 记忆热同步 · 全量刷新] 项目「${ctx.project.name}」的 MEMORY.md 已大幅改写（${mem.index.bytes}B），最新内容如下：\n\n${delta.text}`;
+          : `[Project Hub 记忆热同步 · 全量刷新] 项目「${ctx.project.name}」的 MEMORY.md 已大幅改写（${memIdx.bytes}B），最新内容如下：\n\n${delta.text}`;
       injectMsgs.push(msg);
     }
   }
@@ -509,8 +706,12 @@ function handlePreInvocation(payload) {
 }
 
 function handlePreToolUse(payload) {
-  const toolName = payload?.toolCall?.name || "";
-  if (!/ask_question|ask_user_question|notify_user/i.test(toolName)) {
+  const toolName = String(payload?.toolCall?.name || "").trim();
+  // Explicitly reject hub_notify_user and require exact/namespaced match on ask_question / ask_user_question / notify_user
+  if (
+    /hub_notify_user/i.test(toolName) ||
+    !/(?:^|[:/]|__)(?:ask_question|ask_user_question|notify_user)$/i.test(toolName)
+  ) {
     return { decision: "allow" };
   }
 
@@ -523,10 +724,20 @@ function handlePreToolUse(payload) {
   const args =
     typeof rawArgs === "string"
       ? (() => { try { return JSON.parse(rawArgs); } catch { return {}; } })()
-      : rawArgs || {};
-  const questions = args.questions || [];
-  const firstQ = questions[0]?.question || args.question || args.message || "需要你做出选择或确认";
-  const allQuestions = questions.map((q) => q.question).filter(Boolean).join(" / ") || firstQ;
+      : rawArgs && typeof rawArgs === "object"
+        ? rawArgs
+        : {};
+  let rawQuestions = args.questions;
+  if (typeof rawQuestions === "string") {
+    try { rawQuestions = JSON.parse(rawQuestions); } catch { rawQuestions = []; }
+  }
+  const questions = Array.isArray(rawQuestions) ? rawQuestions : [];
+  const firstQ = String(questions[0]?.question || args.question || args.message || "需要你做出选择或确认");
+  const allQuestions =
+    questions
+      .map((q) => (q && typeof q === "object" ? q.question : ""))
+      .filter(Boolean)
+      .join(" / ") || firstQ;
 
   let threadTitle = role === "coordinator" ? `[协调者] ${project.name}` : project.name;
   let threadId = ctx.threadId;
@@ -542,6 +753,12 @@ function handlePreToolUse(payload) {
       threadTitle = updated.title;
       threadId = updated.id;
     }
+    // Stamp recent PreToolUse ask_question notify time so immediate auto-cancel Stop won't fire a duplicate toast
+    try {
+      const sPath = getSessionStatePath(convId);
+      const prevS = readJsonSafe(sPath, {}) || {};
+      writeJsonAtomic(sPath, { ...prevS, lastAskNotifyAtMs: Date.now() });
+    } catch {}
   }
 
   addActivityLog(project.defaultDir, {
@@ -586,8 +803,13 @@ function handleStop(payload) {
   if (!thread) return {};
 
   const reason = payload.terminationReason || "NO_TOOL_CALL";
-  const errMsg = payload.error || "";
-  const parsed = parseTranscriptFinalReply(payload.transcriptPath);
+  const errMsg =
+    typeof payload.error === "string"
+      ? payload.error
+      : payload.error && typeof payload.error === "object"
+        ? String(payload.error.message || JSON.stringify(payload.error))
+        : "";
+  const parsed = parseTranscriptFinalReply(payload.transcriptPath, convId);
   const { summary, waitingReason, memoryNotes } = extractSummaryAndWaiting(parsed.text);
 
   const hasHardEscalation =
@@ -651,12 +873,13 @@ function handleStop(payload) {
     notifyLevel = "waiting";
   }
 
-  // P0 Gate 2: Duplicate-summary anti-spam debounce (prevents Swarm/repeated Stop from flooding Coordinator with identical summary within 2 min)
+  // P0 Gate 2: Duplicate-summary anti-spam debounce (prevents Swarm/repeated Stop from flooding Coordinator within 2 min)
   const threadSessPath = getSessionStatePath(convId);
   const threadSess = readJsonSafe(threadSessPath, {}) || {};
+  const dedupSummaryKey = nextWaiting || summary;
   const isDuplicateWake =
-    !hasHardEscalation &&
-    threadSess.lastWakeSummary === summary &&
+    (!hasHardEscalation || Boolean(waitingReason)) &&
+    threadSess.lastWakeSummary === dedupSummaryKey &&
     threadSess.lastWakeUserTurnCount === parsed.userTurnCount &&
     Date.now() - Number(threadSess.lastWakeAtMs || 0) < 120_000;
 
@@ -664,7 +887,7 @@ function handleStop(payload) {
     status: nextStatus,
     statusSummary: nextWaiting ? nextWaiting.slice(0, 120) : summary,
     waitingReason: nextWaiting,
-    unread: isDuplicateWake ? thread.unread : true,
+    unread: reason === "USER_CANCELED" ? false : isDuplicateWake ? thread.unread : true,
     model: parsed.model || thread.model,
     tokenUsage: parsed.tokenUsage
   });
@@ -681,8 +904,27 @@ function handleStop(payload) {
     return {};
   }
 
-  // Notify user via Toast + Floating Widget + Flash when waiting/error (or done if enabled)
+  // Persist dedup state for all non-canceled stops (even on projects without a bound Coordinator)
+  if (reason !== "USER_CANCELED") {
+    writeJsonAtomic(threadSessPath, {
+      ...threadSess,
+      projectKey: project.key,
+      role: "thread",
+      threadId: thread.id,
+      lastWakeSummary: dedupSummaryKey,
+      lastWakeUserTurnCount: parsed.userTurnCount,
+      lastWakeAtMs: Date.now()
+    });
+  }
+
+  // Notify user via Toast + Tray + Flash when waiting/error/done (skip duplicate ask_question alert if PreToolUse just fired <15s ago)
+  const recentAskToast =
+    Boolean(parsed.lastAskQuestion) &&
+    notifyLevel === "waiting" &&
+    Date.now() - Number(threadSess.lastAskNotifyAtMs || 0) < 15_000;
+
   if (
+    !recentAskToast &&
     project.notifications?.toast !== false &&
     (notifyLevel === "waiting" || notifyLevel === "error" || notifyLevel === "done")
   ) {
@@ -712,22 +954,12 @@ function handleStop(payload) {
 
   // Wake up Coordinator automatically unless project is paused or canceled by user
   if (project.coordinatorConversationId && !project.paused && reason !== "USER_CANCELED") {
-    writeJsonAtomic(threadSessPath, {
-      ...threadSess,
-      projectKey: project.key,
-      role: "thread",
-      threadId: thread.id,
-      lastWakeSummary: summary,
-      lastWakeUserTurnCount: parsed.userTurnCount,
-      lastWakeAtMs: Date.now()
-    });
-
     // P2: Dual-end truncation (head 700 + tail 500) so trailing risks, errors & decision options are never cut off
     const excerpt = formatDualEndExcerpt(parsed.text, 700, 500);
     const memoryBlock =
       memoryNotes.length > 0
         ? `- 讨论串提炼的待沉淀记忆（\`[HUB_MEMORY]\`）：\n${memoryNotes.map((n) => `  - ${n}`).join("\n")}`
-        : "";
+        : null;
 
     const wakeMsg = [
       `[讨论串自动汇报] 项目：${project.name}`,
@@ -741,7 +973,7 @@ function handleStop(payload) {
       ``,
       `请作为协调者按极简参谋长原则验收以上汇报：如有待沉淀记忆或重要里程碑/修复准备标为 \`resolved\`，请由协调者顺手调用 \`hub_memory_write\` 与 \`hub_dashboard_upsert\` 做精炼增量更新，并按需调用 \`hub_thread_update\`（需看细节可调 \`hub_thread_read\`）；随后仅用 **3–5 行**向用户输出核心结论、产出物/直达链接与是否需拍板（禁止复述全文；未经用户明确指示禁止自动续派新讨论串）。`
     ]
-      .filter((l) => l !== "")
+      .filter((l) => l !== null)
       .join("\n");
 
     enqueueEvent(
@@ -762,17 +994,18 @@ function handleStop(payload) {
   return {};
 }
 
+let parsedEventName = "";
 try {
   const raw = readStdin().trim();
   const payload = raw ? JSON.parse(raw) : {};
-  const ev = payload.hookEventName || "";
+  parsedEventName = payload.hookEventName || "";
   let out = {};
-  if (ev === "SessionStart") out = handleSessionStart(payload);
-  else if (ev === "PreInvocation") out = handlePreInvocation(payload);
-  else if (ev === "PreToolUse") out = handlePreToolUse(payload);
-  else if (ev === "Stop") out = handleStop(payload);
+  if (parsedEventName === "SessionStart") out = handleSessionStart(payload);
+  else if (parsedEventName === "PreInvocation") out = handlePreInvocation(payload);
+  else if (parsedEventName === "PreToolUse") out = handlePreToolUse(payload);
+  else if (parsedEventName === "Stop") out = handleStop(payload);
   process.stdout.write(JSON.stringify(out) + "\n");
 } catch (e) {
   console.error("[project-hub hook error]", e?.message || e);
-  process.stdout.write("{}\n");
+  process.stdout.write(parsedEventName === "PreToolUse" ? '{"decision":"allow"}\n' : "{}\n");
 }

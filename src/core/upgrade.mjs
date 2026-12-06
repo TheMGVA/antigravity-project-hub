@@ -5,17 +5,30 @@ import {
   getConversation,
   isConversationApiAvailable,
   listConversations,
+  listConversationsPage,
   updateConversation
 } from "./conversation_client.mjs";
 import { createThreadRecord, listThreads, addActivityLog, updateThreadRecord } from "./db.mjs";
 import { writeMemory } from "./memory.mjs";
-import { getProject, loadRegistry, registerThreadConversation } from "./registry.mjs";
+import { getProject, loadRegistry, registerThreadConversationsBatch } from "./registry.mjs";
 import { nowIso, resolveGlobalDataDir } from "./paths.mjs";
 
 const BRAIN_ROOT = path.join(os.homedir(), ".gemini", "antigravity", "brain");
+const VALID_CONV_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
 
 function extractTranscriptDigest(conversationId) {
-  const tPath = path.join(BRAIN_ROOT, conversationId, ".system_generated", "logs", "transcript.jsonl");
+  const cid = String(conversationId || "").trim();
+  if (!cid || !VALID_CONV_ID_RE.test(cid)) {
+    return {
+      hasTranscript: false,
+      model: null,
+      tokenUsage: {},
+      firstUserText: "",
+      lastReplyText: "",
+      turnCount: 0
+    };
+  }
+  const tPath = path.join(BRAIN_ROOT, cid, ".system_generated", "logs", "transcript.jsonl");
   if (!fs.existsSync(tPath)) {
     return {
       hasTranscript: false,
@@ -47,19 +60,25 @@ function extractTranscriptDigest(conversationId) {
       if (obj.type === "USER_INPUT" && typeof obj.content === "string") {
         turnCount++;
         if (!firstUserText) {
-          const cleaned = obj.content
-            .replace(/<USER_REQUEST>\s*/gi, "")
-            .replace(/\s*<\/USER_REQUEST>[\s\S]*/gi, "")
-            .replace(/\s+/g, " ")
-            .trim();
+          let extracted = obj.content;
+          const openIdx = extracted.search(/<USER_REQUEST>/i);
+          const closeIdx = extracted.toLowerCase().lastIndexOf("</user_request>");
+          if (openIdx >= 0 && closeIdx > openIdx) {
+            extracted = extracted.slice(openIdx + "<USER_REQUEST>".length, closeIdx);
+          } else {
+            extracted = extracted
+              .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "")
+              .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "");
+          }
+          const cleaned = extracted.replace(/\s+/g, " ").trim();
           if (cleaned) firstUserText = cleaned.slice(0, 220);
         }
-      } else if (obj.type === "PLANNER_RESPONSE") {
+      } else if (obj.type === "PLANNER_RESPONSE" || obj.type === "CHECKPOINT") {
         if (obj.model) model = obj.model;
         if (typeof obj.input_tokens === "number") totalIn += obj.input_tokens;
         if (typeof obj.cache_read_tokens === "number") totalCache += obj.cache_read_tokens;
         if (typeof obj.output_tokens === "number") totalOut += obj.output_tokens;
-        if (typeof obj.content === "string" && obj.content.trim()) {
+        if (obj.type === "PLANNER_RESPONSE" && typeof obj.content === "string" && obj.content.trim()) {
           lastReplyText = obj.content.trim();
         }
       }
@@ -118,32 +137,44 @@ export function scanExistingProjectDocs(defaultDir) {
   return docs;
 }
 
-export async function listAllProjectNativeConversations(projectId, { includeArchived = false, maxItems = 100 } = {}) {
+export async function listAllProjectNativeConversations(
+  projectId,
+  { includeArchived = false, maxItems = 100, listPageFn = null, globalDataDir = undefined } = {}
+) {
   const collected = [];
-  let pageToken = undefined;
+  const seenIds = new Set();
+  const seenTokens = new Set();
+  let pageToken = "";
   let guard = 0;
+  let reachedEnd = false;
+  const fetchPage = listPageFn || listConversationsPage;
 
-  while (collected.length < maxItems && guard < 5) {
+  while (collected.length < maxItems && guard < 10) {
     guard++;
-    const body = {
+    const page = await fetchPage({
       projectId,
       includeArchived: Boolean(includeArchived),
-      pageSize: Math.min(50, maxItems - collected.length)
-    };
-    if (pageToken) body.pageToken = pageToken;
-    // listConversations in conversation_client returns array; call directly for first page
-    const items = await listConversations({
-      projectId,
-      includeArchived: Boolean(includeArchived),
-      pageSize: Math.min(100, maxItems)
+      pageSize: Math.min(100, maxItems - collected.length),
+      pageToken: pageToken || undefined,
+      globalDataDir
     });
-    for (const c of items || []) {
-      if (c?.id && !collected.some((x) => x.id === c.id)) {
+    const items = Array.isArray(page) ? page : Array.isArray(page?.conversations) ? page.conversations : [];
+    for (const c of items) {
+      if (c?.id && !seenIds.has(c.id)) {
+        seenIds.add(c.id);
         collected.push(c);
+        if (collected.length >= maxItems) break;
       }
     }
-    break;
+    const nextToken = Array.isArray(page) ? "" : String(page?.nextPageToken || "").trim();
+    if (!nextToken || seenTokens.has(nextToken) || items.length === 0) {
+      reachedEnd = !nextToken || items.length === 0;
+      break;
+    }
+    seenTokens.add(nextToken);
+    pageToken = nextToken;
   }
+  collected._reachedEnd = reachedEnd;
   return collected;
 }
 
@@ -170,8 +201,8 @@ export async function syncExistingProjectConversations(
     );
   }
 
-  const listFn = conversationApi?.listConversations || listConversations;
-  const updateFn = conversationApi?.updateConversation || updateConversation;
+  const listFn = conversationApi?.listConversations || ((args) => listConversations({ ...args, globalDataDir: dataDir }));
+  const updateFn = conversationApi?.updateConversation || ((cid, ann) => updateConversation(cid, ann, dataDir));
   const canArchiveNative = Boolean(
     archiveImportedResolved &&
       proj.archiveResolvedThreads !== false &&
@@ -186,7 +217,8 @@ export async function syncExistingProjectConversations(
       })
     : await listAllProjectNativeConversations(proj.antigravityProjectId, {
         includeArchived,
-        maxItems: Math.min(100, Math.max(1, maxImport))
+        maxItems: Math.min(100, Math.max(1, maxImport)),
+        globalDataDir: dataDir
       });
 
   const existingThreads = listThreads(proj.defaultDir, { includeResolved: true });
@@ -198,6 +230,7 @@ export async function syncExistingProjectConversations(
     archiveOlderThanDays > 0 ? Date.now() - archiveOlderThanDays * 86400000 : 0;
 
   const imported = [];
+  const registryBatch = [];
   let skippedExisting = 0;
   let skippedCoordinator = 0;
   let skippedOtherProject = 0;
@@ -243,7 +276,31 @@ export async function syncExistingProjectConversations(
       status = "resolved";
     }
 
-    // Issue #10: Keep Antigravity native sidebar in sync when overdue unarchived threads are imported as resolved
+    const summary = summarizeLine(
+      digest.lastReplyText || conv.state?.summary || digest.firstUserText,
+      "从原生项目收编的历史讨论串"
+    );
+
+    const hasTokens = Boolean(
+      digest.hasTranscript &&
+        (digest.tokenUsage.inputTokens || digest.tokenUsage.cacheReadTokens || digest.tokenUsage.outputTokens)
+    );
+    const thread = createThreadRecord(proj.defaultDir, {
+      conversationId: cid,
+      title,
+      brief: digest.firstUserText || conv.state?.summary || "",
+      model: digest.model || "inherit",
+      workDir: proj.defaultDir,
+      status,
+      statusSummary: summary,
+      unread: false,
+      tokenUsage: hasTokens ? digest.tokenUsage : {}
+    });
+
+    registryBatch.push({ threadId: thread.id, conversationId: cid, title });
+    existingConvIds.add(cid);
+
+    // Issue #10: Archive overdue unarchived native conversations AFTER local thread creation succeeds
     let nativeArchiveSynced = null;
     if (status === "resolved" && !isArchived && canArchiveNative) {
       try {
@@ -256,28 +313,6 @@ export async function syncExistingProjectConversations(
         console.error(`[project-hub] archive imported overdue thread ${cid} failed:`, archErr.message);
       }
     }
-
-    const summary = summarizeLine(
-      digest.lastReplyText || conv.state?.summary || digest.firstUserText,
-      "从原生项目收编的历史讨论串"
-    );
-
-    const thread = createThreadRecord(proj.defaultDir, {
-      conversationId: cid,
-      title,
-      brief: digest.firstUserText || conv.state?.summary || "",
-      model: digest.model || "inherit",
-      workDir: proj.defaultDir,
-      status,
-      statusSummary: summary,
-      unread: false
-    });
-    if (digest.hasTranscript && (digest.tokenUsage.inputTokens || digest.tokenUsage.outputTokens)) {
-      updateThreadRecord(proj.defaultDir, thread.id, { tokenUsage: digest.tokenUsage });
-    }
-
-    registerThreadConversation(proj.key, thread.id, cid, title, dataDir);
-    existingConvIds.add(cid);
 
     imported.push({
       threadId: thread.id,
@@ -294,17 +329,26 @@ export async function syncExistingProjectConversations(
     });
   }
 
+  if (registryBatch.length > 0) {
+    registerThreadConversationsBatch(proj.key, registryBatch, dataDir);
+  }
+
   const detectedDocs = scanExistingProjectDocs(proj.defaultDir);
   let legacyTopicPath = null;
 
-  if (writeLegacyDigestTopic && (imported.length > 0 || detectedDocs.length > 0)) {
+  const legacyPath = path.join(proj.defaultDir, ".project-hub", "memory", "topics", "legacy-history.md");
+  const legacyExists = fs.existsSync(legacyPath);
+
+  if (writeLegacyDigestTopic && (imported.length > 0 || (detectedDocs.length > 0 && !legacyExists))) {
     const lines = [
-      `# ${proj.name} — 历史项目升级摘要`,
+      legacyExists
+        ? `## 增量历史同步摘要 (${nowIso()})`
+        : `# ${proj.name} — 历史项目升级摘要`,
       ``,
       `> 自动生成于 ${nowIso()}（共收编 ${imported.length} 条历史讨论串，检测到 ${detectedDocs.length} 个已有项目说明文档）。`,
       ``
     ];
-    if (detectedDocs.length > 0) {
+    if (!legacyExists && detectedDocs.length > 0) {
       lines.push(`## 已检测到的本地项目文档（只读引用，原文件未修改）`);
       for (const d of detectedDocs) {
         lines.push(`- \`${d.name}\` (${d.bytes}B): \`${d.path}\``);
@@ -327,13 +371,16 @@ export async function syncExistingProjectConversations(
         lines.push(``);
       }
     }
+    const mode = legacyExists ? "append" : "replace";
     const wr = writeMemory(proj.defaultDir, {
       target: "topic",
       topicName: "legacy-history",
       content: lines.join("\n"),
-      mode: "replace"
+      mode
     });
     legacyTopicPath = wr.path;
+  } else if (writeLegacyDigestTopic && legacyExists) {
+    legacyTopicPath = legacyPath;
   }
 
   addActivityLog(proj.defaultDir, {
@@ -415,9 +462,9 @@ export async function reconcileResolvedThreadArchives(
     throw new Error("Antigravity ConversationService 当前不可用，请确认守护进程正常运行后重试。");
   }
 
-  const listFn = conversationApi?.listConversations || listConversations;
-  const getFn = conversationApi?.getConversation || getConversation;
-  const updateFn = conversationApi?.updateConversation || updateConversation;
+  const listFn = conversationApi?.listConversations || ((args) => listConversations({ ...args, globalDataDir: dataDir }));
+  const getFn = conversationApi?.getConversation || ((cid) => getConversation(cid, dataDir));
+  const updateFn = conversationApi?.updateConversation || ((cid, ann) => updateConversation(cid, ann, dataDir));
 
   const coordId = proj.coordinatorConversationId || null;
   const resolvedThreads = listThreads(proj.defaultDir, { status: "resolved", includeResolved: true })
@@ -438,23 +485,31 @@ export async function reconcileResolvedThreadArchives(
     };
   }
 
-  // Fast-path: when linked to a native antigravityProjectId, fetch all currently unarchived conversations in 1 RPC
+  // Fast-path: when linked to a native antigravityProjectId, fetch unarchived conversations via paginated ListConversations
   let nativeUnarchivedMap = null;
   let nativeListComplete = false;
   if (proj.antigravityProjectId && proj.antigravityProjectId !== "outside-of-project") {
     try {
-      const pageSize = 200;
-      const items = await listFn({
-        projectId: proj.antigravityProjectId,
-        includeArchived: false,
-        pageSize
-      });
+      const pageLimit = 400;
+      const items = conversationApi?.listConversations
+        ? await listFn({
+            projectId: proj.antigravityProjectId,
+            includeArchived: false,
+            pageSize: 200
+          })
+        : await listAllProjectNativeConversations(proj.antigravityProjectId, {
+            includeArchived: false,
+            maxItems: pageLimit,
+            globalDataDir: dataDir
+          });
       if (Array.isArray(items)) {
         nativeUnarchivedMap = new Map();
         for (const c of items) {
           if (c?.id) nativeUnarchivedMap.set(c.id, c);
         }
-        nativeListComplete = items.length < pageSize;
+        nativeListComplete = conversationApi?.listConversations
+          ? items.length < 200
+          : Boolean(items._reachedEnd);
       }
     } catch {
       nativeUnarchivedMap = null;

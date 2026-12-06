@@ -54,10 +54,34 @@ export function computeMemoryDelta(oldText, newText) {
 
   const a = prev.split("\n");
   const b = next.split("\n");
-  const ops = lcsOps(a, b);
-  if (!ops) {
+
+  // O(N) common prefix & suffix trimming so large MEMORY.md files with small edits stay fast & compact
+  let prefixLen = 0;
+  const minLen = Math.min(a.length, b.length);
+  while (prefixLen < minLen && a[prefixLen] === b[prefixLen]) {
+    prefixLen++;
+  }
+  let suffixLen = 0;
+  while (
+    suffixLen < minLen - prefixLen &&
+    a[a.length - 1 - suffixLen] === b[b.length - 1 - suffixLen]
+  ) {
+    suffixLen++;
+  }
+
+  const midOps = lcsOps(
+    a.slice(prefixLen, a.length - suffixLen),
+    b.slice(prefixLen, b.length - suffixLen)
+  );
+  if (!midOps) {
     return { changed: true, mode: "full", text: next, savedChars: 0 };
   }
+
+  const ops = [
+    ...a.slice(0, prefixLen).map((line) => ({ type: "eq", line })),
+    ...midOps,
+    ...a.slice(a.length - suffixLen).map((line) => ({ type: "eq", line }))
+  ];
 
   // Build compact hunks with 1 line of surrounding context
   const changedIndices = new Set();
@@ -73,7 +97,7 @@ export function computeMemoryDelta(oldText, newText) {
   let inGap = false;
   for (let idx = 0; idx < ops.length; idx++) {
     if (!changedIndices.has(idx)) {
-      if (!inGap && outLines.length > 0) {
+      if (!inGap) {
         outLines.push("...");
         inGap = true;
       }
@@ -85,7 +109,7 @@ export function computeMemoryDelta(oldText, newText) {
     outLines.push(prefix + op.line);
   }
 
-  const diffText = outLines.join("\n").trim();
+  const diffText = outLines.join("\n");
   // Use diff only when genuinely smaller than full text
   if (diffText.length > 0 && diffText.length <= 4000 && diffText.length < next.length * 0.65) {
     return {

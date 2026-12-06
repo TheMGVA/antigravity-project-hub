@@ -11,23 +11,32 @@ export async function buildServerBundle() {
   const distDir = path.join(repoRoot, "dist");
   fs.mkdirSync(distDir, { recursive: true });
   const outPath = path.join(distDir, "server.mjs");
+  const tmpPath = `${outPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
 
-  await esbuild.build({
-    entryPoints: [path.join(repoRoot, "src", "server", "index.mjs")],
-    outfile: outPath,
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: ["node22"],
-    minifySyntax: true,
-    external: ["node:*"],
-    banner: {
-      js: [
-        'import { createRequire as __hubCreateRequire } from "node:module";',
-        "const require = __hubCreateRequire(import.meta.url);"
-      ].join("\n")
-    }
-  });
+  try {
+    await esbuild.build({
+      entryPoints: [path.join(repoRoot, "src", "server", "index.mjs")],
+      outfile: tmpPath,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: ["node22"],
+      minifySyntax: true,
+      external: ["node:*"],
+      banner: {
+        js: [
+          'import { createRequire as __hubCreateRequire } from "node:module";',
+          "const require = __hubCreateRequire(import.meta.url);"
+        ].join("\n")
+      }
+    });
+    fs.renameSync(tmpPath, outPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
 
   const kb = (fs.statSync(outPath).size / 1024).toFixed(1);
   console.log(`[build_server] Built zero-dependency MCP Server bundle -> ${outPath} (${kb} KB)`);

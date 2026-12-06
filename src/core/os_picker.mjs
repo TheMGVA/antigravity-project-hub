@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PICKER_TIMEOUT_MS = 180_000; // 3 minutes for user to browse folders comfortably
 
 function runExecFile(cmd, args, opts = {}) {
@@ -40,6 +42,22 @@ function normalizePickedPath(rawPath) {
   return cleaned;
 }
 
+function formatDirLabel(picked) {
+  if (!picked) return "";
+  if (picked === "/" || /^[A-Za-z]:[\\/]$/.test(picked)) return picked;
+  const base = path.basename(picked);
+  return `${(base || picked).replace(/[\\/]+$/, "")}/`;
+}
+
+function resolveValidInitialDir(initialDir) {
+  if (!initialDir) return "";
+  try {
+    const abs = path.resolve(initialDir);
+    if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) return abs;
+  } catch {}
+  return "";
+}
+
 /**
  * Open the native OS Folder Picker dialog so the user can select ANY directory on their computer.
  * - Windows: modern Explorer IFileOpenDialog (FOS_PICKFOLDERS) via pick_folder.ps1
@@ -47,8 +65,8 @@ function normalizePickedPath(rawPath) {
  * - Linux: zenity / kdialog
  */
 export async function pickLocalFolder({ title = "选择要附加的文件夹", initialDir = "", pluginRoot = "" } = {}) {
-  const safeTitle = String(title || "选择文件夹").slice(0, 100);
-  const validInit = initialDir && fs.existsSync(initialDir) ? initialDir : "";
+  const safeTitle = String(title || "选择文件夹").replace(/^[-]+/, "").trim().slice(0, 100) || "选择文件夹";
+  const validInit = resolveValidInitialDir(initialDir);
 
   if (process.platform === "win32") {
     const psExe = path.join(
@@ -60,6 +78,8 @@ export async function pickLocalFolder({ title = "选择要附加的文件夹", i
     );
     const candidates = [
       pluginRoot ? path.join(pluginRoot, "src", "sidecar", "pick_folder.ps1") : "",
+      path.resolve(__dirname, "..", "sidecar", "pick_folder.ps1"),
+      path.resolve(__dirname, "..", "src", "sidecar", "pick_folder.ps1"),
       path.resolve("src", "sidecar", "pick_folder.ps1")
     ].filter(Boolean);
     const scriptPath = candidates.find((p) => fs.existsSync(p));
@@ -83,13 +103,22 @@ export async function pickLocalFolder({ title = "选择要附加的文件夹", i
     const res = await runExecFile(psExe, args);
     const picked = normalizePickedPath(res.stdout);
     if (!picked) {
+      if (!res.ok && (res.stderr || res.error)) {
+        return {
+          ok: false,
+          cancelled: false,
+          path: "",
+          label: "",
+          error: (res.stderr || res.error).slice(0, 240)
+        };
+      }
       return { ok: true, cancelled: true, path: "", label: "" };
     }
     return {
       ok: true,
       cancelled: false,
       path: picked,
-      label: `${path.basename(picked) || picked}/`
+      label: formatDirLabel(picked)
     };
   }
 
@@ -114,13 +143,22 @@ export async function pickLocalFolder({ title = "选择要附加的文件夹", i
     const res = await runExecFile("/usr/bin/osascript", ["-e", appleScript, "--", safeTitle, validInit]);
     const picked = normalizePickedPath(res.stdout);
     if (!picked) {
+      if (!res.ok && (res.stderr || res.error)) {
+        return {
+          ok: false,
+          cancelled: false,
+          path: "",
+          label: "",
+          error: (res.stderr || res.error).slice(0, 240)
+        };
+      }
       return { ok: true, cancelled: true, path: "", label: "" };
     }
     return {
       ok: true,
       cancelled: false,
       path: picked,
-      label: `${path.basename(picked) || picked}/`
+      label: formatDirLabel(picked)
     };
   }
 
@@ -128,17 +166,36 @@ export async function pickLocalFolder({ title = "选择要附加的文件夹", i
   const zenArgs = ["--file-selection", "--directory", `--title=${safeTitle}`];
   if (validInit) zenArgs.push(`--filename=${validInit.replace(/\/?$/, "/")}`);
   let res = await runExecFile("zenity", zenArgs);
-  if (!res.ok && /ENOENT/i.test(String(res.error || ""))) {
-    res = await runExecFile("kdialog", ["--getexistingdirectory", validInit || ".", "--title", safeTitle]);
+  if (!res.ok && res.code === "ENOENT") {
+    res = await runExecFile("kdialog", ["--title", safeTitle, "--getexistingdirectory", validInit || "."]);
+    if (!res.ok && res.code === "ENOENT") {
+      return {
+        ok: false,
+        cancelled: false,
+        path: "",
+        label: "",
+        error: "未检测到 Linux 文件夹选择工具（zenity / kdialog），请手动输入路径或安装 zenity"
+      };
+    }
   }
   const picked = normalizePickedPath(res.stdout);
   if (!picked) {
+    // zenity and kdialog exit with code 1 when the user clicks Cancel
+    if (!res.ok && res.code !== 1 && (res.stderr || res.error)) {
+      return {
+        ok: false,
+        cancelled: false,
+        path: "",
+        label: "",
+        error: (res.stderr || res.error).slice(0, 240)
+      };
+    }
     return { ok: true, cancelled: true, path: "", label: "" };
   }
   return {
     ok: true,
     cancelled: false,
     path: picked,
-    label: `${path.basename(picked) || picked}/`
+    label: formatDirLabel(picked)
   };
 }

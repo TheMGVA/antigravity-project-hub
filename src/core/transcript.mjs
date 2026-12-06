@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { getFileSig } from "./paths.mjs";
 
 const DEFAULT_BRAIN_ROOT = path.join(os.homedir(), ".gemini", "antigravity", "brain");
 const VALID_CONV_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
 const MAX_ITEM_CHARS = 16000;
+const transcriptViewCache = new Map();
 
 function safeJsonParse(str) {
   try {
@@ -19,9 +21,10 @@ function cleanUserInputText(raw) {
     return { text: "", injectedContext: false, viaPanelFollowup: false };
   }
   let text = raw;
-  const reqMatch = text.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i);
-  if (reqMatch) {
-    text = reqMatch[1];
+  const openIdx = text.search(/<USER_REQUEST>/i);
+  const closeIdx = text.toLowerCase().lastIndexOf("</user_request>");
+  if (openIdx >= 0 && closeIdx > openIdx) {
+    text = text.slice(openIdx + "<USER_REQUEST>".length, closeIdx);
   } else {
     text = text
       .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "")
@@ -55,14 +58,18 @@ function cleanUserInputText(raw) {
 
 function parseSystemMessage(raw) {
   if (!raw || typeof raw !== "string") return null;
-  // Antigravity prepends prose containing `<SYSTEM_MESSAGE>` before the real `<SYSTEM_MESSAGE>...</SYSTEM_MESSAGE>` block
-  const lastOpen = raw.lastIndexOf("<SYSTEM_MESSAGE>");
-  const lastClose = raw.lastIndexOf("</SYSTEM_MESSAGE>");
-  const inner = (
-    lastOpen >= 0 && lastClose > lastOpen
-      ? raw.slice(lastOpen + "<SYSTEM_MESSAGE>".length, lastClose)
-      : raw
-  ).trim();
+  // Antigravity prepends prose containing `<SYSTEM_MESSAGE>` before the real `<SYSTEM_MESSAGE>\n[Message]...` block
+  const blockMatch = raw.match(/<SYSTEM_MESSAGE>\s*(\[Message\][\s\S]*?)\s*<\/SYSTEM_MESSAGE>/i);
+  let inner = blockMatch ? blockMatch[1].trim() : "";
+  if (!inner) {
+    const lastOpen = raw.lastIndexOf("<SYSTEM_MESSAGE>");
+    const lastClose = raw.lastIndexOf("</SYSTEM_MESSAGE>");
+    inner = (
+      lastOpen >= 0 && lastClose > lastOpen
+        ? raw.slice(lastOpen + "<SYSTEM_MESSAGE>".length, lastClose)
+        : raw
+    ).trim();
+  }
   if (!inner) return null;
 
   // Ignore internal background task notifications & Project Hub hook injections
@@ -91,9 +98,15 @@ function parseSystemMessage(raw) {
 
 function parseAskQuestionCalls(toolCalls) {
   if (!Array.isArray(toolCalls)) return null;
-  const askCall = toolCalls.find((tc) => tc && tc.name === "ask_question");
+  const askCall = toolCalls.find(
+    (tc) => tc && (tc.name === "ask_question" || tc.name === "ask_user_question")
+  );
   if (!askCall) return null;
-  const rawQuestions = askCall.args?.questions;
+  const argsObj =
+    typeof askCall.args === "string"
+      ? safeJsonParse(askCall.args) || {}
+      : askCall.args || askCall.arguments || {};
+  const rawQuestions = argsObj?.questions;
   let parsed = null;
   if (Array.isArray(rawQuestions)) {
     parsed = rawQuestions;
@@ -101,7 +114,8 @@ function parseAskQuestionCalls(toolCalls) {
     parsed = safeJsonParse(rawQuestions);
   }
   if (!Array.isArray(parsed) || parsed.length === 0) {
-    return [{ question: "讨论串正在等待你在原生界面做出选择", options: [] }];
+    const single = argsObj?.question || argsObj?.prompt;
+    return [{ question: String(single || "讨论串正在等待你在原生界面做出选择").slice(0, 400), options: [] }];
   }
   return parsed.slice(0, 6).map((q) => ({
     question: String(q?.question || "请选择").slice(0, 400),
@@ -135,8 +149,8 @@ function loadFullLinesMap(fullPath, neededSteps) {
       const idx = Number(stepMatch[1]);
       if (!neededSteps.has(idx)) continue;
       const obj = safeJsonParse(line);
-      if (obj && typeof obj.content === "string") {
-        map.set(idx, obj.content);
+      if (obj && typeof obj.step_index === "number" && neededSteps.has(obj.step_index) && typeof obj.content === "string") {
+        map.set(obj.step_index, obj.content);
       }
     }
   } catch {
@@ -197,6 +211,15 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
   }
 
   const signature = `${Math.trunc(stat.mtimeMs)}:${stat.size}`;
+  const fullSig = getFileSig(fullPath);
+  const maxItems = Math.max(5, Math.min(200, Number(limit) || 80));
+  const cacheKey = `${cid}|${maxItems}|${brainRoot}`;
+  const cacheSig = `${signature}|${fullSig}`;
+  const cached = transcriptViewCache.get(cacheKey);
+  if (cached && cached.cacheSig === cacheSig) {
+    return cached.result;
+  }
+
   let raw = "";
   try {
     raw = fs.readFileSync(compactPath, "utf8");
@@ -291,6 +314,22 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
       continue;
     }
 
+    if ((obj.type === "TOOL_RESULT" || obj.type === "GENERIC") && pendingAskQuestion) {
+      const resStr = typeof obj.content === "string" ? obj.content : JSON.stringify(obj.content || obj.output || "");
+      if (obj.status !== "ERROR" && !/cancel|error|denied/i.test(resStr)) {
+        pendingAskQuestion = null;
+      }
+      continue;
+    }
+
+    if (obj.type === "CHECKPOINT") {
+      if (obj.model) lastModel = obj.model;
+      if (typeof obj.input_tokens === "number") totalIn += obj.input_tokens;
+      if (typeof obj.cache_read_tokens === "number") totalCache += obj.cache_read_tokens;
+      if (typeof obj.output_tokens === "number") totalOut += obj.output_tokens;
+      continue;
+    }
+
     if (obj.type === "PLANNER_RESPONSE") {
       if (obj.model) lastModel = obj.model;
       if (typeof obj.input_tokens === "number") totalIn += obj.input_tokens;
@@ -298,6 +337,10 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
       if (typeof obj.output_tokens === "number") totalOut += obj.output_tokens;
 
       const askQuestions = parseAskQuestionCalls(obj.tool_calls);
+      if (!askQuestions && pendingAskQuestion) {
+        // Model resumed normal work after ask_question
+        pendingAskQuestion = null;
+      }
       const visibleRaw = typeof content === "string" ? content.trim() : "";
 
       if (visibleRaw) {
@@ -305,21 +348,38 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
         let hubSummary = "";
         let hubWaiting = "";
         const hubMemories = [];
-        const sumMatch = visibleRaw.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
+        const sumLineMatches = [...visibleRaw.matchAll(/^\s*\[HUB_SUMMARY:\s*(.+?)\]\s*$/gim)];
+        const sumMatch =
+          sumLineMatches.length > 0
+            ? sumLineMatches[sumLineMatches.length - 1]
+            : visibleRaw.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
         if (sumMatch) hubSummary = sumMatch[1].trim();
-        const waitMatch = visibleRaw.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
+        const waitLineMatches = [...visibleRaw.matchAll(/^\s*\[HUB_WAITING:\s*(.+?)\]\s*$/gim)];
+        const waitMatch =
+          waitLineMatches.length > 0
+            ? waitLineMatches[waitLineMatches.length - 1]
+            : visibleRaw.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
         if (waitMatch) hubWaiting = waitMatch[1].trim();
-        const memRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi;
+        const memLineRe = /^\s*\[HUB_MEMORY:\s*(.+?)\]\s*$/gim;
         let mm;
-        while ((mm = memRe.exec(visibleRaw)) !== null && hubMemories.length < 5) {
+        while ((mm = memLineRe.exec(visibleRaw)) !== null && hubMemories.length < 5) {
           const mTxt = mm[1].trim();
           if (mTxt && !hubMemories.includes(mTxt)) hubMemories.push(mTxt);
         }
+        if (hubMemories.length === 0) {
+          const memInlineRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi;
+          while ((mm = memInlineRe.exec(visibleRaw)) !== null && hubMemories.length < 5) {
+            const mTxt = mm[1].trim();
+            if (mTxt && !hubMemories.includes(mTxt)) hubMemories.push(mTxt);
+          }
+        }
 
         const cleanedReply = visibleRaw
+          .replace(/^\s*\[HUB_(?:SUMMARY|WAITING|MEMORY):\s*.+?\]\s*$/gim, "")
           .replace(/\n?\s*\[HUB_SUMMARY:\s*[^\]]+\]\s*/gi, "\n")
           .replace(/\n?\s*\[HUB_WAITING:\s*[^\]]+\]\s*/gi, "\n")
           .replace(/\n?\s*\[HUB_MEMORY:\s*[^\]]+\]\s*/gi, "\n")
+          .replace(/\n{3,}/g, "\n\n")
           .trim()
           .slice(0, MAX_ITEM_CHARS);
 
@@ -373,11 +433,10 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
 
   flushTools();
 
-  const maxItems = Math.max(10, Math.min(200, Number(limit) || 80));
   const totalItems = items.length;
   const sliced = totalItems > maxItems ? items.slice(totalItems - maxItems) : items;
 
-  return {
+  const result = {
     exists: true,
     conversationId: cid,
     signature,
@@ -392,4 +451,10 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
     },
     pendingAskQuestion
   };
+
+  if (transcriptViewCache.size > 40) {
+    transcriptViewCache.clear();
+  }
+  transcriptViewCache.set(cacheKey, { cacheSig, result });
+  return result;
 }

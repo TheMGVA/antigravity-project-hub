@@ -11,17 +11,17 @@
       {
         "type": "command",
         "command": "node ./src/hooks/handler.mjs",
-        "timeout": 5
+        "timeout": 10
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "ask_question|ask_user_question|notify_user",
+        "matcher": "^(?:ask_question|ask_user_question|notify_user)$",
         "hooks": [
           {
             "type": "command",
             "command": "node ./src/hooks/handler.mjs",
-            "timeout": 5
+            "timeout": 10
           }
         ]
       }

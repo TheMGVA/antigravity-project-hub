@@ -4,6 +4,10 @@ import path from "node:path";
 import os from "node:os";
 import fs from "node:fs";
 
+const expectedVersion = JSON.parse(
+  fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8")
+).version;
+
 const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), "hub-mcp-smoke-"));
 const serverPath = path.join(os.homedir(), ".gemini", "config", "plugins", "project-hub", "dist", "server.mjs");
 
@@ -81,8 +85,8 @@ try {
   // Verify open_project_hub works with empty {} input (entrypoint launch contract)
   const openRes = await rpc(5, "tools/call", { name: "open_project_hub", arguments: {} });
   assert.equal(Boolean(openRes.result?.isError), false);
-  assert.equal(openRes.result?.structuredContent?.version, "1.4.3");
-  console.log("open_project_hub({}) OK!");
+  assert.equal(openRes.result?.structuredContent?.version, expectedVersion);
+  console.log(`open_project_hub({}) OK! (v${expectedVersion})`);
 
   // Verify Issue #9 MCP-layer cross-project guardrails end-to-end
   const dirA = path.join(tmpData, "workspace-a");
