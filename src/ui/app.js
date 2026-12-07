@@ -222,38 +222,38 @@ const UI_FOLLOWUP_QUICK_MODES = ["goal", "swarm", "workflow", "plan", "boost"];
 const GUIDE_PROMPT_EXAMPLES = [
   {
     tag: "新手起步",
-    title: "接入新项目并初始化总览看板",
-    prompt: "请用 Project Hub 接入当前项目并绑定为协调者，把讨论串默认模型设为 gemini-pro-orchestrator-neon，创建一个「项目进度总览」看板，然后打开右侧 Project Hub 面板。"
+    title: "接入当前项目并初始化总览看板",
+    prompt: "请用 Project Hub 接入当前项目并绑定为协调者，创建一个「项目进度总览」看板，然后打开右侧 Project Hub 面板。"
   },
   {
     tag: "旧项目迁移",
     title: "一键无损升级已有 Antigravity 项目",
-    prompt: "请用 Project Hub 升级当前旧项目，收编已有历史对话并归档超期旧串，只读梳理 README 与 AGENTS.md 提炼初始 MEMORY.md 与总览看板。"
+    prompt: "请用 Project Hub 升级当前旧项目，收编已有历史对话并归档超期旧串，只读梳理 README 与项目规则提炼初始 MEMORY.md 与总览看板。"
   },
   {
     tag: "多线并行",
-    title: "并行派发多讨论串（带 scopePaths 防冲突锁）",
-    prompt: "请同时派发 2 条讨论串并行推进并配置 scopePaths 隔离修改范围：1) 后端接口重构（仅限 src/api/, test/api/）；2) 前端界面优化（仅限 src/ui/）。派发完先告诉我，完工后自动回调你验收。"
+    title: "并行派发多讨论串并隔离修改目录",
+    prompt: "请同时派发 2 条讨论串并行推进并限制各自的修改范围：1) 后端接口重构（仅限 src/api/, test/api/）；2) 前端界面优化（仅限 src/ui/）。派发完先告诉我，完工后自动汇报验收。"
   },
   {
     tag: "强制闭环",
-    title: "开启 Goal 模式自动审校打磨至验收通过",
-    prompt: "请派发一条启用 Goal 闭环模式（modes: [\"goal\"]）的讨论串，彻底排查并修复当前测试失败问题，完整跑通全部回归测试与边界检查后再收尾。"
+    title: "开启 Goal 模式自动审校直至通过验收",
+    prompt: "请派发一条启用 Goal 闭环模式的讨论串，彻底排查并修复当前测试失败问题，完整跑通全部回归测试与边界检查后再收尾。"
   },
   {
     tag: "分支隔离",
-    title: "独立 Git Worktree 沙箱分支开发",
-    prompt: "请使用独立 Git Worktree 分支隔离（useWorktree: true）派发一条讨论串实现大改动重构，避免干扰我当前主工作区；完成后我去面板看 Diff 再决定合并或清理。"
+    title: "独立 Git Worktree 分支沙箱开发",
+    prompt: "请使用独立 Git Worktree 分支隔离派发一条讨论串完成这次大改动重构，避免影响当前主工作区；完成后我在面板看 Diff 再决定合并或清理。"
   },
   {
     tag: "批量编排",
-    title: "用 Workflow Python 脚本确定性批量审计",
-    prompt: "请派发一条启用 Workflow 模式（modes: [\"workflow\"]）的讨论串，用动态工作流并行扫描所有核心模块的错误处理与性能瓶颈，生成 Markdown 审计报告并登记到项目 Artifacts。"
+    title: "用 Workflow 模式批量并行审计",
+    prompt: "请派发一条启用 Workflow 模式的讨论串，用动态工作流并行扫描所有核心模块的错误处理与性能瓶颈，生成 Markdown 审计报告并登记到项目 Artifacts。"
   },
   {
     tag: "经验沉淀",
-    title: "沉淀记忆、更新看板并深链跳转查看",
-    prompt: "请把刚才敲定的核心架构决策与避坑规范写入 MEMORY.md（长明细拆分到 memory/topics/），同步更新总览看板的里程碑与待办项，然后打开面板直接跳转到该看板。"
+    title: "沉淀共享记忆并更新总览看板",
+    prompt: "请把刚才敲定的核心架构决策与开发规范写入 MEMORY.md（长明细拆分到专题记忆文件），同步更新总览看板的里程碑与待办项，然后打开面板直接跳转到该看板。"
   }
 ];
 
@@ -2372,8 +2372,15 @@ function renderSidebarInner() {
   const curVer = snap?.pluginUpdate?.currentVersion || snap?.version || UI_VERSION;
   return `
     <div class="rail-header">
-      <div class="rail-brand">
-        <span class="dot ${snap?.daemon?.alive ? "green" : "gray"}" title="${snap?.daemon?.alive ? "Daemon 在线" : "Daemon 离线"}"></span>
+      <div class="rail-brand" title="${snap?.daemon?.alive ? "Project Hub · 后台服务在线" : "Project Hub · 后台服务离线"}">
+        <svg class="brand-mark" width="18" height="18" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+          <rect x="8" y="8" width="112" height="112" rx="28" fill="#18181B"/>
+          <rect x="9" y="9" width="110" height="110" rx="27" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2"/>
+          <rect x="30" y="30" width="29" height="29" rx="8.5" fill="#3B82F6"/>
+          <rect x="69" y="30" width="29" height="29" rx="8.5" fill="#F8FAFC"/>
+          <rect x="30" y="69" width="29" height="29" rx="8.5" fill="#F8FAFC"/>
+          <rect x="69" y="69" width="29" height="29" rx="8.5" fill="#F8FAFC" fill-opacity="0.34"/>
+        </svg>
         <span>Project Hub</span>
       </div>
       <div style="display:flex;align-items:center;gap:2px;">
@@ -4649,30 +4656,30 @@ function renderGuideModal() {
         <div class="guide-step-card">
           <span class="guide-step-num">1</span>
           <div class="guide-step-title">接入本地目录</div>
-          <div class="guide-step-desc">点击顶部「+」或直接告诉对话接入当前原生项目，写入轻量 <code>.project-hub/</code>（不改原代码）。</div>
+          <div class="guide-step-desc">点击顶部「+」或直接告诉对话接入当前项目，自动写入轻量 <code>.project-hub/</code>（不改动原代码）。</div>
         </div>
         <div class="guide-step-card">
           <span class="guide-step-num">2</span>
           <div class="guide-step-title">协调者总控台</div>
-          <div class="guide-step-desc">置顶的 1 条轻量主对话担任参谋长：对齐需求、拆解并行任务、维护双层记忆与实时看板。</div>
+          <div class="guide-step-desc">置顶的 1 条轻量主对话充当项目参谋长：对齐需求、拆解并行任务、维护共享记忆与实时看板。</div>
         </div>
         <div class="guide-step-card">
           <span class="guide-step-num">3</span>
           <div class="guide-step-title">派发并行讨论串</div>
-          <div class="guide-step-desc">重活交给后台独立讨论串执行，可叠加 <code>scopePaths</code> 防冲突锁、Worktree 沙箱与 Goal/Workflow 模式。</div>
+          <div class="guide-step-desc">编码、排查、调研等重活交给独立讨论串并行跑，可按需开启防冲突锁、Worktree 分支与 Goal/Workflow 模式。</div>
         </div>
         <div class="guide-step-card">
           <span class="guide-step-num">4</span>
           <div class="guide-step-title">自动验收沉淀记忆</div>
-          <div class="guide-step-desc">完工自动触发质检门禁并回调协调者汇报，关键结论经 <code>[HUB_MEMORY]</code> 沉淀并增量热同步。</div>
+          <div class="guide-step-desc">讨论串完工后自动质检并回调协调者汇报，重要架构与结论自动沉淀进共享记忆并热同步给所有对话。</div>
         </div>
       </div>
 
       <div class="guide-callout">
-        <div class="guide-callout-title">${ic("alertTriangle", 14)} 避坑与高频疑问</div>
+        <div class="guide-callout-title">${ic("alertTriangle", 14)} 新手必看小贴士</div>
         <ul>
-          <li><strong>为何不要在协调者输入框直接裸敲 <code>/goal</code> 或 <code>/swarm</code>？</strong><br/>Antigravity 原生斜杠命令会作用于协调者自身对话，导致总控台陷入长循环或消耗高额配额。请用自然语言告诉协调者「派发一条启用 Goal / Swarm / Workflow 的讨论串」，或直接在右侧面板的派发/追问栏勾选模式胶囊。</li>
-          <li><strong>为何不会每 15 分钟打扰你？</strong><br/>Project Hub 全程采用事件驱动回调（<code>Stop</code> Hook + <code>hub-daemon</code>），讨论串完工、报错或提问才立即唤醒协调者，<strong>绝不</strong>私设 15 分钟轮询提醒。若需要定时早晚报或巡检，可在「记忆与设置 → 定时巡查」显式配置 5 字段 Cron 例程。</li>
+          <li><strong>如何让后台任务使用 <code>/goal</code>、<code>/swarm</code> 或 <code>/workflow</code>？</strong><br/>请勿在<strong>协调者</strong>输入框直接裸敲斜杠命令（那会作用于协调者自身对话）。直接用自然语言告诉协调者「派发一条启用 Goal / Swarm / Workflow 的讨论串」，或直接在面板的派发/追问栏勾选对应模式胶囊即可。</li>
+          <li><strong>全事件驱动，平时安静不打扰</strong><br/>讨论串完工、遇到报错或需要你拍板时，系统会自动回调协调者并弹出桌面提醒，无需反复手动刷新或催进度；若需要每日早晚报或周期巡检，可在「记忆与设置 → 定时巡查」显式配置定时计划。</li>
         </ul>
       </div>`;
   } else if (tab === "features") {

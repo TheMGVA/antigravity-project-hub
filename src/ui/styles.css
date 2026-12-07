@@ -473,6 +473,10 @@ textarea { resize: vertical; line-height: 1.55; }
   color: var(--fg);
   white-space: nowrap;
 }
+.brand-mark {
+  flex-shrink: 0;
+  display: block;
+}
 .rail-nav-group {
   display: flex;
   flex-direction: column;

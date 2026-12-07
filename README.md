@@ -26,7 +26,7 @@
 - **100× 响应速度与体积大瘦身 + 协议防骚扰加固**：
   - 前端换装零依赖原生 SEP-1865 `mcp_bridge.js`（彻底移除 `zod` 与重型 SDK 依赖）并启用 CSS/JS 深度压缩，服务端同步启用全量压缩与裁剪闲置 Zod 多语言包，大幅缩减打包体积与首次打开耗时；
   - `app_snapshot` 新增纯 `statSync` `ifNoneMatch` 毫秒级快路径 + 6 秒用量内存缓存 + 增量字节偏移日志解析；前端启用 **3s（活跃/运行中）↔ 8s（全空闲）自适应轮询**、Markdown 渲染缓存以及 `.thread-row` / `.tv-msg` `content-visibility: auto` 60fps 滚动优化；
-  - 升级协调者协议至 **`1.6.0-v6`**，明令禁止协调者私自调用原生 `schedule` 设置 15 分钟轮询提醒（坚持纯事件驱动 `Stop` Hook + `hub-daemon` 自动唤醒，定时巡查仅由用户在「定时巡查」显式配置）。
+  - 升级协调者协议至 **`1.6.0-v6`**，坚持纯事件驱动（`Stop` Hook + `hub-daemon` 自动唤醒，严禁协调者私设后台定时轮询提醒；周期巡检仅由用户在「定时巡查」显式配置）。
 
 > **使用避坑提示**：切勿在**协调者**原生输入框里直接裸敲 `/goal` 或 `/swarm`（那会作用于协调者自身对话）；应直接用自然语言告诉协调者「派发一条开启 Goal / Swarm / Workflow 模式的讨论串」，或在面板派发/追问栏勾选对应模式胶囊！
 
@@ -77,7 +77,7 @@
 ## 核心特性
 
 1. **Claude 参谋长式常驻协调者 + 并行独立讨论串 + 引擎级护栏与质检门禁**
-   - 每个原生 Antigravity 项目可绑定并置顶 1 条**常驻协调者（Coordinator）**对话（`1.6.0-v6` 协议，现有项目零迁移自动热升级，严禁私设 15 分钟轮询定时器）：区分闲聊与派活、同主题优先 `hub_send_thread_message` 原串追问、新独立任务用 `hub_dispatch_thread` 并行派发并可选启用 `scopePaths` 防冲突锁、**独立 Git Worktree 分支隔离（`useWorktree`）**及 **Goal / Swarm / Workflow / Plan / Boost / Grill-me / Teamwork / Browser** 执行模式。
+   - 每个原生 Antigravity 项目可绑定并置顶 1 条**常驻协调者（Coordinator）**对话（`1.6.0-v6` 协议，现有项目零迁移自动热升级，纯事件驱动自动唤醒、不私设轮询定时器）：区分闲聊与派活、同主题优先 `hub_send_thread_message` 原串追问、新独立任务用 `hub_dispatch_thread` 并行派发并可选启用 `scopePaths` 防冲突锁、**独立 Git Worktree 分支隔离（`useWorktree`）**及 **Goal / Swarm / Workflow / Plan / Boost / Grill-me / Teamwork / Browser** 执行模式。
    - **`PreToolUse` 引擎级安全护栏**：自动硬拦截讨论串修改 `scopePaths` 范围外文件、其他运行中讨论串已声明占用的文件以及项目 `blockedPaths` 敏感路径；可选对高危终端命令强制二次确认。
    - **`Stop` Hook 自动质检门禁（Quality Gate）**：对改动代码的讨论串在收尾前自动运行项目配置的验收命令（如 `npm test` / `npm run build`），失败自动带报错强制续跑修复直至通过或达到重试上限；同时保留 `fullyIdle` 防假完工门控、`[HUB_MEMORY]` 免工具记忆回传与多回调批量合并唤醒。
 
@@ -101,7 +101,7 @@
    - 本地 5 字段 Cron 定时巡查（唤醒协调者或按指定模型拉起新讨论串 + 原子 `last_slot` 防重 + 一键试跑）与默认隔离的跨项目只读授权白名单。
 
 6. **跨平台原生桌面强提醒 & 零报错平滑热更新**
-   - **Windows**：常驻任务栏动态数字托盘图标（无 BOM 原子配置 + 父进程看门狗 + 优雅退场无残留图标）+ 原生 WinRT Toast（遵循勿扰模式、清洗 ANSI 控制符）+ 任务栏闪烁。
+   - **Windows**：常驻任务栏极简 2×2 模块网格托盘图标（Per-Monitor-V2 高分屏锐利绘制、自动适配 Windows 11 浅/深色任务栏、活跃态叠加右下角彩色数字徽标 + 优雅退场无残留图标）+ 原生 WinRT Toast（遵循勿扰模式、清洗 ANSI 控制符）+ 任务栏闪烁。
    - **macOS**：零外部依赖（无需 Xcode CLT）遵循 HIG 规范的原生顶部菜单栏图标（`NSStatusBar` 模板 SF Symbol + 彩色圆点与等宽数字 + POSIX `$.kill` 零子进程开销 + 下拉摘要菜单与一键切回 Antigravity）+ 系统横幅与 Glass 提示音。
    - **Linux**：自动使用 `notify-send` 推送桌面通知。
    - **零限流在线热更新**：并行结合 `/releases/latest` 302 探测、`git ls-remote` 与 GitHub API；支持 Git fast-forward 或 POSIX 正斜杠 Release ZIP 校验安装（`node --check` 自检 + 全量备份 + 异常自动回滚）+ **响应后延迟触发 `RefreshMcpServers` 零报错平滑热重载**。
@@ -196,10 +196,12 @@ npm run build        # 编译 dist/app.html 与零依赖 dist/server.mjs
 npm run deploy       # 原子构建并部署到 ~/.gemini/config/plugins/project-hub
 npm run package      # 打包跨平台 POSIX 正斜杠 Release ZIP -> release/project-hub-v<version>.zip
 
-# 运行全部 9 套测试套件
+# 运行全部 11 套测试套件
 npm run test:core
 npm run test:hooks
 npm run test:smoke
+node test/modes_and_goal.test.mjs
+node test/v16_features.test.mjs
 node test/routines_and_diff.test.mjs
 node test/daemon_proxy.test.mjs
 node test/upgrade_and_updater.test.mjs
@@ -220,7 +222,7 @@ node test/v15_regressions.test.mjs
   - `Stop`-hook **Project Auto Quality Gate** running your verification command (e.g. `npm test` / `npm run build`) before worker completion with bounded auto-fix retry loops, seamlessly integrated with `/goal` forced completion loops;
   - **Real Git Worktree Isolation** (`useWorktree` / `hub_worktree_action` / `app_worktree_action`) with in-panel colored Diff viewer and safe-confirmed Merge & Remove;
   - Full worker mode matrix: **Goal**, **Swarm**, **Workflow** (native `run_workflow` Python orchestration), **Plan**, **Boost**, **Grill-me**, **Teamwork**, and **Browser**;
-  - Event-driven Chief-of-Staff Coordinator protocol (`1.6.0-v6`, explicitly forbidding unsolicited 15-minute polling timers), zero-token `metadata.user_markdown` inline progress pills, sub-2ms `ifNoneMatch` snapshot fast path, dual-tier `MEMORY.md` + topics diff hot-sync, 4-color token/cost analytics (`usage-monitor` SQLite reconciliation), cross-platform native alerts (**Windows tray + WinRT toast**, **zero-dep macOS `NSStatusBar`**, **Linux `notify-send`**), and zero-rate-limit GitHub hot-updates.
+  - Event-driven Chief-of-Staff Coordinator protocol (`1.6.0-v6`, auto-wakeup on completion with no unsolicited polling timers), zero-token `metadata.user_markdown` inline progress pills, sub-2ms `ifNoneMatch` snapshot fast path, dual-tier `MEMORY.md` + topics diff hot-sync, 4-color token/cost analytics (`usage-monitor` SQLite reconciliation), cross-platform native alerts (**Windows 11 DPI-aware adaptive tray + WinRT toast**, **zero-dep macOS `NSStatusBar`**, **Linux `notify-send`**), and zero-rate-limit GitHub hot-updates.
 
 ### Zero-Dependency Install
 No `npm install` needed — `dist/app.html` and `dist/server.mjs` are pre-bundled and hooks/sidecars run directly on Antigravity's built-in Node.js runtime:

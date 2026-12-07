@@ -22,6 +22,8 @@ Add-Type -TypeDefinition @"
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
 
 public static class HubTrayNative {
@@ -37,6 +39,7 @@ public static class HubTrayNative {
   public const uint FLASHW_ALL = 3;
   public const uint FLASHW_TIMERNOFG = 12;
   public const int SW_RESTORE = 9;
+  public const int SM_CXSMICON = 49;
 
   [DllImport("user32.dll")]
   public static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
@@ -50,8 +53,35 @@ public static class HubTrayNative {
   [DllImport("user32.dll")]
   public static extern bool IsIconic(IntPtr hWnd);
 
+  [DllImport("user32.dll")]
+  public static extern int GetSystemMetrics(int nIndex);
+
+  [DllImport("user32.dll")]
+  public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+  [DllImport("user32.dll")]
+  public static extern bool SetProcessDPIAware();
+
   [DllImport("user32.dll", CharSet = CharSet.Auto)]
   public static extern bool DestroyIcon(IntPtr handle);
+
+  public static void EnableCrispDpi() {
+    try {
+      // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+      if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return;
+    } catch {}
+    try {
+      SetProcessDPIAware();
+    } catch {}
+  }
+
+  public static int GetNativeTrayIconSize() {
+    try {
+      int sz = GetSystemMetrics(SM_CXSMICON);
+      if (sz >= 16 && sz <= 64) return sz;
+    } catch {}
+    return 32;
+  }
 
   public static void FlashHwnd(IntPtr hwnd, uint count, bool forceForeground) {
     if (hwnd == IntPtr.Zero) return;
@@ -71,29 +101,115 @@ public static class HubTrayNative {
     SetForegroundWindow(hwnd);
   }
 
-  public static Icon CreateBadgeIcon(Color bg, Color ring, string badgeText) {
-    using (var bmp = new Bitmap(32, 32))
+  private static GraphicsPath CreateRoundedRectPath(RectangleF rect, float radius) {
+    var path = new GraphicsPath();
+    float r = Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2f);
+    if (r <= 0.25f) {
+      path.AddRectangle(rect);
+      return path;
+    }
+    float d = r * 2f;
+    path.AddArc(rect.X, rect.Y, d, d, 180, 90);
+    path.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+    path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+    path.AddArc(rect.X, rect.Bottom - d, d, d, 90, 90);
+    path.CloseFigure();
+    return path;
+  }
+
+  private static void FillRoundedRect(Graphics g, Brush brush, RectangleF rect, float radius) {
+    using (var path = CreateRoundedRectPath(rect, radius)) {
+      g.FillPath(brush, path);
+    }
+  }
+
+  public static Bitmap RenderHubTrayBitmap(int size, bool isLightTaskbar, string mode, bool pulse, string badgeText) {
+    int s = Math.Max(16, Math.Min(128, size));
+    var bmp = new Bitmap(s, s, PixelFormat.Format32bppArgb);
     using (var g = Graphics.FromImage(bmp)) {
       g.SmoothingMode = SmoothingMode.AntiAlias;
+      g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+      g.PixelOffsetMode = PixelOffsetMode.HighQuality;
       g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
       g.Clear(Color.Transparent);
 
-      using (var brush = new SolidBrush(bg)) {
-        g.FillEllipse(brush, 2, 2, 28, 28);
-      }
-      using (var pen = new Pen(ring, 2.5f)) {
-        g.DrawEllipse(pen, 2, 2, 28, 28);
+      // Clean pixel-aligned 2x2 Hub grid geometry (matching assets/logo.svg & macOS menubar)
+      float pad = Math.Max(1.0f, (float)Math.Round(s * 0.08f));
+      float gap = Math.Max(2.0f, (float)Math.Round(s * 0.11f));
+      float cell = (s - pad * 2f - gap) / 2f;
+      float r = Math.Max(1.6f, cell * 0.30f);
+
+      Color primaryFill = isLightTaskbar ? Color.FromArgb(255, 24, 24, 27) : Color.FromArgb(255, 244, 244, 245);
+      Color softFill = isLightTaskbar ? Color.FromArgb(105, 24, 24, 27) : Color.FromArgb(102, 244, 244, 245);
+      Color accentTop;
+      Color accentBot;
+
+      if (mode == "waiting") {
+        accentTop = pulse ? Color.FromArgb(255, 251, 146, 60) : Color.FromArgb(255, 245, 158, 11);
+        accentBot = pulse ? Color.FromArgb(255, 234, 88, 12) : Color.FromArgb(255, 217, 119, 6);
+      } else if (mode == "ready") {
+        accentTop = Color.FromArgb(255, 52, 211, 153);
+        accentBot = Color.FromArgb(255, 16, 185, 129);
+      } else {
+        accentTop = isLightTaskbar ? Color.FromArgb(255, 59, 130, 246) : Color.FromArgb(255, 96, 165, 250);
+        accentBot = Color.FromArgb(255, 37, 99, 235);
       }
 
-      if (!string.IsNullOrEmpty(badgeText)) {
-        float fontSize = badgeText.Length > 1 ? 10.5f : 13.0f;
-        using (var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-        using (var textBrush = new SolidBrush(Color.White)) {
-          g.DrawString(badgeText, font, textBrush, new RectangleF(1, 2, 30, 29), sf);
+      var rTL = new RectangleF(pad, pad, cell, cell);
+      var rTR = new RectangleF(pad + cell + gap, pad, cell, cell);
+      var rBL = new RectangleF(pad, pad + cell + gap, cell, cell);
+      var rBR = new RectangleF(pad + cell + gap, pad + cell + gap, cell, cell);
+
+      using (var accentBrush = new LinearGradientBrush(rTL, accentTop, accentBot, LinearGradientMode.ForwardDiagonal)) {
+        FillRoundedRect(g, accentBrush, rTL, r);
+      }
+      using (var solidBrush = new SolidBrush(primaryFill)) {
+        FillRoundedRect(g, solidBrush, rTR, r);
+        FillRoundedRect(g, solidBrush, rBL, r);
+      }
+
+      if (mode == "idle") {
+        using (var softBrush = new SolidBrush(softFill)) {
+          FillRoundedRect(g, softBrush, rBR, r);
+        }
+      } else {
+        // Bottom-right quadrant cleanly transforms into a circular status badge (zero chipped tiles!)
+        Color badgeBg;
+        if (mode == "waiting") {
+          badgeBg = pulse ? Color.FromArgb(255, 234, 88, 12) : Color.FromArgb(255, 217, 119, 6);
+        } else if (mode == "working") {
+          badgeBg = Color.FromArgb(255, 37, 99, 235);
+        } else {
+          badgeBg = Color.FromArgb(255, 22, 163, 74);
+        }
+
+        bool showDigit = (s >= 22) && !string.IsNullOrEmpty(badgeText);
+        float expand = Math.Min(pad * 0.65f, s * 0.045f);
+        float badgeDiam = cell + expand * 2f;
+        float bx = rBR.X - expand * 0.4f;
+        float by = rBR.Y - expand * 0.4f;
+        if (bx + badgeDiam > s - 0.5f) bx = s - badgeDiam - 0.5f;
+        if (by + badgeDiam > s - 0.5f) by = s - badgeDiam - 0.5f;
+
+        using (var bBrush = new SolidBrush(badgeBg)) {
+          g.FillEllipse(bBrush, bx, by, badgeDiam, badgeDiam);
+        }
+
+        if (showDigit) {
+          float fontSize = badgeText.Length > 1 ? badgeDiam * 0.56f : badgeDiam * 0.72f;
+          using (var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel))
+          using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+          using (var tBrush = new SolidBrush(Color.White)) {
+            g.DrawString(badgeText, font, tBrush, new RectangleF(bx, by + 0.5f, badgeDiam, badgeDiam), sf);
+          }
         }
       }
+    }
+    return bmp;
+  }
 
+  public static Icon CreateHubTrayIcon(int size, bool isLightTaskbar, string mode, bool pulse, string badgeText) {
+    using (var bmp = RenderHubTrayBitmap(size, isLightTaskbar, mode, pulse, badgeText)) {
       IntPtr hIcon = bmp.GetHicon();
       Icon temp = Icon.FromHandle(hIcon);
       Icon cloned = (Icon)temp.Clone();
@@ -105,8 +221,21 @@ public static class HubTrayNative {
 }
 "@ -ReferencedAssemblies System.Windows.Forms, System.Drawing
 
+[HubTrayNative]::EnableCrispDpi()
+$script:nativeIconSize = [HubTrayNative]::GetNativeTrayIconSize()
+
 $statePath = Join-Path $DataDir "overlay-state.json"
 $prefsPath = Join-Path $DataDir "overlay-prefs.json"
+
+function Get-IsLightTaskbar {
+  try {
+    $reg = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" -Name "SystemUsesLightTheme" -ErrorAction SilentlyContinue
+    if ($null -ne $reg -and $null -ne $reg.SystemUsesLightTheme) {
+      return ([int]$reg.SystemUsesLightTheme -eq 1)
+    }
+  } catch {}
+  return $false
+}
 
 function Get-AntigravityHwnds {
   $all = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
@@ -162,11 +291,14 @@ $tray = New-Object System.Windows.Forms.NotifyIcon
 $tray.Visible = $true
 $script:iconCache = @{}
 $script:currentIcon = $null
+$script:isLightTaskbar = Get-IsLightTaskbar
 
-function Set-TrayIcon($bg, $ring, $badge) {
-  $key = "$($bg.ToArgb())|$($ring.ToArgb())|$badge"
+function Set-HubTrayIcon([string]$mode, [bool]$pulse, [string]$badge) {
+  $lightFlag = if ($script:isLightTaskbar) { "L" } else { "D" }
+  $pulseFlag = if ($pulse) { "1" } else { "0" }
+  $key = "$($script:nativeIconSize)|$lightFlag|$mode|$pulseFlag|$badge"
   if (-not $script:iconCache.ContainsKey($key)) {
-    if ($script:iconCache.Count -ge 24) {
+    if ($script:iconCache.Count -ge 28) {
       foreach ($k in @($script:iconCache.Keys)) {
         $ic = $script:iconCache[$k]
         if ($ic -and ($ic -ne $script:currentIcon)) {
@@ -175,7 +307,7 @@ function Set-TrayIcon($bg, $ring, $badge) {
         }
       }
     }
-    $script:iconCache[$key] = [HubTrayNative]::CreateBadgeIcon($bg, $ring, $badge)
+    $script:iconCache[$key] = [HubTrayNative]::CreateHubTrayIcon($script:nativeIconSize, $script:isLightTaskbar, $mode, $pulse, $badge)
   }
   $next = $script:iconCache[$key]
   if ($script:currentIcon -ne $next) {
@@ -184,7 +316,7 @@ function Set-TrayIcon($bg, $ring, $badge) {
   }
 }
 
-Set-TrayIcon ([System.Drawing.Color]::FromArgb(39, 39, 42)) ([System.Drawing.Color]::FromArgb(148, 163, 184)) "P"
+Set-HubTrayIcon "idle" $false ""
 $tray.Text = "Project Hub · 空闲"
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -253,6 +385,12 @@ $timer.Interval = 900
 $timer.Add_Tick({
   $script:tickCounter += 1
 
+  # Periodically re-check Windows 11 taskbar light/dark theme & icon DPI metric
+  if ($script:tickCounter % 6 -eq 0) {
+    $script:isLightTaskbar = Get-IsLightTaskbar
+    $script:nativeIconSize = [HubTrayNative]::GetNativeTrayIconSize()
+  }
+
   # Exit cleanly if parent hub-daemon process died unexpectedly (prevents orphan tray icon)
   if ($ParentPid -gt 1 -and ($script:tickCounter % 5 -eq 0)) {
     $parentAlive = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
@@ -283,7 +421,14 @@ $timer.Add_Tick({
   $miMute.Text = if ($prefs.muted) { "恢复提示音" } else { "静音提示音" }
 
   $st = Load-Json $statePath
-  if (-not $st) { return }
+  if (-not $st) {
+    $idleSig = "idle|$($script:isLightTaskbar)|$($script:nativeIconSize)"
+    if ($idleSig -ne $script:lastSig) {
+      $script:lastSig = $idleSig
+      Set-HubTrayIcon "idle" $false ""
+    }
+    return
+  }
 
   $waiting = [int]$st.waitingCount
   $working = [int]$st.workingCount
@@ -324,37 +469,29 @@ $timer.Add_Tick({
 
   $script:pulseTick = -not $script:pulseTick
   $pulseKey = if ($waiting -gt 0 -or $isTestActive) { if ($script:pulseTick) { "1" } else { "0" } } else { "0" }
-  $sig = "$waiting|$working|$ready|$isTestActive|$pulseKey|$($st.highlightText)"
+  $sig = "$waiting|$working|$ready|$isTestActive|$pulseKey|$($script:isLightTaskbar)|$($script:nativeIconSize)|$($st.highlightText)"
 
   if ($sig -ne $script:lastSig) {
     $script:lastSig = $sig
     if ($waiting -gt 0 -or $isTestActive) {
-      $bg = if ($script:pulseTick) { [System.Drawing.Color]::FromArgb(234, 88, 12) } else { [System.Drawing.Color]::FromArgb(180, 83, 9) }
-      $ring = [System.Drawing.Color]::FromArgb(253, 224, 71)
       $badge = if ($waiting -gt 9) { "9+" } elseif ($waiting -gt 0) { "$waiting" } else { "!" }
-      Set-TrayIcon $bg $ring $badge
+      Set-HubTrayIcon "waiting" $script:pulseTick $badge
       $hl = if ($st.highlightText) { $st.highlightText } else { "有讨论串等待您处理" }
       $tip = if ($waiting -gt 0) { "Project Hub · 待处理 $waiting · $hl" } else { "Project Hub · 测试提醒 · $hl" }
-      $statusLine = if ($waiting -gt 0) { "⚠ 待处理 $waiting · $hl" } else { "🔔 测试提醒 · $hl" }
+      $statusLine = if ($waiting -gt 0) { "待处理 $waiting · $hl" } else { "测试提醒 · $hl" }
       $miStatus.Text = Truncate-Safe $statusLine 60
     } elseif ($working -gt 0) {
-      $bg = [System.Drawing.Color]::FromArgb(37, 99, 235)
-      $ring = [System.Drawing.Color]::FromArgb(147, 197, 253)
       $badge = if ($working -gt 9) { "9+" } else { "$working" }
-      Set-TrayIcon $bg $ring $badge
+      Set-HubTrayIcon "working" $false $badge
       $tip = "Project Hub · 运行 $working" + $(if ($ready -gt 0) { " · 待查 $ready" } else { "" })
       $miStatus.Text = $tip
     } elseif ($ready -gt 0) {
-      $bg = [System.Drawing.Color]::FromArgb(22, 163, 74)
-      $ring = [System.Drawing.Color]::FromArgb(134, 239, 172)
       $badge = if ($ready -gt 9) { "9+" } else { "$ready" }
-      Set-TrayIcon $bg $ring $badge
+      Set-HubTrayIcon "ready" $false $badge
       $tip = "Project Hub · 待查收 $ready"
       $miStatus.Text = $tip
     } else {
-      $bg = [System.Drawing.Color]::FromArgb(39, 39, 42)
-      $ring = [System.Drawing.Color]::FromArgb(148, 163, 184)
-      Set-TrayIcon $bg $ring "P"
+      Set-HubTrayIcon "idle" $false ""
       $tip = "Project Hub · 空闲"
       $miStatus.Text = "状态：Project Hub · 空闲"
     }
