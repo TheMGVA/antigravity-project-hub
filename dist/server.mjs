@@ -2473,8 +2473,8 @@ var require_utils = __commonJS({
         str[i] === token && ind++;
       return ind;
     }
-    function removeDotSegments(path14) {
-      let input2 = path14, output2 = [], nextSlash = -1, len = 0;
+    function removeDotSegments(path15) {
+      let input2 = path15, output2 = [], nextSlash = -1, len = 0;
       for (; len = input2.length; ) {
         if (len === 1) {
           if (input2 === ".")
@@ -2529,10 +2529,10 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path14) {
-      if (path14 === "" || path14[0] === "/")
-        return removeDotSegments(path14);
-      let segments = path14.split("/"), last = segments.length - 1, output2 = [], trailingDirectory = !1;
+    function removeDotSegmentsRelative(path15) {
+      if (path15 === "" || path15[0] === "/")
+        return removeDotSegments(path15);
+      let segments = path15.split("/"), last = segments.length - 1, output2 = [], trailingDirectory = !1;
       for (let i = 0; i <= last; i++) {
         let segment = segments[i];
         segment === "." || segment === ".." ? (segment === ".." && (output2.length !== 0 && output2[output2.length - 1] !== ".." ? output2.pop() : output2.push("..")), trailingDirectory = i === last) : output2.push(segment);
@@ -2777,8 +2777,8 @@ var require_schemes = __commonJS({
     }
     function wsSerialize(wsComponent) {
       if ((wsComponent.port === (wsIsSecure(wsComponent) ? 443 : 80) || wsComponent.port === "") && (wsComponent.port = void 0), typeof wsComponent.secure == "boolean" && (wsComponent.scheme = wsComponent.secure ? "wss" : "ws", wsComponent.secure = void 0), wsComponent.resourceName) {
-        let queryIndex = wsComponent.resourceName.indexOf("?"), path14 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path14 && path14 !== "/" ? path14 : void 0, wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1), wsComponent.resourceName = void 0;
+        let queryIndex = wsComponent.resourceName.indexOf("?"), path15 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path15 && path15 !== "/" ? path15 : void 0, wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1), wsComponent.resourceName = void 0;
       }
       return wsComponent.fragment = void 0, wsComponent;
     }
@@ -5415,11 +5415,11 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs15, exportName) {
+    function addFormats(ajv, list, fs16, exportName) {
       var _a3, _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 || (_b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`);
       for (let f of list)
-        ajv.addFormat(f, fs15[f]);
+        ajv.addFormat(f, fs16[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: !0 });
@@ -5429,8 +5429,8 @@ var require_dist = __commonJS({
 
 // src/server/index.mjs
 import crypto5 from "node:crypto";
-import fs14 from "node:fs";
-import path13 from "node:path";
+import fs15 from "node:fs";
+import path14 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // node_modules/zod/v3/helpers/util.js
@@ -5682,7 +5682,7 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  let { data, path: path14, errorMaps, issueData } = params, fullPath = [...path14, ...issueData.path || []], fullIssue = {
+  let { data, path: path15, errorMaps, issueData } = params, fullPath = [...path15, ...issueData.path || []], fullIssue = {
     ...issueData,
     path: fullPath
   };
@@ -5771,8 +5771,8 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path14, key) {
-    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path14, this._key = key;
+  constructor(parent, value, path15, key) {
+    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path15, this._key = key;
   }
   get path() {
     return this._cachedPath.length || (Array.isArray(this._key) ? this._cachedPath.push(...this._path, ...this._key) : this._cachedPath.push(...this._path, this._key)), this._cachedPath;
@@ -8755,8 +8755,8 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path14) {
-  return path14 ? path14.reduce((acc, key) => acc?.[key], obj) : obj;
+function getElementAtPath(obj, path15) {
+  return path15 ? path15.reduce((acc, key) => acc?.[key], obj) : obj;
 }
 function promiseAllObject(promisesObj) {
   let keys = Object.keys(promisesObj), promises = keys.map((key) => promisesObj[key]);
@@ -8994,10 +8994,10 @@ function explicitlyAborted(x, startIndex = 0) {
       return !0;
   return !1;
 }
-function prefixIssues(path14, issues) {
+function prefixIssues(path15, issues) {
   return issues.map((iss) => {
     var _a3;
-    return (_a3 = iss).path ?? (_a3.path = []), iss.path.unshift(path14), iss;
+    return (_a3 = iss).path ?? (_a3.path = []), iss.path.unshift(path15), iss;
   });
 }
 function unwrapMessage(message) {
@@ -9330,16 +9330,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
   return { formErrors, fieldErrors };
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
-  let fieldErrors = { _errors: [] }, processError = (error63, path14 = []) => {
+  let fieldErrors = { _errors: [] }, processError = (error63, path15 = []) => {
     for (let issue2 of error63.issues)
       if (issue2.code === "invalid_union" && issue2.errors.length)
-        issue2.errors.map((issues) => processError({ issues }, [...path14, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path15, ...issue2.path]));
       else if (issue2.code === "invalid_key")
-        processError({ issues: issue2.issues }, [...path14, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       else if (issue2.code === "invalid_element")
-        processError({ issues: issue2.issues }, [...path14, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       else {
-        let fullpath = [...path14, ...issue2.path];
+        let fullpath = [...path15, ...issue2.path];
         if (fullpath.length === 0)
           fieldErrors._errors.push(mapper(issue2));
         else {
@@ -9365,17 +9365,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
   return processError(error62), fieldErrors;
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
-  let result = { errors: [] }, processError = (error63, path14 = []) => {
+  let result = { errors: [] }, processError = (error63, path15 = []) => {
     var _a3;
     for (let issue2 of error63.issues)
       if (issue2.code === "invalid_union" && issue2.errors.length)
-        issue2.errors.map((issues) => processError({ issues }, [...path14, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path15, ...issue2.path]));
       else if (issue2.code === "invalid_key")
-        processError({ issues: issue2.issues }, [...path14, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       else if (issue2.code === "invalid_element")
-        processError({ issues: issue2.issues }, [...path14, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       else {
-        let fullpath = [...path14, ...issue2.path];
+        let fullpath = [...path15, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -9395,8 +9395,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
   return processError(error62), result;
 }
 function toDotPath(_path) {
-  let segs = [], path14 = _path.map((seg) => typeof seg == "object" ? seg.key : seg);
-  for (let seg of path14)
+  let segs = [], path15 = _path.map((seg) => typeof seg == "object" ? seg.key : seg);
+  for (let seg of path15)
     typeof seg == "number" ? segs.push(`[${seg}]`) : typeof seg == "symbol" ? segs.push(`[${JSON.stringify(String(seg))}]`) : /[^\w$]/.test(seg) ? segs.push(`[${JSON.stringify(seg)}]`) : (segs.length && segs.push("."), segs.push(seg));
   return segs.join("");
 }
@@ -21176,8 +21176,8 @@ function normalizeObjectSchema(schema) {
       return schema;
   }
 }
-function getDotPath(path14) {
-  return path14.length === 0 ? "object root" : path14.reduce((acc, seg, index) => index === 0 ? String(seg) : typeof seg == "number" ? `${acc}[${seg}]` : `${acc}.${seg}`, "");
+function getDotPath(path15) {
+  return path15.length === 0 ? "object root" : path15.reduce((acc, seg, index) => index === 0 ? String(seg) : typeof seg == "number" ? `${acc}[${seg}]` : `${acc}.${seg}`, "");
 }
 function getParseErrorMessage(error62) {
   if (error62 && typeof error62 == "object") {
@@ -23126,12 +23126,12 @@ function decodeJSONPointerSegment(segment) {
 function resolveRef(ref, ctx) {
   if (!ref.startsWith("#"))
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
-  let path14 = ref.slice(1).split("/").filter(Boolean);
-  if (path14.length === 0)
+  let path15 = ref.slice(1).split("/").filter(Boolean);
+  if (path15.length === 0)
     return ctx.rootSchema;
   let defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path14[0] === defsKey) {
-    let key = path14[1] === void 0 ? void 0 : decodeJSONPointerSegment(path14[1]);
+  if (path15[0] === defsKey) {
+    let key = path15[1] === void 0 ? void 0 : decodeJSONPointerSegment(path15[1]);
     if (!key || !ctx.defs[key])
       throw new Error(`Reference not found: ${ref}`);
     return ctx.defs[key];
@@ -28016,8 +28016,8 @@ var StdioServerTransport = class {
 };
 
 // src/core/registry.mjs
-import fs3 from "node:fs";
-import path2 from "node:path";
+import fs4 from "node:fs";
+import path3 from "node:path";
 
 // src/core/paths.mjs
 import fs from "node:fs";
@@ -28197,7 +28197,7 @@ function nowIso() {
 }
 
 // src/core/db.mjs
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import crypto2 from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
@@ -28259,6 +28259,258 @@ function parseCron(expr) {
   };
 }
 
+// src/core/modes.mjs
+import fs2 from "node:fs";
+import os2 from "node:os";
+import path2 from "node:path";
+var DEFAULT_GOAL_MAX_ROUNDS = 6, MIN_GOAL_MAX_ROUNDS = 1, MAX_GOAL_MAX_ROUNDS = 20, THREAD_MODES = [
+  {
+    id: "goal",
+    cmd: "/goal",
+    label: "Goal \u95ED\u73AF",
+    shortLabel: "Goal",
+    tone: "purple",
+    quotaHeavy: !1,
+    description: "\u5F3A\u5236\u76EE\u6807\u95ED\u73AF\u6A21\u5F0F\uFF1AStop Hook \u81EA\u52A8\u62E6\u622A\u672A\u8FBE\u6807\u7684\u63D0\u524D\u9000\u51FA\u5E76\u7763\u4FC3\u590D\u6838\u81EA\u68C0\uFF0C\u76F4\u81F3\u8F93\u51FA\u5B8C\u6210\u6807\u8BB0"
+  },
+  {
+    id: "swarm",
+    cmd: "/swarm",
+    label: "Swarm \u8702\u7FA4",
+    shortLabel: "Swarm",
+    tone: "amber",
+    quotaHeavy: !0,
+    description: "\u539F\u751F\u591A\u4EE3\u7406\u8702\u7FA4\u6A21\u5F0F\uFF1A\u4EC5\u9650\u7528\u6237\u660E\u786E\u6388\u6743\u65F6\u542F\u7528\uFF0C\u8BFB\u53D6 native_swarm \u6280\u80FD\u5E76\u62C9\u8D77\u591A Worker \u770B\u677F\u5E76\u884C\u534F\u4F5C\uFF08\u914D\u989D\u6D88\u8017\u8F83\u9AD8\uFF09"
+  },
+  {
+    id: "plan",
+    cmd: "/plan",
+    label: "\u5148\u51FA\u65B9\u6848",
+    shortLabel: "Plan",
+    tone: "blue",
+    quotaHeavy: !1,
+    description: "\u5148\u68B3\u7406\u4EE3\u7801\u5E76\u8F93\u51FA\u5206\u6B65\u5B9E\u65BD\u65B9\u6848\u7B49\u5F85\u786E\u8BA4\uFF0C\u786E\u8BA4\u524D\u6682\u4E0D\u4FEE\u6539\u4EE3\u7801"
+  },
+  {
+    id: "boost",
+    cmd: "/boost",
+    label: "\u6DF1\u5EA6\u601D\u8003",
+    shortLabel: "Boost",
+    tone: "blue",
+    quotaHeavy: !1,
+    description: "\u6DF1\u5EA6\u63A8\u7406\u3001\u591A\u89C6\u89D2\u65B9\u6848\u6743\u8861\u4E0E\u4E25\u683C\u8FB9\u754C\u81EA\u67E5\u9A8C\u8BC1\u6A21\u5F0F"
+  },
+  {
+    id: "grill-me",
+    cmd: "/grill-me",
+    label: "\u8FFD\u95EE\u5BF9\u9F50",
+    shortLabel: "Grill-me",
+    tone: "gray",
+    quotaHeavy: !1,
+    description: "\u50CF\u8D44\u6DF1\u67B6\u6784\u5E08\u4E00\u6837\u5148\u5C31\u5173\u952E\u8BBE\u8BA1\u51B3\u7B56\u4E0E\u8FB9\u754C\u6761\u4EF6\u9010\u9879\u8FFD\u95EE\u5BF9\u9F50\uFF0C\u786E\u8BA4\u540E\u518D\u52A8\u624B"
+  },
+  {
+    id: "teamwork",
+    cmd: "/teamwork",
+    label: "\u591A\u5B50\u4EE3\u7406",
+    shortLabel: "Teamwork",
+    tone: "teal",
+    quotaHeavy: !1,
+    description: "\u62C6\u5206\u72EC\u7ACB\u5E76\u884C\u5B50\u4EFB\u52A1\u5E76\u59D4\u6D3E invoke_subagent \u534F\u540C\u5B8C\u6210\u4E0E\u4EA4\u53C9\u9A8C\u8BC1"
+  },
+  {
+    id: "browser",
+    cmd: "/browser",
+    label: "\u6D4F\u89C8\u5668\u5B9E\u6D4B",
+    shortLabel: "Browser",
+    tone: "teal",
+    quotaHeavy: !1,
+    description: "\u59D4\u6D3E\u5185\u7F6E browser \u5B50\u4EE3\u7406\u6253\u5F00\u76EE\u6807\u9875\u9762\u5E76\u5B9E\u9645\u4EA4\u4E92\u9A8C\u6536"
+  },
+  {
+    id: "learn",
+    cmd: "/learn",
+    label: "\u7ECF\u9A8C\u6C89\u6DC0",
+    shortLabel: "Learn",
+    tone: "gray",
+    quotaHeavy: !1,
+    description: "\u63D0\u70BC\u672C\u8F6E\u7EA0\u504F\u7ECF\u9A8C\u4E0E\u907F\u5751\u89C4\u8303\u5E76\u9644 [HUB_MEMORY] \u6C89\u6DC0\u5230\u9879\u76EE\u8BB0\u5FC6"
+  },
+  {
+    id: "schedule",
+    cmd: "/schedule",
+    label: "\u5B9A\u65F6\u5DE1\u67E5",
+    shortLabel: "Schedule",
+    tone: "gray",
+    quotaHeavy: !1,
+    description: "\u8BBE\u8BA1\u6216\u914D\u7F6E\u5468\u671F\u5DE1\u67E5/\u5B9A\u65F6\u63D0\u9192\u65B9\u6848\uFF08hub_routine_upsert \u6216 schedule\uFF09"
+  }
+], THREAD_MODE_IDS = THREAD_MODES.map((m) => m.id), THREAD_MODE_MAP = new Map(THREAD_MODES.map((m) => [m.id, m])), MODE_ALIASES = /* @__PURE__ */ new Map([
+  ["goal", "goal"],
+  ["swarm", "swarm"],
+  ["plan", "plan"],
+  ["boost", "boost"],
+  ["grill-me", "grill-me"],
+  ["grill_me", "grill-me"],
+  ["grill", "grill-me"],
+  ["teamwork", "teamwork"],
+  ["browser", "browser"],
+  ["learn", "learn"],
+  ["schedule", "schedule"]
+]), NATIVE_ONLY_COMMANDS = /* @__PURE__ */ new Set(["compact"]);
+function clampGoalMaxRounds(val) {
+  let n = Number(val);
+  return Number.isFinite(n) ? Math.max(MIN_GOAL_MAX_ROUNDS, Math.min(MAX_GOAL_MAX_ROUNDS, Math.round(n))) : DEFAULT_GOAL_MAX_ROUNDS;
+}
+function normalizeModeId(raw) {
+  if (!raw || typeof raw != "string") return null;
+  let cleaned = raw.trim().replace(/^\/+/, "").toLowerCase();
+  return MODE_ALIASES.get(cleaned) || null;
+}
+function normalizeModesList(rawModes) {
+  if (!Array.isArray(rawModes)) return [];
+  let set2 = /* @__PURE__ */ new Set();
+  for (let item of rawModes) {
+    let id = normalizeModeId(String(item || ""));
+    id && set2.add(id);
+  }
+  return THREAD_MODE_IDS.filter((id) => set2.has(id));
+}
+function readSkillNameFromMd(skillMdPath) {
+  try {
+    let fmMatch = fs2.readFileSync(skillMdPath, "utf8").slice(0, 1200).match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (fmMatch) {
+      let nameMatch = fmMatch[1].match(/^name:\s*(.+)$/m);
+      if (nameMatch) return nameMatch[1].trim().replace(/^["']|["']$/g, "");
+    }
+  } catch {
+  }
+  return path2.basename(path2.dirname(skillMdPath));
+}
+function discoverSkillPathMap(projectDefaultDir = "") {
+  let map2 = /* @__PURE__ */ new Map(), addDir = (skillsDir, sourceTag, { skipInternalSwarm = !1 } = {}) => {
+    if (!(!skillsDir || !fs2.existsSync(skillsDir)))
+      try {
+        for (let ent of fs2.readdirSync(skillsDir, { withFileTypes: !0 })) {
+          if (!ent.isDirectory() || skipInternalSwarm && (ent.name === "swarm_monitor" || ent.name === "swarm_pane" || ent.name === "swarm_narrator" || ent.name === "native_swarm"))
+            continue;
+          let md = path2.join(skillsDir, ent.name, "SKILL.md");
+          if (!fs2.existsSync(md)) continue;
+          let skillName = readSkillNameFromMd(md), key = skillName.toLowerCase();
+          map2.has(key) || map2.set(key, { name: skillName, path: md, sourceTag });
+          let dirKey = ent.name.toLowerCase();
+          map2.has(dirKey) || map2.set(dirKey, { name: skillName, path: md, sourceTag });
+        }
+      } catch {
+      }
+  };
+  projectDefaultDir && (addDir(path2.join(projectDefaultDir, ".agents", "skills"), "\u5DE5\u4F5C\u533A\u6280\u80FD"), addDir(path2.join(projectDefaultDir, ".agent", "skills"), "\u5DE5\u4F5C\u533A\u6280\u80FD"), addDir(path2.join(projectDefaultDir, ".gemini", "skills"), "\u5DE5\u4F5C\u533A\u6280\u80FD")), addDir(path2.join(os2.homedir(), ".gemini", "config", "skills"), "\u7528\u6237\u6280\u80FD");
+  let pluginsDir = path2.join(os2.homedir(), ".gemini", "config", "plugins");
+  if (fs2.existsSync(pluginsDir))
+    try {
+      for (let ent of fs2.readdirSync(pluginsDir, { withFileTypes: !0 }))
+        ent.isDirectory() && addDir(path2.join(pluginsDir, ent.name, "skills"), `\u63D2\u4EF6 ${ent.name}`);
+    } catch {
+    }
+  return addDir(path2.join(os2.homedir(), ".gemini", "antigravity", "builtin", "skills"), "\u5185\u7F6E\u6280\u80FD", {
+    skipInternalSwarm: !0
+  }), map2;
+}
+function resolveThreadModesAndSkills({
+  text = "",
+  modes = [],
+  skills = [],
+  goalMaxRounds,
+  projectDefaultDir = ""
+} = {}) {
+  let warnings = [], modeSet = /* @__PURE__ */ new Set(), skillMap = discoverSkillPathMap(projectDefaultDir), resolvedSkillsMap = /* @__PURE__ */ new Map(), addSkillByName = (rawName, explicitPath = "") => {
+    let cleaned = String(rawName || "").trim().replace(/^\/+/, "");
+    if (!cleaned) return !1;
+    let key = cleaned.toLowerCase();
+    if (explicitPath && fs2.existsSync(explicitPath))
+      return resolvedSkillsMap.set(key, { name: cleaned, path: explicitPath }), !0;
+    let found = skillMap.get(key);
+    return found ? (resolvedSkillsMap.set(found.name.toLowerCase(), { name: found.name, path: found.path }), !0) : !1;
+  };
+  for (let m of Array.isArray(modes) ? modes : []) {
+    let raw = String(m || "").trim().replace(/^\/+/, "").toLowerCase();
+    if (!raw) continue;
+    if (NATIVE_ONLY_COMMANDS.has(raw)) {
+      warnings.push(`/${raw} \u4E3A Antigravity \u539F\u751F\u5BA2\u6237\u7AEF\u4E13\u5C5E\u6307\u4EE4\uFF0C\u65E0\u6CD5\u7ECF API \u8FDC\u7A0B\u89E6\u53D1\uFF0C\u8BF7\u70B9\u51FB\u8BA8\u8BBA\u4E32\u94FE\u63A5\u5728\u539F\u751F\u804A\u5929\u6846\u4E2D\u8F93\u5165\u3002`);
+      continue;
+    }
+    let canonical = normalizeModeId(raw);
+    canonical ? modeSet.add(canonical) : addSkillByName(raw) || warnings.push(`\u672A\u8BC6\u522B\u7684\u6267\u884C\u6A21\u5F0F\uFF1A${m}`);
+  }
+  for (let s of Array.isArray(skills) ? skills : [])
+    if (s && typeof s == "object" && s.name)
+      addSkillByName(s.name, s.path || "") || warnings.push(`\u672A\u5728\u672C\u673A\u627E\u5230\u6280\u80FD\u300C${s.name}\u300D\u7684 SKILL.md`);
+    else if (typeof s == "string" && s.trim()) {
+      let cleaned = s.trim().replace(/^\/+/, "");
+      addSkillByName(cleaned) || warnings.push(`\u672A\u5728\u672C\u673A\u627E\u5230\u6280\u80FD\u300C${cleaned}\u300D\u7684 SKILL.md`);
+    }
+  let remaining = String(text || ""), extractedCount = 0;
+  for (; extractedCount < 8; ) {
+    let match = remaining.match(/^\s*\/([a-z][a-z0-9_-]{1,40})(?=\s|$)/i);
+    if (!match) break;
+    let token = match[1].toLowerCase();
+    if (NATIVE_ONLY_COMMANDS.has(token)) {
+      warnings.push(`/${token} \u4E3A Antigravity \u539F\u751F\u5BA2\u6237\u7AEF\u4E13\u5C5E\u6307\u4EE4\uFF0C\u65E0\u6CD5\u7ECF API \u8FDC\u7A0B\u89E6\u53D1\uFF0C\u8BF7\u70B9\u51FB\u8BA8\u8BBA\u4E32\u94FE\u63A5\u5728\u539F\u751F\u804A\u5929\u6846\u4E2D\u8F93\u5165\u3002`), remaining = remaining.slice(match[0].length), extractedCount++;
+      continue;
+    }
+    let canonical = normalizeModeId(token);
+    if (canonical) {
+      modeSet.add(canonical), remaining = remaining.slice(match[0].length), extractedCount++;
+      continue;
+    }
+    if (addSkillByName(token)) {
+      remaining = remaining.slice(match[0].length), extractedCount++;
+      continue;
+    }
+    break;
+  }
+  let finalModes = THREAD_MODE_IDS.filter((id) => modeSet.has(id)), finalSkills = [...resolvedSkillsMap.values()];
+  return {
+    cleanText: remaining.trim() || (finalModes.length > 0 || finalSkills.length > 0 ? "\u8BF7\u6309\u5DF2\u542F\u7528\u7684\u6267\u884C\u6A21\u5F0F\u7EE7\u7EED\u63A8\u8FDB\u5E76\u5B8C\u6210\u5F53\u524D\u4EFB\u52A1\u3002" : String(text || "").trim()),
+    modes: finalModes,
+    skills: finalSkills,
+    goalMaxRounds: clampGoalMaxRounds(goalMaxRounds),
+    warnings: [...new Set(warnings)]
+  };
+}
+function buildInitialModeMeta({ modes = [], skills = [], goalMaxRounds, prevMeta = null, resetGoal = !1 } = {}) {
+  let prev = prevMeta && typeof prevMeta == "object" ? prevMeta : {}, hasGoal = modes.includes("goal"), maxRounds = clampGoalMaxRounds(goalMaxRounds ?? prev.goal?.maxRounds ?? DEFAULT_GOAL_MAX_ROUNDS), goal = prev.goal && typeof prev.goal == "object" ? { ...prev.goal } : null;
+  hasGoal ? !goal || resetGoal || goal.completed || goal.cancelled ? goal = {
+    active: !0,
+    count: 0,
+    maxRounds,
+    completed: !1,
+    cancelled: !1
+  } : goal.maxRounds = maxRounds : goal && goal.active && (goal = {
+    ...goal,
+    active: !1,
+    cancelled: !0
+  });
+  let prevSkills = Array.isArray(prev.skills) ? prev.skills : [], mergedSkillsMap = /* @__PURE__ */ new Map();
+  for (let s of [...prevSkills, ...Array.isArray(skills) ? skills : []])
+    s && s.name && s.path && mergedSkillsMap.set(String(s.name).toLowerCase(), { name: String(s.name), path: String(s.path) });
+  return {
+    modesRev: Number(prev.modesRev || 0) + 1,
+    skills: [...mergedSkillsMap.values()],
+    ...goal ? { goal } : {}
+  };
+}
+function formatModesSummaryLine(modes = [], skills = []) {
+  let parts = [];
+  for (let id of normalizeModesList(modes)) {
+    let def = THREAD_MODE_MAP.get(id);
+    def && parts.push(`${def.cmd} (${def.label})`);
+  }
+  for (let s of Array.isArray(skills) ? skills : [])
+    s?.name && parts.push(`/${s.name} (\u6280\u80FD)`);
+  return parts.join(" + ");
+}
+
 // src/core/db.mjs
 var initializedDbPaths = /* @__PURE__ */ new Set(), VALID_STATUS_SET = /* @__PURE__ */ new Set([
   "working",
@@ -28278,7 +28530,7 @@ var initializedDbPaths = /* @__PURE__ */ new Set(), VALID_STATUS_SET = /* @__PUR
 function initProjectDb(defaultDir) {
   let paths = getProjectHubPaths(defaultDir);
   ensureDir(paths.hubDir);
-  let dbPath = paths.stateDb, normDbKey = normalizePathWin(dbPath), needsInit = !initializedDbPaths.has(normDbKey) || !fs2.existsSync(dbPath), db = new DatabaseSync(dbPath);
+  let dbPath = paths.stateDb, normDbKey = normalizePathWin(dbPath), needsInit = !initializedDbPaths.has(normDbKey) || !fs3.existsSync(dbPath), db = new DatabaseSync(dbPath);
   try {
     if (db.exec("PRAGMA busy_timeout = 8000; PRAGMA synchronous = NORMAL;"), needsInit) {
       db.exec(`
@@ -28299,6 +28551,8 @@ function initProjectDb(defaultDir) {
           artifacts_json TEXT NOT NULL DEFAULT '[]',
           token_usage_json TEXT NOT NULL DEFAULT '{}',
           scope_paths_json TEXT NOT NULL DEFAULT '[]',
+          modes_json TEXT NOT NULL DEFAULT '[]',
+          mode_meta_json TEXT NOT NULL DEFAULT '{}',
           pinned INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
@@ -28332,7 +28586,7 @@ function initProjectDb(defaultDir) {
         CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at DESC);
       `);
       let threadCols = db.prepare("PRAGMA table_info(threads)").all().map((c) => c.name);
-      threadCols.includes("scope_paths_json") || db.exec("ALTER TABLE threads ADD COLUMN scope_paths_json TEXT NOT NULL DEFAULT '[]'"), threadCols.includes("pinned") || db.exec("ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+      threadCols.includes("scope_paths_json") || db.exec("ALTER TABLE threads ADD COLUMN scope_paths_json TEXT NOT NULL DEFAULT '[]'"), threadCols.includes("pinned") || db.exec("ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"), threadCols.includes("modes_json") || db.exec("ALTER TABLE threads ADD COLUMN modes_json TEXT NOT NULL DEFAULT '[]'"), threadCols.includes("mode_meta_json") || db.exec("ALTER TABLE threads ADD COLUMN mode_meta_json TEXT NOT NULL DEFAULT '{}'");
       let cols = db.prepare("PRAGMA table_info(routines)").all().map((c) => c.name);
       cols.includes("model") || db.exec("ALTER TABLE routines ADD COLUMN model TEXT NOT NULL DEFAULT 'inherit'"), cols.includes("last_slot") || db.exec("ALTER TABLE routines ADD COLUMN last_slot TEXT DEFAULT ''"), initializedDbPaths.add(normDbKey);
     }
@@ -28347,7 +28601,7 @@ function initProjectDb(defaultDir) {
 }
 function hydrateThread(row) {
   if (!row) return null;
-  let artifacts = [], tokenUsage = {}, scopePaths = [];
+  let artifacts = [], tokenUsage = {}, scopePaths = [], modes = [], modeMeta = {};
   try {
     artifacts = JSON.parse(row.artifacts_json || "[]");
   } catch {
@@ -28359,6 +28613,15 @@ function hydrateThread(row) {
   try {
     let parsed = JSON.parse(row.scope_paths_json || "[]");
     Array.isArray(parsed) && (scopePaths = parsed.map((s) => String(s || "").trim()).filter(Boolean));
+  } catch {
+  }
+  try {
+    modes = normalizeModesList(JSON.parse(row.modes_json || "[]"));
+  } catch {
+  }
+  try {
+    let parsedMeta = JSON.parse(row.mode_meta_json || "{}");
+    parsedMeta && typeof parsedMeta == "object" && !Array.isArray(parsedMeta) && (modeMeta = parsedMeta);
   } catch {
   }
   return {
@@ -28377,6 +28640,8 @@ function hydrateThread(row) {
     artifacts,
     tokenUsage,
     scopePaths,
+    modes,
+    modeMeta,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -28402,9 +28667,11 @@ function createThreadRecord(defaultDir, {
   unread = !1,
   pinned = !1,
   tokenUsage = {},
-  scopePaths = []
+  scopePaths = [],
+  modes = [],
+  modeMeta = {}
 }) {
-  let threadId = id || `th_${crypto2.randomBytes(5).toString("hex")}`, now = nowIso(), cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [], safeStatus = VALID_STATUS_SET.has(status) ? status : "working", tokenUsageJson = JSON.stringify(tokenUsage && typeof tokenUsage == "object" ? tokenUsage : {});
+  let threadId = id || `th_${crypto2.randomBytes(5).toString("hex")}`, now = nowIso(), cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [], cleanModes = normalizeModesList(modes), safeModeMeta = modeMeta && typeof modeMeta == "object" && !Array.isArray(modeMeta) ? modeMeta : {}, safeStatus = VALID_STATUS_SET.has(status) ? status : "working", tokenUsageJson = JSON.stringify(tokenUsage && typeof tokenUsage == "object" ? tokenUsage : {});
   return withProjectDb(defaultDir, (db) => {
     if (conversationId) {
       let existing = db.prepare("SELECT id, title FROM threads WHERE conversation_id = ?").get(conversationId);
@@ -28415,8 +28682,8 @@ function createThreadRecord(defaultDir, {
       INSERT INTO threads (
         id, conversation_id, title, brief, model, work_dir, worktree_branch,
         status, status_summary, waiting_reason, unread, pinned, artifacts_json, token_usage_json,
-        scope_paths_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '[]', ?, ?, ?, ?)
+        scope_paths_json, modes_json, mode_meta_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '[]', ?, ?, ?, ?, ?, ?)
     `).run(
       threadId,
       conversationId || null,
@@ -28431,6 +28698,8 @@ function createThreadRecord(defaultDir, {
       pinned ? 1 : 0,
       tokenUsageJson,
       JSON.stringify(cleanScopes),
+      JSON.stringify(cleanModes),
+      JSON.stringify(safeModeMeta),
       now,
       now
     );
@@ -28440,7 +28709,7 @@ function createThreadRecord(defaultDir, {
 }
 function getProjectThreadCounts(defaultDir) {
   let paths = getProjectHubPaths(defaultDir);
-  return fs2.existsSync(paths.stateDb) ? withProjectDb(defaultDir, (db) => {
+  return fs3.existsSync(paths.stateDb) ? withProjectDb(defaultDir, (db) => {
     let rows = db.prepare("SELECT status, COUNT(*) AS cnt FROM threads WHERE status != 'resolved' GROUP BY status").all(), waitingCount = 0, workingCount = 0, readyCount = 0, idleCount = 0;
     for (let r of rows) {
       let n = Number(r.cnt || 0);
@@ -28490,7 +28759,7 @@ function updateThreadRecord(defaultDir, threadIdOrConvId, patch = {}) {
         let cleanScopes = patch.scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12);
         sets.push("scope_paths_json = ?"), params.push(JSON.stringify(cleanScopes)), isSubstantiveChange = !0;
       }
-      isSubstantiveChange && (sets.push("updated_at = ?"), params.push(nowIso())), sets.length > 0 && (params.push(row.id), db.prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`).run(...params));
+      Array.isArray(patch.modes) && (sets.push("modes_json = ?"), params.push(JSON.stringify(normalizeModesList(patch.modes))), isSubstantiveChange = !0), patch.modeMeta && typeof patch.modeMeta == "object" && !Array.isArray(patch.modeMeta) && (sets.push("mode_meta_json = ?"), params.push(JSON.stringify(patch.modeMeta)), isSubstantiveChange = !0), isSubstantiveChange && (sets.push("updated_at = ?"), params.push(nowIso())), sets.length > 0 && (params.push(row.id), db.prepare(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`).run(...params));
       let updated = hydrateThread(db.prepare("SELECT * FROM threads WHERE id = ?").get(row.id));
       return db.exec("COMMIT;"), updated;
     } catch (err) {
@@ -28577,7 +28846,7 @@ function deleteRoutine(defaultDir, routineId) {
 // src/core/registry.mjs
 function getRegistryPath(globalDataDir2) {
   let dir = resolveGlobalDataDir(globalDataDir2);
-  return ensureDir(dir), path2.join(dir, "registry.json");
+  return ensureDir(dir), path3.join(dir, "registry.json");
 }
 function withRegistryLock(globalDataDir2, fn) {
   let lockPath = `${getRegistryPath(globalDataDir2)}.lock`;
@@ -28681,7 +28950,7 @@ function initProject({
 }, globalDataDir2) {
   if (!defaultDir) throw new Error("defaultDir is required");
   return withRegistryLock(globalDataDir2, () => {
-    let resolvedDir = path2.resolve(defaultDir), registry2 = loadRegistryStrict(globalDataDir2), normDir = normalizePathWin(resolvedDir), existingKey = Object.values(registry2.projects).find(
+    let resolvedDir = path3.resolve(defaultDir), registry2 = loadRegistryStrict(globalDataDir2), normDir = normalizePathWin(resolvedDir), existingKey = Object.values(registry2.projects).find(
       (proj) => proj?.defaultDir && normalizePathWin(proj.defaultDir) === normDir
     )?.key;
     if (!existingKey && key && registry2.projects[key]) {
@@ -28692,7 +28961,7 @@ function initProject({
         );
       existingKey = key;
     }
-    let projectKey = existingKey || key || slugifyKey(name || path2.basename(resolvedDir));
+    let projectKey = existingKey || key || slugifyKey(name || path3.basename(resolvedDir));
     if (!existingKey && !key && registry2.projects[projectKey]) {
       let baseKey = projectKey, suffix = 2;
       for (; registry2.projects[`${baseKey}-${suffix}`]; ) suffix++;
@@ -28720,14 +28989,14 @@ function initProject({
       globalDataDir2
     ).ok || (safeExistingCoordId = null));
     let normalizedLinked = ((rawList) => {
-      let seen = /* @__PURE__ */ new Set([normDir]), result = [{ path: resolvedDir, label: path2.basename(resolvedDir), isDefault: !0 }];
+      let seen = /* @__PURE__ */ new Set([normDir]), result = [{ path: resolvedDir, label: path3.basename(resolvedDir), isDefault: !0 }];
       for (let d of rawList || []) {
         let rawPath = typeof d == "string" ? d : d?.path;
         if (!rawPath) continue;
-        let abs = path2.resolve(rawPath), n = normalizePathWin(abs);
+        let abs = path3.resolve(rawPath), n = normalizePathWin(abs);
         seen.has(n) || (seen.add(n), result.push({
           path: abs,
-          label: typeof d == "object" && d?.label || path2.basename(abs),
+          label: typeof d == "object" && d?.label || path3.basename(abs),
           isDefault: !1
         }));
       }
@@ -28746,7 +29015,7 @@ function initProject({
       updatedAt: now
     } : {
       key: projectKey,
-      name: name || path2.basename(resolvedDir),
+      name: name || path3.basename(resolvedDir),
       description,
       icon,
       color,
@@ -28774,7 +29043,7 @@ function initProject({
       createdAt: now,
       updatedAt: now
     };
-    writeJsonAtomic(paths.projectJson, config2), fs3.existsSync(paths.instructionsMd) || writeFileAtomic(
+    writeJsonAtomic(paths.projectJson, config2), fs4.existsSync(paths.instructionsMd) || writeFileAtomic(
       paths.instructionsMd,
       `# ${config2.name} \u2014 \u9879\u76EE\u6307\u4EE4
 
@@ -28782,7 +29051,7 @@ function initProject({
 >
 > \u63D0\u793A\uFF1A\u534F\u8C03\u8005\u9ED8\u8BA4\u91C7\u7528\u300C\u6781\u7B80\u53C2\u8C0B\u957F\u300D\u98CE\u683C\uFF08\u5148\u5BF9\u9F50\u6B67\u4E49\u3001\u5FE0\u5B9E\u900F\u4F20\u7528\u6237\u610F\u56FE\u3001\u4F20\u76EE\u6807\u4E0E\u7EA6\u675F\u800C\u4E0D\u5FAE\u89C2\u6307\u6325\u5B9E\u73B0\uFF09\uFF1B\u5982\u9700\u8C03\u6574\u672C\u9879\u76EE\u534F\u8C03\u8005\u7684\u56DE\u590D\u8BE6\u7565\u6216\u6D3E\u53D1\u504F\u597D\uFF0C\u53EF\u76F4\u63A5\u5199\u5728\u6B64\u5904\u3002
 `
-    ), fs3.existsSync(paths.memoryIndexMd) || writeFileAtomic(
+    ), fs4.existsSync(paths.memoryIndexMd) || writeFileAtomic(
       paths.memoryIndexMd,
       `# ${config2.name} \u2014 \u5171\u4EAB\u8BB0\u5FC6\u7D22\u5F15 (MEMORY.md)
 
@@ -28794,7 +29063,7 @@ function initProject({
 ## \u4E13\u9898\u8BB0\u5FC6\u7D22\u5F15
 - \uFF08\u6682\u65E0\uFF09
 `
-    ), fs3.existsSync(paths.pinnedJson) || writeJsonAtomic(paths.pinnedJson, []), initProjectDb(resolvedDir).close();
+    ), fs4.existsSync(paths.pinnedJson) || writeJsonAtomic(paths.pinnedJson, []), initProjectDb(resolvedDir).close();
     let prevRegCoord = registry2.projects[projectKey]?.coordinatorConversationId || safeExistingCoordId;
     if (prevRegCoord && prevRegCoord !== config2.coordinatorConversationId) {
       let prevMap = registry2.conversationMap?.[prevRegCoord];
@@ -28838,7 +29107,7 @@ function unregisterProject(projectKey, globalDataDir2) {
       throw new Error(`Project not found: ${projectKey}`);
     delete registry2.projects[projectKey];
     let survivingProjects = Object.values(registry2.projects || {}).map((entry) => {
-      let cfg = entry?.defaultDir ? readProjectConfig(entry.defaultDir) : null, dbExists = !!(entry?.defaultDir && fs3.existsSync(getProjectHubPaths(entry.defaultDir).stateDb)), threadByConv = /* @__PURE__ */ new Map();
+      let cfg = entry?.defaultDir ? readProjectConfig(entry.defaultDir) : null, dbExists = !!(entry?.defaultDir && fs4.existsSync(getProjectHubPaths(entry.defaultDir).stateDb)), threadByConv = /* @__PURE__ */ new Map();
       if (dbExists)
         try {
           for (let th of listThreads(entry.defaultDir, { includeResolved: !0 }))
@@ -29032,14 +29301,14 @@ function updateProjectSettings(projectKey, patch, globalDataDir2) {
         } else if (k === "linkedDirs") {
           if (!Array.isArray(patch.linkedDirs))
             throw new Error("linkedDirs must be an array");
-          let defResolved = path2.resolve(entry.defaultDir), defNorm = normalizePathWin(defResolved), seen = /* @__PURE__ */ new Set([defNorm]), normalized = [{ path: defResolved, label: path2.basename(defResolved), isDefault: !0 }];
+          let defResolved = path3.resolve(entry.defaultDir), defNorm = normalizePathWin(defResolved), seen = /* @__PURE__ */ new Set([defNorm]), normalized = [{ path: defResolved, label: path3.basename(defResolved), isDefault: !0 }];
           for (let d of patch.linkedDirs) {
             let rawPath = typeof d == "string" ? d : d?.path;
             if (!rawPath || typeof rawPath != "string") continue;
-            let abs = path2.resolve(rawPath), n = normalizePathWin(abs);
+            let abs = path3.resolve(rawPath), n = normalizePathWin(abs);
             seen.has(n) || (seen.add(n), normalized.push({
               path: abs,
-              label: typeof d == "object" && d?.label || path2.basename(abs),
+              label: typeof d == "object" && d?.label || path3.basename(abs),
               isDefault: !1
             }));
           }
@@ -29070,8 +29339,8 @@ function updateProjectSettings(projectKey, patch, globalDataDir2) {
 }
 
 // src/core/memory.mjs
-import fs4 from "node:fs";
-import path3 from "node:path";
+import fs5 from "node:fs";
+import path4 from "node:path";
 var WIN_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 function sanitizeTopicFilename(topicName) {
   let clean = String(topicName || "").trim().replace(/[\\/]+$/, "");
@@ -29085,15 +29354,15 @@ function sanitizeTopicFilename(topicName) {
 function readFirstLineFast(filePath, maxBytes = 512) {
   let fd = -1;
   try {
-    fd = fs4.openSync(filePath, "r");
-    let buf = Buffer.alloc(maxBytes), bytesRead = fs4.readSync(fd, buf, 0, maxBytes, 0);
+    fd = fs5.openSync(filePath, "r");
+    let buf = Buffer.alloc(maxBytes), bytesRead = fs5.readSync(fd, buf, 0, maxBytes, 0);
     return bytesRead <= 0 ? "" : buf.subarray(0, bytesRead).toString("utf8").replace(/^\uFEFF/, "").split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) || "";
   } catch {
     return "";
   } finally {
     if (fd >= 0)
       try {
-        fs4.closeSync(fd);
+        fs5.closeSync(fd);
       } catch {
       }
   }
@@ -29101,7 +29370,7 @@ function readFirstLineFast(filePath, maxBytes = 512) {
 function getMemoryIndexStatus(defaultDir) {
   let paths = getProjectHubPaths(defaultDir), cfg = readJsonSafe(paths.projectJson, {}), warnBytes = cfg?.memoryConfig?.warnBytes ?? 12288, softLimitBytes = cfg?.memoryConfig?.softLimitBytes ?? 16384, indexContent = "", indexStat = null;
   try {
-    fs4.existsSync(paths.memoryIndexMd) && (indexStat = fs4.statSync(paths.memoryIndexMd), indexContent = fs4.readFileSync(paths.memoryIndexMd, "utf8"));
+    fs5.existsSync(paths.memoryIndexMd) && (indexStat = fs5.statSync(paths.memoryIndexMd), indexContent = fs5.readFileSync(paths.memoryIndexMd, "utf8"));
   } catch {
   }
   let indexBytes = Buffer.byteLength(indexContent, "utf8"), level = "ok";
@@ -29118,10 +29387,10 @@ function getMemoryIndexStatus(defaultDir) {
 }
 function getMemoryStatus(defaultDir) {
   let paths = getProjectHubPaths(defaultDir), index = getMemoryIndexStatus(defaultDir), topics = [];
-  return fs4.existsSync(paths.memoryTopicsDir) && (topics = fs4.readdirSync(paths.memoryTopicsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".md")).map((d) => {
-    let full = path3.join(paths.memoryTopicsDir, d.name);
+  return fs5.existsSync(paths.memoryTopicsDir) && (topics = fs5.readdirSync(paths.memoryTopicsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".md")).map((d) => {
+    let full = path4.join(paths.memoryTopicsDir, d.name);
     try {
-      let st = fs4.statSync(full), firstLine = readFirstLineFast(full, 512);
+      let st = fs5.statSync(full), firstLine = readFirstLineFast(full, 512);
       return {
         filename: d.name,
         bytes: st.size,
@@ -29139,7 +29408,7 @@ function getMemoryStatus(defaultDir) {
 function readMemory(defaultDir, topicName = null) {
   let paths = getProjectHubPaths(defaultDir);
   if (!topicName || String(topicName).trim().toLowerCase() === "memory.md") {
-    let content2 = fs4.existsSync(paths.memoryIndexMd) ? fs4.readFileSync(paths.memoryIndexMd, "utf8") : "";
+    let content2 = fs5.existsSync(paths.memoryIndexMd) ? fs5.readFileSync(paths.memoryIndexMd, "utf8") : "";
     return {
       target: "index",
       filename: "MEMORY.md",
@@ -29148,9 +29417,9 @@ function readMemory(defaultDir, topicName = null) {
       content: content2
     };
   }
-  let fname = sanitizeTopicFilename(topicName), full = path3.join(paths.memoryTopicsDir, fname);
-  if (!fs4.existsSync(full)) return null;
-  let content = fs4.readFileSync(full, "utf8");
+  let fname = sanitizeTopicFilename(topicName), full = path4.join(paths.memoryTopicsDir, fname);
+  if (!fs5.existsSync(full)) return null;
+  let content = fs5.readFileSync(full, "utf8");
   return {
     target: "topic",
     filename: fname,
@@ -29163,11 +29432,11 @@ function writeMemory(defaultDir, { target = "index", topicName = null, content, 
   let paths = getProjectHubPaths(defaultDir);
   ensureDir(paths.memoryDir), ensureDir(paths.memoryTopicsDir);
   let isTopic = target === "topic" || target !== "index" && !!topicName && String(topicName).trim().toLowerCase() !== "memory.md", filePath = paths.memoryIndexMd, filename = "MEMORY.md";
-  isTopic && (filename = sanitizeTopicFilename(topicName), filePath = path3.join(paths.memoryTopicsDir, filename));
+  isTopic && (filename = sanitizeTopicFilename(topicName), filePath = path4.join(paths.memoryTopicsDir, filename));
   let doWrite = () => {
     let nextContent = String(content ?? "");
-    if (mode === "append" && fs4.existsSync(filePath)) {
-      let prev = fs4.readFileSync(filePath, "utf8");
+    if (mode === "append" && fs5.existsSync(filePath)) {
+      let prev = fs5.readFileSync(filePath, "utf8");
       if (prev.length > 0) {
         let sep = prev.endsWith(`
 `) ? `
@@ -29191,11 +29460,11 @@ function writeMemory(defaultDir, { target = "index", topicName = null, content, 
   };
 }
 function deleteMemoryTopic(defaultDir, topicName) {
-  let paths = getProjectHubPaths(defaultDir), fname = sanitizeTopicFilename(topicName), full = path3.join(paths.memoryTopicsDir, fname);
-  return fs4.existsSync(full) ? (fs4.unlinkSync(full), !0) : !1;
+  let paths = getProjectHubPaths(defaultDir), fname = sanitizeTopicFilename(topicName), full = path4.join(paths.memoryTopicsDir, fname);
+  return fs5.existsSync(full) ? (fs5.unlinkSync(full), !0) : !1;
 }
 function readInstructions(defaultDir) {
-  let paths = getProjectHubPaths(defaultDir), content = fs4.existsSync(paths.instructionsMd) ? fs4.readFileSync(paths.instructionsMd, "utf8") : "";
+  let paths = getProjectHubPaths(defaultDir), content = fs5.existsSync(paths.instructionsMd) ? fs5.readFileSync(paths.instructionsMd, "utf8") : "";
   return {
     path: paths.instructionsMd,
     chars: content.length,
@@ -29213,23 +29482,23 @@ function writeInstructions(defaultDir, content) {
 }
 
 // src/core/library.mjs
-import fs5 from "node:fs";
-import os2 from "node:os";
-import path4 from "node:path";
+import fs6 from "node:fs";
+import os3 from "node:os";
+import path5 from "node:path";
 import { StringDecoder } from "node:string_decoder";
-var BRAIN_ARTIFACTS_ROOT = path4.join(os2.homedir(), ".gemini", "antigravity", "brain");
+var BRAIN_ARTIFACTS_ROOT = path5.join(os3.homedir(), ".gemini", "antigravity", "brain");
 function resolveRealpathOrNearest(p) {
-  let abs = path4.resolve(p);
+  let abs = path5.resolve(p);
   try {
-    return fs5.realpathSync(abs);
+    return fs6.realpathSync(abs);
   } catch {
     let tail = [], cur = abs;
     for (; ; ) {
-      let parent = path4.dirname(cur);
+      let parent = path5.dirname(cur);
       if (parent === cur) return abs;
-      tail.unshift(path4.basename(cur)), cur = parent;
+      tail.unshift(path5.basename(cur)), cur = parent;
       try {
-        return path4.join(fs5.realpathSync(cur), ...tail);
+        return path5.join(fs6.realpathSync(cur), ...tail);
       } catch {
       }
     }
@@ -29253,10 +29522,10 @@ function readPinnedFiles(defaultDir) {
   return Array.isArray(raw) ? raw : [];
 }
 function togglePinnedFile(defaultDir, { filePath, label, isDir = !1 }) {
-  let paths = getProjectHubPaths(defaultDir), resolved = path4.resolve(filePath), norm = normalizePathWin(resolved), list = readPinnedFiles(defaultDir), idx = list.findIndex((item) => normalizePathWin(item.path) === norm), pinned;
+  let paths = getProjectHubPaths(defaultDir), resolved = path5.resolve(filePath), norm = normalizePathWin(resolved), list = readPinnedFiles(defaultDir), idx = list.findIndex((item) => normalizePathWin(item.path) === norm), pinned;
   return idx >= 0 ? (list.splice(idx, 1), pinned = !1) : (list.unshift({
     path: resolved,
-    label: label || path4.basename(resolved),
+    label: label || path5.basename(resolved),
     isDir: !!isDir,
     pinnedAt: nowIso()
   }), pinned = !0), writeJsonAtomic(paths.pinnedJson, list), { pinned, items: list };
@@ -29304,7 +29573,7 @@ var BINARY_EXTS = /* @__PURE__ */ new Set([
 ]);
 function getArtifactsIndexPath(defaultDir) {
   let paths = getProjectHubPaths(defaultDir);
-  return path4.join(paths.libraryDir, "artifacts-index.json");
+  return path5.join(paths.libraryDir, "artifacts-index.json");
 }
 function readArtifactsIndex(defaultDir) {
   let raw = readJsonSafe(getArtifactsIndexPath(defaultDir), []);
@@ -29312,12 +29581,12 @@ function readArtifactsIndex(defaultDir) {
 }
 function listLibraryArtifacts(defaultDir, { threads = null } = {}) {
   let paths = getProjectHubPaths(defaultDir), byPath = /* @__PURE__ */ new Map();
-  if (fs5.existsSync(paths.artifactsDir))
-    for (let entry of fs5.readdirSync(paths.artifactsDir, { withFileTypes: !0 })) {
+  if (fs6.existsSync(paths.artifactsDir))
+    for (let entry of fs6.readdirSync(paths.artifactsDir, { withFileTypes: !0 })) {
       if (!entry.isFile()) continue;
-      let full = path4.join(paths.artifactsDir, entry.name), st;
+      let full = path5.join(paths.artifactsDir, entry.name), st;
       try {
-        st = fs5.statSync(full);
+        st = fs6.statSync(full);
       } catch {
         continue;
       }
@@ -29332,7 +29601,7 @@ function listLibraryArtifacts(defaultDir, { threads = null } = {}) {
     }
   for (let art of readArtifactsIndex(defaultDir)) {
     if (!art?.path) continue;
-    let resolved = path4.isAbsolute(art.path) ? art.path : path4.join(defaultDir, art.path), norm = normalizePathWin(resolved);
+    let resolved = path5.isAbsolute(art.path) ? art.path : path5.join(defaultDir, art.path), norm = normalizePathWin(resolved);
     if (byPath.has(norm)) {
       let existing = byPath.get(norm);
       art.title && (existing.title = art.title);
@@ -29340,13 +29609,13 @@ function listLibraryArtifacts(defaultDir, { threads = null } = {}) {
     }
     let st = null;
     try {
-      fs5.existsSync(resolved) && (st = fs5.statSync(resolved));
+      fs6.existsSync(resolved) && (st = fs6.statSync(resolved));
     } catch {
     }
     let exists = !!st;
     byPath.set(norm, {
-      title: art.title || path4.basename(resolved),
-      filename: path4.basename(resolved),
+      title: art.title || path5.basename(resolved),
+      filename: path5.basename(resolved),
       path: resolved,
       bytes: st ? st.size : 0,
       missing: !exists,
@@ -29358,7 +29627,7 @@ function listLibraryArtifacts(defaultDir, { threads = null } = {}) {
   for (let th of threadList)
     for (let art of th.artifacts || []) {
       if (!art?.path) continue;
-      let resolved = path4.isAbsolute(art.path) ? art.path : path4.join(defaultDir, art.path), norm = normalizePathWin(resolved);
+      let resolved = path5.isAbsolute(art.path) ? art.path : path5.join(defaultDir, art.path), norm = normalizePathWin(resolved);
       if (byPath.has(norm)) {
         let existing = byPath.get(norm);
         art.title && existing.source === "library" && (existing.title = art.title), existing.threadId || (existing.threadId = th.id, existing.threadTitle = th.title);
@@ -29366,13 +29635,13 @@ function listLibraryArtifacts(defaultDir, { threads = null } = {}) {
       }
       let st = null;
       try {
-        fs5.existsSync(resolved) && (st = fs5.statSync(resolved));
+        fs6.existsSync(resolved) && (st = fs6.statSync(resolved));
       } catch {
       }
       let exists = !!st;
       byPath.set(norm, {
-        title: art.title || path4.basename(resolved),
-        filename: path4.basename(resolved),
+        title: art.title || path5.basename(resolved),
+        filename: path5.basename(resolved),
         path: resolved,
         bytes: st ? st.size : 0,
         missing: !exists,
@@ -29389,24 +29658,24 @@ function registerArtifact(defaultDir, { title, filePath, threadId = null, copyTo
     throw new Error("filePath is required");
   let paths = getProjectHubPaths(defaultDir);
   ensureDir(paths.artifactsDir);
-  let srcPath = path4.isAbsolute(filePath) ? path4.resolve(filePath) : path4.resolve(defaultDir, filePath), allowedToCopy = isPathAllowedInProject(project || { defaultDir, linkedDirs: [] }, srcPath) || fs5.existsSync(BRAIN_ARTIFACTS_ROOT) && isPathWithin(resolveRealpathOrNearest(srcPath), resolveRealpathOrNearest(BRAIN_ARTIFACTS_ROOT)), finalPath = srcPath;
+  let srcPath = path5.isAbsolute(filePath) ? path5.resolve(filePath) : path5.resolve(defaultDir, filePath), allowedToCopy = isPathAllowedInProject(project || { defaultDir, linkedDirs: [] }, srcPath) || fs6.existsSync(BRAIN_ARTIFACTS_ROOT) && isPathWithin(resolveRealpathOrNearest(srcPath), resolveRealpathOrNearest(BRAIN_ARTIFACTS_ROOT)), finalPath = srcPath;
   if (copyToLibrary) {
     if (!allowedToCopy)
       throw new Error("Artifact source path is outside this project's authorized folders.");
-    if (!fs5.existsSync(srcPath) || !fs5.statSync(srcPath).isFile())
+    if (!fs6.existsSync(srcPath) || !fs6.statSync(srcPath).isFile())
       throw new Error(`Artifact source file not found: ${srcPath}`);
-    let safeBase = path4.basename(srcPath).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").trim() || "artifact.dat", ext = path4.extname(safeBase), stem = ext ? safeBase.slice(0, -ext.length) : safeBase, dest = path4.join(paths.artifactsDir, safeBase);
+    let safeBase = path5.basename(srcPath).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").trim() || "artifact.dat", ext = path5.extname(safeBase), stem = ext ? safeBase.slice(0, -ext.length) : safeBase, dest = path5.join(paths.artifactsDir, safeBase);
     if (normalizePathWin(dest) !== normalizePathWin(srcPath)) {
       let suffix = 2;
-      for (; fs5.existsSync(dest); )
-        dest = path4.join(paths.artifactsDir, `${stem}-${suffix}${ext}`), suffix++;
+      for (; fs6.existsSync(dest); )
+        dest = path5.join(paths.artifactsDir, `${stem}-${suffix}${ext}`), suffix++;
       if (!isPathWithin(dest, paths.artifactsDir))
         throw new Error("Invalid artifact destination path.");
-      fs5.copyFileSync(srcPath, dest);
+      fs6.copyFileSync(srcPath, dest);
     }
     finalPath = dest;
   }
-  let artEntry = { title: title || path4.basename(finalPath), path: finalPath }, idx = readArtifactsIndex(defaultDir), normFinal = normalizePathWin(finalPath), existingPos = idx.findIndex((a) => normalizePathWin(a.path || "") === normFinal), stored = { ...artEntry, registeredAt: nowIso() };
+  let artEntry = { title: title || path5.basename(finalPath), path: finalPath }, idx = readArtifactsIndex(defaultDir), normFinal = normalizePathWin(finalPath), existingPos = idx.findIndex((a) => normalizePathWin(a.path || "") === normFinal), stored = { ...artEntry, registeredAt: nowIso() };
   if (existingPos >= 0 ? idx[existingPos] = stored : idx.unshift(stored), writeJsonAtomic(getArtifactsIndexPath(defaultDir), idx), threadId) {
     let th = listThreads(defaultDir, { includeResolved: !0 }).find((t) => t.id === threadId || t.conversationId === threadId);
     if (th) {
@@ -29417,15 +29686,15 @@ function registerArtifact(defaultDir, { title, filePath, threadId = null, copyTo
   return artEntry;
 }
 function browseProjectFolder(project, dirPath) {
-  let target = path4.resolve(dirPath || project.defaultDir);
+  let target = path5.resolve(dirPath || project.defaultDir);
   if (!isPathAllowedInProject(project, target))
     throw new Error("Path is outside this project's authorized folders.");
-  if (!fs5.existsSync(target) || !fs5.statSync(target).isDirectory())
+  if (!fs6.existsSync(target) || !fs6.statSync(target).isDirectory())
     throw new Error(`Directory not found: ${target}`);
-  let allEntries = fs5.readdirSync(target, { withFileTypes: !0 }).filter((d) => !d.name.startsWith("~$") && d.name !== "node_modules" && d.name !== ".git").map((d) => {
-    let full = path4.join(target, d.name), st = null;
+  let allEntries = fs6.readdirSync(target, { withFileTypes: !0 }).filter((d) => !d.name.startsWith("~$") && d.name !== "node_modules" && d.name !== ".git").map((d) => {
+    let full = path5.join(target, d.name), st = null;
     try {
-      st = fs5.statSync(full);
+      st = fs6.statSync(full);
     } catch {
     }
     let isDir = st ? st.isDirectory() : d.isDirectory();
@@ -29435,29 +29704,29 @@ function browseProjectFolder(project, dirPath) {
       isDir,
       size: st ? st.size : 0,
       updatedAt: st ? st.mtime.toISOString() : null,
-      ext: isDir ? "" : path4.extname(d.name).toLowerCase()
+      ext: isDir ? "" : path5.extname(d.name).toLowerCase()
     };
   }).sort((a, b) => a.isDir !== b.isDir ? a.isDir ? -1 : 1 : (b.updatedAt || "").localeCompare(a.updatedAt || "")), totalCount = allEntries.length, entries = allEntries.slice(0, 200);
   return { dir: target, entries, totalCount, truncated: totalCount > entries.length };
 }
 function readProjectTextPreview(project, filePath, maxBytes = 48e3) {
-  let target = path4.resolve(filePath);
+  let target = path5.resolve(filePath);
   if (!isPathAllowedInProject(project, target))
     throw new Error("File is outside this project's authorized folders.");
-  let safeMax = Math.max(1024, Math.min(256e3, Number(maxBytes) || 48e3)), ext = path4.extname(target).toLowerCase(), fd;
+  let safeMax = Math.max(1024, Math.min(256e3, Number(maxBytes) || 48e3)), ext = path5.extname(target).toLowerCase(), fd;
   try {
-    fd = fs5.openSync(target, "r");
+    fd = fs6.openSync(target, "r");
   } catch {
     throw new Error(`File not found: ${target}`);
   }
   try {
-    let st = fs5.fstatSync(fd);
+    let st = fs6.fstatSync(fd);
     if (!st.isFile())
       throw new Error(`File not found: ${target}`);
     if (BINARY_EXTS.has(ext))
       return {
         path: target,
-        name: path4.basename(target),
+        name: path5.basename(target),
         bytes: st.size,
         binary: !0,
         truncated: !1,
@@ -29465,7 +29734,7 @@ function readProjectTextPreview(project, filePath, maxBytes = 48e3) {
       };
     let len = Math.min(st.size, safeMax), buf = Buffer.alloc(len), totalRead = 0;
     for (; totalRead < len; ) {
-      let n = fs5.readSync(fd, buf, totalRead, len - totalRead, totalRead);
+      let n = fs6.readSync(fd, buf, totalRead, len - totalRead, totalRead);
       if (n <= 0) break;
       totalRead += n;
     }
@@ -29473,7 +29742,7 @@ function readProjectTextPreview(project, filePath, maxBytes = 48e3) {
     if (actual.subarray(0, Math.min(totalRead, 4096)).includes(0))
       return {
         path: target,
-        name: path4.basename(target),
+        name: path5.basename(target),
         bytes: st.size,
         binary: !0,
         truncated: !1,
@@ -29482,36 +29751,36 @@ function readProjectTextPreview(project, filePath, maxBytes = 48e3) {
     let truncated = st.size > totalRead, decoder = new StringDecoder("utf8"), content = truncated ? decoder.write(actual) : actual.toString("utf8");
     return {
       path: target,
-      name: path4.basename(target),
+      name: path5.basename(target),
       bytes: st.size,
       binary: !1,
       truncated,
       content
     };
   } finally {
-    fs5.closeSync(fd);
+    fs6.closeSync(fd);
   }
 }
 
 // src/core/dashboards.mjs
-import fs6 from "node:fs";
-import path5 from "node:path";
+import fs7 from "node:fs";
+import path6 from "node:path";
 function sanitizeDashboardId(id) {
   let raw = String(id || "overview").trim().replace(/\.json$/i, "");
   return slugifyKey(raw || "overview") || "overview";
 }
 function getDashboardFile(defaultDir, id, { createDir = !1 } = {}) {
   let paths = getProjectHubPaths(defaultDir);
-  return createDir && ensureDir(paths.dashboardsDir), path5.join(paths.dashboardsDir, `${sanitizeDashboardId(id)}.json`);
+  return createDir && ensureDir(paths.dashboardsDir), path6.join(paths.dashboardsDir, `${sanitizeDashboardId(id)}.json`);
 }
 function listDashboards(defaultDir) {
   let paths = getProjectHubPaths(defaultDir);
-  return fs6.existsSync(paths.dashboardsDir) ? fs6.readdirSync(paths.dashboardsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".json")).map((d) => {
-    let full = path5.join(paths.dashboardsDir, d.name), data = readJsonSafe(full, null);
+  return fs7.existsSync(paths.dashboardsDir) ? fs7.readdirSync(paths.dashboardsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".json")).map((d) => {
+    let full = path6.join(paths.dashboardsDir, d.name), data = readJsonSafe(full, null);
     if (!data) return null;
     let st = null;
     try {
-      st = fs6.statSync(full);
+      st = fs7.statSync(full);
     } catch {
       return null;
     }
@@ -29642,8 +29911,8 @@ function toggleDashboardCheck(defaultDir, { dashboardId, cardId, checkId, done }
 }
 
 // src/core/queue.mjs
-import fs7 from "node:fs";
-import path6 from "node:path";
+import fs8 from "node:fs";
+import path7 from "node:path";
 import crypto3 from "node:crypto";
 function sleepSync2(ms) {
   let arr = new Int32Array(new SharedArrayBuffer(4));
@@ -29652,7 +29921,7 @@ function sleepSync2(ms) {
 function unlinkRetrySync(filePath) {
   for (let attempt = 0; attempt < 6; attempt++)
     try {
-      return fs7.unlinkSync(filePath), !0;
+      return fs8.unlinkSync(filePath), !0;
     } catch (e) {
       if (e && e.code === "ENOENT") return !0;
       if (e && (e.code === "EPERM" || e.code === "EBUSY" || e.code === "EACCES")) {
@@ -29664,13 +29933,13 @@ function unlinkRetrySync(filePath) {
   return !1;
 }
 function getQueuePaths(globalDataDir2, { createDirs = !0 } = {}) {
-  let root = resolveGlobalDataDir(globalDataDir2), pending = path6.join(root, "queue", "pending"), done = path6.join(root, "queue", "done"), failed = path6.join(root, "queue", "failed");
+  let root = resolveGlobalDataDir(globalDataDir2), pending = path7.join(root, "queue", "pending"), done = path7.join(root, "queue", "done"), failed = path7.join(root, "queue", "failed");
   return createDirs && (ensureDir(pending), ensureDir(done), ensureDir(failed)), {
     root,
     pending,
     done,
     failed,
-    daemonStatus: path6.join(root, "daemon-status.json")
+    daemonStatus: path7.join(root, "daemon-status.json")
   };
 }
 function enqueueEvent(event, globalDataDir2) {
@@ -29679,20 +29948,20 @@ function enqueueEvent(event, globalDataDir2) {
     id,
     createdAt: nowIso(),
     attempts: 0
-  }, filePath = path6.join(q.pending, `${id}.json`);
+  }, filePath = path7.join(q.pending, `${id}.json`);
   return writeJsonAtomic(filePath, record2), { id, filePath, record: record2 };
 }
 async function callDaemonEvent(event, timeoutMs = 1e4, globalDataDir2) {
   let { id, filePath: pendingPath } = enqueueEvent(
     { ...event, expiresAt: Date.now() + timeoutMs + 5e3 },
     globalDataDir2
-  ), q = getQueuePaths(globalDataDir2, { createDirs: !1 }), donePath = path6.join(q.done, `${id}.json`), failPath = path6.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs, checkResult = () => {
-    if (fs7.existsSync(donePath)) {
+  ), q = getQueuePaths(globalDataDir2, { createDirs: !1 }), donePath = path7.join(q.done, `${id}.json`), failPath = path7.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs, checkResult = () => {
+    if (fs8.existsSync(donePath)) {
       let data = readJsonSafe(donePath, null);
       if (data && typeof data == "object")
         return { done: !0, ok: !0, id, result: data.result };
     }
-    if (fs7.existsSync(failPath)) {
+    if (fs8.existsSync(failPath)) {
       let data = readJsonSafe(failPath, null);
       if (data && typeof data == "object")
         return { done: !0, ok: !1, error: data?.result?.error || `Daemon failed event ${event.type}` };
@@ -29843,10 +30112,10 @@ async function updateConversation(conversationId, annotations, globalDataDir2) {
 }
 
 // src/core/upgrade.mjs
-import fs8 from "node:fs";
-import os3 from "node:os";
-import path7 from "node:path";
-var BRAIN_ROOT = path7.join(os3.homedir(), ".gemini", "antigravity", "brain"), VALID_CONV_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
+import fs9 from "node:fs";
+import os4 from "node:os";
+import path8 from "node:path";
+var BRAIN_ROOT = path8.join(os4.homedir(), ".gemini", "antigravity", "brain"), VALID_CONV_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
 function extractTranscriptDigest(conversationId) {
   let cid = String(conversationId || "").trim();
   if (!cid || !VALID_CONV_ID_RE.test(cid))
@@ -29858,8 +30127,8 @@ function extractTranscriptDigest(conversationId) {
       lastReplyText: "",
       turnCount: 0
     };
-  let tPath = path7.join(BRAIN_ROOT, cid, ".system_generated", "logs", "transcript.jsonl");
-  if (!fs8.existsSync(tPath))
+  let tPath = path8.join(BRAIN_ROOT, cid, ".system_generated", "logs", "transcript.jsonl");
+  if (!fs9.existsSync(tPath))
     return {
       hasTranscript: !1,
       model: null,
@@ -29869,7 +30138,7 @@ function extractTranscriptDigest(conversationId) {
       turnCount: 0
     };
   try {
-    let lines = fs8.readFileSync(tPath, "utf8").split(/\r?\n/).filter(Boolean), model = null, totalIn = 0, totalCache = 0, totalOut = 0, firstUserText = "", lastReplyText = "", turnCount = 0;
+    let lines = fs9.readFileSync(tPath, "utf8").split(/\r?\n/).filter(Boolean), model = null, totalIn = 0, totalCache = 0, totalOut = 0, firstUserText = "", lastReplyText = "", turnCount = 0;
     for (let line of lines) {
       let obj;
       try {
@@ -29915,10 +30184,10 @@ function summarizeLine(text, fallback = "\u5386\u53F2\u5BF9\u8BDD\u5DF2\u5BFC\u5
 function scanExistingProjectDocs(defaultDir) {
   let candidates = ["AGENTS.md", "CLAUDE.md", "README.md", "CONTRIBUTING.md"], docs = [];
   for (let name of candidates) {
-    let full = path7.join(defaultDir, name);
+    let full = path8.join(defaultDir, name);
     try {
-      if (!fs8.existsSync(full) || !fs8.statSync(full).isFile()) continue;
-      let raw = fs8.readFileSync(full, "utf8");
+      if (!fs9.existsSync(full) || !fs9.statSync(full).isFile()) continue;
+      let raw = fs9.readFileSync(full, "utf8");
       docs.push({
         name,
         path: full,
@@ -30033,7 +30302,7 @@ async function syncExistingProjectConversations({
     });
   }
   registryBatch.length > 0 && registerThreadConversationsBatch(proj.key, registryBatch, dataDir);
-  let detectedDocs = scanExistingProjectDocs(proj.defaultDir), legacyTopicPath = null, legacyPath = path7.join(proj.defaultDir, ".project-hub", "memory", "topics", "legacy-history.md"), legacyExists = fs8.existsSync(legacyPath);
+  let detectedDocs = scanExistingProjectDocs(proj.defaultDir), legacyTopicPath = null, legacyPath = path8.join(proj.defaultDir, ".project-hub", "memory", "topics", "legacy-history.md"), legacyExists = fs9.existsSync(legacyPath);
   if (writeLegacyDigestTopic && (imported.length > 0 || detectedDocs.length > 0 && !legacyExists)) {
     let lines = [
       legacyExists ? `## \u589E\u91CF\u5386\u53F2\u540C\u6B65\u6458\u8981 (${nowIso()})` : `# ${proj.name} \u2014 \u5386\u53F2\u9879\u76EE\u5347\u7EA7\u6458\u8981`,
@@ -30213,9 +30482,9 @@ async function reconcileResolvedThreadArchives({ projectKey, limit = 150, conver
 
 // src/core/updater.mjs
 import { execFile } from "node:child_process";
-import fs9 from "node:fs";
-import os4 from "node:os";
-import path8 from "node:path";
+import fs10 from "node:fs";
+import os5 from "node:os";
+import path9 from "node:path";
 import { fileURLToPath } from "node:url";
 var UPDATING_STALE_MS = 180 * 1e3;
 function psQuote(value) {
@@ -30225,17 +30494,17 @@ function sleepSync3(ms) {
   let arr = new Int32Array(new SharedArrayBuffer(4));
   Atomics.wait(arr, 0, 0, ms);
 }
-var __dirname = path8.dirname(fileURLToPath(import.meta.url));
+var __dirname = path9.dirname(fileURLToPath(import.meta.url));
 function detectDefaultPluginRoot() {
-  let candidates = [path8.resolve(__dirname, ".."), path8.resolve(__dirname, "..", "..")];
+  let candidates = [path9.resolve(__dirname, ".."), path9.resolve(__dirname, "..", "..")];
   for (let cand of candidates)
     try {
-      let mf = path8.join(cand, "plugin.json");
-      if (!fs9.existsSync(mf)) continue;
-      if (JSON.parse(fs9.readFileSync(mf, "utf8").replace(/^\uFEFF/, ""))?.name === "project-hub") return cand;
+      let mf = path9.join(cand, "plugin.json");
+      if (!fs10.existsSync(mf)) continue;
+      if (JSON.parse(fs10.readFileSync(mf, "utf8").replace(/^\uFEFF/, ""))?.name === "project-hub") return cand;
     } catch {
     }
-  return fs9.existsSync(path8.join(__dirname, "app.html")) ? path8.resolve(__dirname, "..") : path8.resolve(__dirname, "..", "..");
+  return fs10.existsSync(path9.join(__dirname, "app.html")) ? path9.resolve(__dirname, "..") : path9.resolve(__dirname, "..", "..");
 }
 var DEFAULT_PLUGIN_ROOT = detectDefaultPluginRoot(), DEFAULT_GITHUB_REPO = "TheMGVA/antigravity-project-hub", AUTO_CHECK_TTL_MS = 900 * 1e3, MANUAL_CHECK_COOLDOWN_MS = 8e3, HTTP_TIMEOUT_MS = 7e3, DOWNLOAD_TIMEOUT_MS = 45e3, PRESERVED_TOP_NAMES = /* @__PURE__ */ new Set([".git", ".github", "node_modules", "release", ".DS_Store"]), updateMemo = {
   checkedAtMs: 0,
@@ -30254,9 +30523,9 @@ function getTargetRepo() {
 }
 function getInstalledPluginVersion(rootDir = DEFAULT_PLUGIN_ROOT) {
   try {
-    let mf = path8.join(rootDir, "plugin.json");
-    if (!fs9.existsSync(mf)) return "0.0.0";
-    let parsed = JSON.parse(fs9.readFileSync(mf, "utf8"));
+    let mf = path9.join(rootDir, "plugin.json");
+    if (!fs10.existsSync(mf)) return "0.0.0";
+    let parsed = JSON.parse(fs10.readFileSync(mf, "utf8"));
     return String(parsed?.version || "0.0.0").trim() || "0.0.0";
   } catch {
     return "0.0.0";
@@ -30280,15 +30549,15 @@ function compareSemver(a, b) {
 function loadUpdaterPrefs(globalDataDir2) {
   let dir = resolveGlobalDataDir(globalDataDir2);
   return {
-    autoInstallUpdates: readJsonSafe(path8.join(dir, "updater-prefs.json"), null)?.autoInstallUpdates === !0
+    autoInstallUpdates: readJsonSafe(path9.join(dir, "updater-prefs.json"), null)?.autoInstallUpdates === !0
   };
 }
 function saveUpdaterPrefs(patch, globalDataDir2) {
   let dir = resolveGlobalDataDir(globalDataDir2), next = { ...loadUpdaterPrefs(dir), ...patch };
-  return writeJsonAtomic(path8.join(dir, "updater-prefs.json"), next), next;
+  return writeJsonAtomic(path9.join(dir, "updater-prefs.json"), next), next;
 }
 function readPersistedUpdateStatus(globalDataDir2, rootDir = DEFAULT_PLUGIN_ROOT) {
-  let dir = resolveGlobalDataDir(globalDataDir2), prefs = loadUpdaterPrefs(dir), saved = readJsonSafe(path8.join(dir, "update-status.json"), null), currentVersion = getInstalledPluginVersion(rootDir), latestVersion = saved?.latestVersion || updateMemo.latestVersion || currentVersion, hasUpdate = !!(parseSemverTuple(latestVersion) && compareSemver(latestVersion, currentVersion) > 0), repo = getTargetRepo(), persistedUpdating = !!saved?.updating && Number(saved?.updatingStartedAtMs || 0) > 0 && Date.now() - Number(saved.updatingStartedAtMs) < UPDATING_STALE_MS;
+  let dir = resolveGlobalDataDir(globalDataDir2), prefs = loadUpdaterPrefs(dir), saved = readJsonSafe(path9.join(dir, "update-status.json"), null), currentVersion = getInstalledPluginVersion(rootDir), latestVersion = saved?.latestVersion || updateMemo.latestVersion || currentVersion, hasUpdate = !!(parseSemverTuple(latestVersion) && compareSemver(latestVersion, currentVersion) > 0), repo = getTargetRepo(), persistedUpdating = !!saved?.updating && Number(saved?.updatingStartedAtMs || 0) > 0 && Date.now() - Number(saved.updatingStartedAtMs) < UPDATING_STALE_MS;
   return {
     currentVersion,
     latestVersion,
@@ -30305,7 +30574,7 @@ function readPersistedUpdateStatus(globalDataDir2, rootDir = DEFAULT_PLUGIN_ROOT
 function persistUpdateStatus(snap, globalDataDir2) {
   try {
     let dir = resolveGlobalDataDir(globalDataDir2);
-    writeJsonAtomic(path8.join(dir, "update-status.json"), snap);
+    writeJsonAtomic(path9.join(dir, "update-status.json"), snap);
   } catch {
   }
 }
@@ -30383,7 +30652,7 @@ async function fetchBufferWithTimeout(url2, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
     let ab = await res.arrayBuffer();
     return Buffer.from(ab);
   } catch (fetchErr) {
-    let tmpFile = path8.join(os4.tmpdir(), `hub-dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.bin`);
+    let tmpFile = path9.join(os5.tmpdir(), `hub-dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.bin`);
     try {
       if (process.platform === "win32") {
         let ps = [
@@ -30404,12 +30673,12 @@ async function fetchBufferWithTimeout(url2, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
           ["-fsSL", "--max-time", String(Math.ceil(timeoutMs / 1e3)), "-A", "antigravity-project-hub-updater", "-o", tmpFile, url2],
           { timeout: timeoutMs + 5e3 }
         );
-      return fs9.readFileSync(tmpFile);
+      return fs10.readFileSync(tmpFile);
     } catch {
       throw fetchErr;
     } finally {
       try {
-        fs9.existsSync(tmpFile) && fs9.unlinkSync(tmpFile);
+        fs10.existsSync(tmpFile) && fs10.unlinkSync(tmpFile);
       } catch {
       }
     }
@@ -30418,10 +30687,10 @@ async function fetchBufferWithTimeout(url2, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
   }
 }
 async function waitForQuietQueue(globalDataDir2, maxWaitMs = 3500) {
-  let pendingDir = path8.join(resolveGlobalDataDir(globalDataDir2), "queue", "pending"), deadline = Date.now() + maxWaitMs;
+  let pendingDir = path9.join(resolveGlobalDataDir(globalDataDir2), "queue", "pending"), deadline = Date.now() + maxWaitMs;
   for (; Date.now() < deadline; ) {
     try {
-      if (!fs9.existsSync(pendingDir) || fs9.readdirSync(pendingDir).filter((f) => f.endsWith(".json")).length === 0) return !0;
+      if (!fs10.existsSync(pendingDir) || fs10.readdirSync(pendingDir).filter((f) => f.endsWith(".json")).length === 0) return !0;
     } catch {
       return !0;
     }
@@ -30526,7 +30795,7 @@ async function fetchLatestReleaseTagByRedirect(repo = getTargetRepo(), timeoutMs
   }
 }
 async function probeLatestVersionViaGit(rootDir = DEFAULT_PLUGIN_ROOT, { fetchMain = !1 } = {}) {
-  if (!rootDir || !fs9.existsSync(path8.join(rootDir, ".git"))) return null;
+  if (!rootDir || !fs10.existsSync(path9.join(rootDir, ".git"))) return null;
   let bestVersion = "", bestTag = "";
   try {
     let { stdout } = await execFileAsync(
@@ -30651,18 +30920,18 @@ async function checkPluginUpdate({ force = !1, globalDataDir: globalDataDir2, ro
   return persistUpdateStatus(snap, globalDataDir2), snap;
 }
 function locateExtractedPluginRoot(extractDir) {
-  if (fs9.existsSync(path8.join(extractDir, "plugin.json")))
+  if (fs10.existsSync(path9.join(extractDir, "plugin.json")))
     return extractDir;
-  let entries = fs9.readdirSync(extractDir, { withFileTypes: !0 }).filter((d) => d.isDirectory() && !d.name.startsWith(".") && d.name !== "__MACOSX");
+  let entries = fs10.readdirSync(extractDir, { withFileTypes: !0 }).filter((d) => d.isDirectory() && !d.name.startsWith(".") && d.name !== "__MACOSX");
   for (let sub of entries) {
-    let candidate = path8.join(extractDir, sub.name);
-    if (fs9.existsSync(path8.join(candidate, "plugin.json")))
+    let candidate = path9.join(extractDir, sub.name);
+    if (fs10.existsSync(path9.join(candidate, "plugin.json")))
       return candidate;
   }
   throw new Error("\u66F4\u65B0\u5305\u5185\u672A\u627E\u5230 plugin.json");
 }
 async function extractZipCrossPlatform(zipPath, extractDir) {
-  if (fs9.mkdirSync(extractDir, { recursive: !0 }), process.platform === "win32") {
+  if (fs10.mkdirSync(extractDir, { recursive: !0 }), process.platform === "win32") {
     let psScript = [
       "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.IO.Compression.FileSystem",
@@ -30688,9 +30957,9 @@ async function extractZipCrossPlatform(zipPath, extractDir) {
   }
 }
 function assertSafeExtractedTree(rootDir) {
-  let realRoot = fs9.realpathSync(rootDir), walk = (cur) => {
-    for (let entry of fs9.readdirSync(cur, { withFileTypes: !0 })) {
-      let full = path8.join(cur, entry.name), lstat = fs9.lstatSync(full);
+  let realRoot = fs10.realpathSync(rootDir), walk = (cur) => {
+    for (let entry of fs10.readdirSync(cur, { withFileTypes: !0 })) {
+      let full = path9.join(cur, entry.name), lstat = fs10.lstatSync(full);
       if (lstat.isSymbolicLink())
         throw new Error(`\u66F4\u65B0\u5305\u5305\u542B\u4E0D\u53D7\u652F\u6301\u7684\u7B26\u53F7\u94FE\u63A5: ${entry.name}`);
       if (!isPathWithin(full, realRoot))
@@ -30702,9 +30971,9 @@ function assertSafeExtractedTree(rootDir) {
 }
 async function validateExtractedCandidate(candidateRoot) {
   assertSafeExtractedTree(candidateRoot);
-  let manifestPath = path8.join(candidateRoot, "plugin.json");
-  if (!fs9.existsSync(manifestPath)) throw new Error("\u66F4\u65B0\u5305\u7F3A\u5C11 plugin.json");
-  let manifest = JSON.parse(fs9.readFileSync(manifestPath, "utf8"));
+  let manifestPath = path9.join(candidateRoot, "plugin.json");
+  if (!fs10.existsSync(manifestPath)) throw new Error("\u66F4\u65B0\u5305\u7F3A\u5C11 plugin.json");
+  let manifest = JSON.parse(fs10.readFileSync(manifestPath, "utf8"));
   if (manifest?.name !== "project-hub")
     throw new Error(`\u63D2\u4EF6\u6807\u8BC6\u4E0D\u5339\u914D (${manifest?.name || "unknown"})`);
   let nextVer = String(manifest?.version || "").trim();
@@ -30721,29 +30990,29 @@ async function validateExtractedCandidate(candidateRoot) {
     "src/sidecar/daemon.mjs"
   ];
   for (let rel of requiredFiles)
-    if (!fs9.existsSync(path8.join(candidateRoot, ...rel.split("/"))))
+    if (!fs10.existsSync(path9.join(candidateRoot, ...rel.split("/"))))
       throw new Error(`\u66F4\u65B0\u5305\u7F3A\u5C11\u5173\u952E\u6587\u4EF6: ${rel}`);
   for (let relJs of ["dist/server.mjs", "src/hooks/handler.mjs", "src/sidecar/daemon.mjs"])
-    await execFileAsync(process.execPath, ["--check", path8.join(candidateRoot, ...relJs.split("/"))]);
+    await execFileAsync(process.execPath, ["--check", path9.join(candidateRoot, ...relJs.split("/"))]);
   return nextVer;
 }
 function collectRelativeFiles(rootDir, prefix = "") {
   let out = [];
-  for (let entry of fs9.readdirSync(rootDir, { withFileTypes: !0 })) {
+  for (let entry of fs10.readdirSync(rootDir, { withFileTypes: !0 })) {
     if (!prefix && PRESERVED_TOP_NAMES.has(entry.name) || entry.name === ".DS_Store") continue;
-    let rel = prefix ? `${prefix}/${entry.name}` : entry.name, abs = path8.join(rootDir, entry.name);
+    let rel = prefix ? `${prefix}/${entry.name}` : entry.name, abs = path9.join(rootDir, entry.name);
     entry.isDirectory() ? out.push(...collectRelativeFiles(abs, rel)) : out.push(rel);
   }
   return out;
 }
 function copyFileAtomic(srcFile, dstFile) {
-  fs9.mkdirSync(path8.dirname(dstFile), { recursive: !0 });
+  fs10.mkdirSync(path9.dirname(dstFile), { recursive: !0 });
   let tmpFile = `${dstFile}.tmp.${process.pid}.${Date.now()}`;
-  fs9.copyFileSync(srcFile, tmpFile);
+  fs10.copyFileSync(srcFile, tmpFile);
   let lastErr = null;
   for (let attempt = 0; attempt < 8; attempt++)
     try {
-      fs9.renameSync(tmpFile, dstFile);
+      fs10.renameSync(tmpFile, dstFile);
       return;
     } catch (e) {
       if (lastErr = e, e && (e.code === "EPERM" || e.code === "EBUSY" || e.code === "EACCES")) {
@@ -30753,15 +31022,15 @@ function copyFileAtomic(srcFile, dstFile) {
       break;
     }
   try {
-    fs9.copyFileSync(srcFile, dstFile);
+    fs10.copyFileSync(srcFile, dstFile);
     try {
-      fs9.unlinkSync(tmpFile);
+      fs10.unlinkSync(tmpFile);
     } catch {
     }
     return;
   } catch (e2) {
     try {
-      fs9.unlinkSync(tmpFile);
+      fs10.unlinkSync(tmpFile);
     } catch {
     }
     throw lastErr || e2;
@@ -30776,11 +31045,11 @@ var ATOMIC_CRITICAL_FILES = /* @__PURE__ */ new Set([
 ]);
 function copyPluginTree(srcRoot, dstRoot) {
   let deferredCritical = [], walkCopy = (curSrc, curDst, relPrefix = "") => {
-    fs9.mkdirSync(curDst, { recursive: !0 });
-    for (let entry of fs9.readdirSync(curSrc, { withFileTypes: !0 })) {
+    fs10.mkdirSync(curDst, { recursive: !0 });
+    for (let entry of fs10.readdirSync(curSrc, { withFileTypes: !0 })) {
       if (!relPrefix && PRESERVED_TOP_NAMES.has(entry.name) || entry.name === ".DS_Store") continue;
-      let rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name, srcPath = path8.join(curSrc, entry.name), dstPath = path8.join(curDst, entry.name);
-      entry.isSymbolicLink() || (entry.isDirectory() ? walkCopy(srcPath, dstPath, rel) : ATOMIC_CRITICAL_FILES.has(rel) ? deferredCritical.push([srcPath, dstPath]) : fs9.copyFileSync(srcPath, dstPath));
+      let rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name, srcPath = path9.join(curSrc, entry.name), dstPath = path9.join(curDst, entry.name);
+      entry.isSymbolicLink() || (entry.isDirectory() ? walkCopy(srcPath, dstPath, rel) : ATOMIC_CRITICAL_FILES.has(rel) ? deferredCritical.push([srcPath, dstPath]) : fs10.copyFileSync(srcPath, dstPath));
     }
   };
   walkCopy(srcRoot, dstRoot);
@@ -30789,15 +31058,15 @@ function copyPluginTree(srcRoot, dstRoot) {
 }
 function stampSidecarRev(targetRoot) {
   try {
-    let scPath = path8.join(targetRoot, "sidecars", "hub-daemon", "sidecar.json");
-    if (!fs9.existsSync(scPath)) return;
-    let parsed = JSON.parse(fs9.readFileSync(scPath, "utf8").replace(/^\uFEFF/, ""));
+    let scPath = path9.join(targetRoot, "sidecars", "hub-daemon", "sidecar.json");
+    if (!fs10.existsSync(scPath)) return;
+    let parsed = JSON.parse(fs10.readFileSync(scPath, "utf8").replace(/^\uFEFF/, ""));
     parsed.env = { ...parsed.env || {}, PROJECT_HUB_DAEMON_REV: String(Date.now()) }, writeJsonAtomic(scPath, parsed);
   } catch {
   }
 }
 async function tryGitFastForwardUpdate(targetRoot, currentVersion) {
-  if (!fs9.existsSync(path8.join(targetRoot, ".git"))) return null;
+  if (!fs10.existsSync(path9.join(targetRoot, ".git"))) return null;
   try {
     if ((await execFileAsync("git", ["status", "--porcelain"], { cwd: targetRoot })).stdout.trim() || (await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: targetRoot })).stdout.trim() !== "main") return null;
     await execFileAsync("git", ["fetch", "--quiet", "origin", "main"], { cwd: targetRoot });
@@ -30845,7 +31114,7 @@ async function performPluginUpdate({
 } = {}) {
   if (activeUpdatePromise) return activeUpdatePromise;
   let run = (async () => {
-    let previousVersion = getInstalledPluginVersion(targetRoot), repo = getTargetRepo(), isLiveRoot = path8.resolve(targetRoot) === path8.resolve(DEFAULT_PLUGIN_ROOT);
+    let previousVersion = getInstalledPluginVersion(targetRoot), repo = getTargetRepo(), isLiveRoot = path9.resolve(targetRoot) === path9.resolve(DEFAULT_PLUGIN_ROOT);
     persistUpdateStatus(
       { ...getUpdateSnapshot(globalDataDir2, targetRoot), updating: !0, updatingStartedAtMs: Date.now() },
       globalDataDir2
@@ -30896,8 +31165,8 @@ async function performPluginUpdate({
           };
         }
       }
-      let stageDir = path8.join(os4.tmpdir(), `project-hub-upd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`), zipPath = path8.join(stageDir, "package.zip"), extractDir = path8.join(stageDir, "extracted"), backupDir = path8.join(stageDir, "backup");
-      fs9.mkdirSync(stageDir, { recursive: !0 });
+      let stageDir = path9.join(os5.tmpdir(), `project-hub-upd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`), zipPath = path9.join(stageDir, "package.zip"), extractDir = path9.join(stageDir, "extracted"), backupDir = path9.join(stageDir, "backup");
+      fs10.mkdirSync(stageDir, { recursive: !0 });
       try {
         let buf = customZipBuffer;
         if (!buf) {
@@ -30914,7 +31183,7 @@ async function performPluginUpdate({
         }
         if (!Buffer.isBuffer(buf) || buf.length < 512 || buf[0] !== 80 || buf[1] !== 75)
           throw new Error("\u4E0B\u8F7D\u7684\u66F4\u65B0\u5305\u4E0D\u662F\u6709\u6548\u7684 ZIP \u6587\u4EF6");
-        fs9.writeFileSync(zipPath, buf), await extractZipCrossPlatform(zipPath, extractDir);
+        fs10.writeFileSync(zipPath, buf), await extractZipCrossPlatform(zipPath, extractDir);
         let candidateRoot = locateExtractedPluginRoot(extractDir), candidateVersion = await validateExtractedCandidate(candidateRoot);
         if (!customZipBuffer && compareSemver(candidateVersion, previousVersion) <= 0) {
           updateMemo.latestVersion = candidateVersion;
@@ -30928,25 +31197,25 @@ async function performPluginUpdate({
             message: `\u5F53\u524D\u5DF2\u662F\u6700\u65B0\u7248\u672C v${previousVersion}`
           };
         }
-        let existingManifestPath = path8.join(targetRoot, "plugin.json");
-        if (fs9.existsSync(existingManifestPath)) {
-          let existingManifest = JSON.parse(fs9.readFileSync(existingManifestPath, "utf8").replace(/^\uFEFF/, ""));
+        let existingManifestPath = path9.join(targetRoot, "plugin.json");
+        if (fs10.existsSync(existingManifestPath)) {
+          let existingManifest = JSON.parse(fs10.readFileSync(existingManifestPath, "utf8").replace(/^\uFEFF/, ""));
           if (existingManifest?.name && existingManifest.name !== "project-hub")
             throw new Error(`\u76EE\u6807\u5B89\u88C5\u76EE\u5F55\u4E0D\u662F project-hub\uFF08\u68C0\u6D4B\u5230 ${existingManifest.name}\uFF09\uFF0C\u5DF2\u4E2D\u6B62\u66F4\u65B0`);
         }
-        fs9.mkdirSync(backupDir, { recursive: !0 }), fs9.existsSync(targetRoot) ? copyPluginTree(targetRoot, backupDir) : fs9.mkdirSync(targetRoot, { recursive: !0 });
-        let oldRelFiles = fs9.existsSync(targetRoot) ? collectRelativeFiles(targetRoot) : [], oldRelSet = new Set(oldRelFiles), newRelFiles = collectRelativeFiles(candidateRoot), newRelSet = new Set(newRelFiles);
+        fs10.mkdirSync(backupDir, { recursive: !0 }), fs10.existsSync(targetRoot) ? copyPluginTree(targetRoot, backupDir) : fs10.mkdirSync(targetRoot, { recursive: !0 });
+        let oldRelFiles = fs10.existsSync(targetRoot) ? collectRelativeFiles(targetRoot) : [], oldRelSet = new Set(oldRelFiles), newRelFiles = collectRelativeFiles(candidateRoot), newRelSet = new Set(newRelFiles);
         try {
           copyPluginTree(candidateRoot, targetRoot);
           for (let oldRel of oldRelFiles)
-            newRelSet.has(oldRel) || fs9.rmSync(path8.join(targetRoot, ...oldRel.split("/")), { force: !0 });
+            newRelSet.has(oldRel) || fs10.rmSync(path9.join(targetRoot, ...oldRel.split("/")), { force: !0 });
         } catch (applyErr) {
           try {
             copyPluginTree(backupDir, targetRoot);
             for (let newRel of newRelFiles)
               if (!oldRelSet.has(newRel))
                 try {
-                  fs9.rmSync(path8.join(targetRoot, ...newRel.split("/")), { force: !0 });
+                  fs10.rmSync(path9.join(targetRoot, ...newRel.split("/")), { force: !0 });
                 } catch {
                 }
           } catch {
@@ -30985,7 +31254,7 @@ async function performPluginUpdate({
         };
       } finally {
         try {
-          fs9.rmSync(stageDir, { recursive: !0, force: !0 });
+          fs10.rmSync(stageDir, { recursive: !0, force: !0 });
         } catch {
         }
       }
@@ -31038,10 +31307,10 @@ async function handleUpdaterAction(data = {}, { globalDataDir: globalDataDir2, r
 }
 
 // src/core/transcript.mjs
-import fs10 from "node:fs";
-import os5 from "node:os";
-import path9 from "node:path";
-var DEFAULT_BRAIN_ROOT = path9.join(os5.homedir(), ".gemini", "antigravity", "brain"), VALID_CONV_ID_RE2 = /^[a-zA-Z0-9_-]{6,128}$/, MAX_ITEM_CHARS = 16e3, transcriptViewCache = /* @__PURE__ */ new Map();
+import fs11 from "node:fs";
+import os6 from "node:os";
+import path10 from "node:path";
+var DEFAULT_BRAIN_ROOT = path10.join(os6.homedir(), ".gemini", "antigravity", "brain"), VALID_CONV_ID_RE2 = /^[a-zA-Z0-9_-]{6,128}$/, MAX_ITEM_CHARS = 16e3, transcriptViewCache = /* @__PURE__ */ new Map();
 function safeJsonParse(str) {
   try {
     return JSON.parse(str);
@@ -31114,9 +31383,9 @@ function summarizeToolCalls(toolNames) {
 }
 function loadFullLinesMap(fullPath, neededSteps) {
   let map2 = /* @__PURE__ */ new Map();
-  if (!neededSteps.size || !fs10.existsSync(fullPath)) return map2;
+  if (!neededSteps.size || !fs11.existsSync(fullPath)) return map2;
   try {
-    let lines = fs10.readFileSync(fullPath, "utf8").split(/\r?\n/);
+    let lines = fs11.readFileSync(fullPath, "utf8").split(/\r?\n/);
     for (let line of lines) {
       if (!line) continue;
       let stepMatch = line.match(/"step_index"\s*:\s*(\d+)/);
@@ -31144,8 +31413,8 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
       tokenUsage: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
       pendingAskQuestion: null
     };
-  let logsDir = path9.join(brainRoot, cid, ".system_generated", "logs"), compactPath = path9.join(logsDir, "transcript.jsonl"), fullPath = path9.join(logsDir, "transcript_full.jsonl");
-  if (!fs10.existsSync(compactPath))
+  let logsDir = path10.join(brainRoot, cid, ".system_generated", "logs"), compactPath = path10.join(logsDir, "transcript.jsonl"), fullPath = path10.join(logsDir, "transcript_full.jsonl");
+  if (!fs11.existsSync(compactPath))
     return {
       exists: !1,
       conversationId: cid,
@@ -31159,7 +31428,7 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
     };
   let stat;
   try {
-    stat = fs10.statSync(compactPath);
+    stat = fs11.statSync(compactPath);
   } catch {
     return {
       exists: !1,
@@ -31178,7 +31447,7 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
     return cached2.result;
   let raw = "";
   try {
-    raw = fs10.readFileSync(compactPath, "utf8");
+    raw = fs11.readFileSync(compactPath, "utf8");
   } catch {
     return {
       exists: !1,
@@ -31330,22 +31599,22 @@ function readThreadTranscript(conversationId, { limit = 80, brainRoot = DEFAULT_
 }
 
 // src/core/usage.mjs
-import fs11 from "node:fs";
-import os6 from "node:os";
-import path10 from "node:path";
+import fs12 from "node:fs";
+import os7 from "node:os";
+import path11 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
-var DEFAULT_BRAIN_ROOT2 = path10.join(os6.homedir(), ".gemini", "antigravity", "brain"), DEFAULT_UM_DATA_DIR = path10.join(
-  os6.homedir(),
+var DEFAULT_BRAIN_ROOT2 = path11.join(os7.homedir(), ".gemini", "antigravity", "brain"), DEFAULT_UM_DATA_DIR = path11.join(
+  os7.homedir(),
   ".gemini",
   "antigravity",
   "sidecar_data",
   "usage-monitor",
   "panel",
   "data"
-), DEFAULT_UM_PLUGIN_DIR = path10.join(os6.homedir(), ".gemini", "config", "plugins", "usage-monitor"), TSL_FLAG_IMAGE_GEN = 2, UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, SQLITE_IN_CHUNK = 400, pricingCache = /* @__PURE__ */ new Map(), transcriptStatsCache = /* @__PURE__ */ new Map(), sqliteGraphCache = /* @__PURE__ */ new Map(), sqliteStepsCache = /* @__PURE__ */ new Map();
+), DEFAULT_UM_PLUGIN_DIR = path11.join(os7.homedir(), ".gemini", "config", "plugins", "usage-monitor"), TSL_FLAG_IMAGE_GEN = 2, UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, SQLITE_IN_CHUNK = 400, pricingCache = /* @__PURE__ */ new Map(), transcriptStatsCache = /* @__PURE__ */ new Map(), sqliteGraphCache = /* @__PURE__ */ new Map(), sqliteStepsCache = /* @__PURE__ */ new Map();
 function readJsonQuiet(filePath) {
   try {
-    return fs11.existsSync(filePath) ? JSON.parse(fs11.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")) : null;
+    return fs12.existsSync(filePath) ? JSON.parse(fs12.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "")) : null;
   } catch {
     return null;
   }
@@ -31354,7 +31623,7 @@ function loadOptionalUsageMonitorPricing({
   umDataDir = DEFAULT_UM_DATA_DIR,
   umPluginDir = DEFAULT_UM_PLUGIN_DIR
 } = {}) {
-  let remotePath = path10.join(umDataDir, "remote_pricing_cache.json"), catalogPath = path10.join(umPluginDir, "pricing-catalog.json"), settingsPath = path10.join(umDataDir, "settings.json"), fxPath = path10.join(umDataDir, "fx_rates_cache.json"), sqlitePath = path10.join(umDataDir, "trajectory_store.sqlite"), sqliteAvailable = fs11.existsSync(sqlitePath), pricingSig = [
+  let remotePath = path11.join(umDataDir, "remote_pricing_cache.json"), catalogPath = path11.join(umPluginDir, "pricing-catalog.json"), settingsPath = path11.join(umDataDir, "settings.json"), fxPath = path11.join(umDataDir, "fx_rates_cache.json"), sqlitePath = path11.join(umDataDir, "trajectory_store.sqlite"), sqliteAvailable = fs12.existsSync(sqlitePath), pricingSig = [
     getFileSig(remotePath),
     getFileSig(catalogPath),
     getFileSig(settingsPath),
@@ -31438,7 +31707,7 @@ function calcStepUsd({ inputTokens, cacheReadTokens, outputTokens, isImageGen = 
   return (inputTokens * rate.input + cacheReadTokens * rate.cache + outputTokens * outRate) / 1e6;
 }
 function loadSqliteLineageGraph(sqlitePath) {
-  if (!sqlitePath || !fs11.existsSync(sqlitePath)) return null;
+  if (!sqlitePath || !fs12.existsSync(sqlitePath)) return null;
   let sig = `${getFileSig(sqlitePath)}|${getFileSig(`${sqlitePath}-wal`)}`, cached2 = sqliteGraphCache.get(sqlitePath);
   if (cached2 && cached2.sig === sig)
     return cached2.graph;
@@ -31579,14 +31848,14 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
     childConversationIds: []
   };
   if (!cid || !/^[a-zA-Z0-9_-]{6,128}$/.test(cid)) return empty;
-  let tPath = path10.join(brainRoot, cid, ".system_generated", "logs", "transcript.jsonl"), sig = getFileSig(tPath);
+  let tPath = path11.join(brainRoot, cid, ".system_generated", "logs", "transcript.jsonl"), sig = getFileSig(tPath);
   if (!sig) return empty;
   let cacheKey = `${cid}|${afterStepIndex}|${umInfo?.pricingSig || (umInfo?.available ? umInfo.catalogVersion || "um" : "no-um")}|${brainRoot}`, cached2 = transcriptStatsCache.get(cacheKey);
   if (cached2 && cached2.sig === sig)
     return cached2.stats;
   let inputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, outputTokens = 0, turns = 0, lastModel = null, costUsd = 0, unpricedTokens = 0, candidateChildUuids = /* @__PURE__ */ new Set(), subagentToolCallIds = /* @__PURE__ */ new Set();
   try {
-    let raw = fs11.readFileSync(tPath, "utf8"), selfLower = cid.toLowerCase();
+    let raw = fs12.readFileSync(tPath, "utf8"), selfLower = cid.toLowerCase();
     for (let line of raw.split(/\r?\n/)) {
       if (!line) continue;
       let isTokenStep = line.includes('"PLANNER_RESPONSE"') || line.includes('"CHECKPOINT"'), maybeSubagentLine = afterStepIndex < 0 && (line.includes("invoke_subagent") || line.includes('"swarm"') || /subagent\s+started|spawned\s+(?:subagent|worker)/i.test(line) || subagentToolCallIds.size > 0 && (line.includes('"TOOL_RESULT"') || line.includes('"GENERIC"')));
@@ -31636,8 +31905,8 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
   }
   let childConversationIds = [];
   for (let childId of candidateChildUuids) {
-    let childTranscript = path10.join(brainRoot, childId, ".system_generated", "logs", "transcript.jsonl");
-    fs11.existsSync(childTranscript) && childConversationIds.push(childId);
+    let childTranscript = path11.join(brainRoot, childId, ".system_generated", "logs", "transcript.jsonl");
+    fs12.existsSync(childTranscript) && childConversationIds.push(childId);
   }
   let stats = {
     conversationId: cid,
@@ -31846,7 +32115,7 @@ function computeProjectUsageSummary(proj, opts = {}) {
   try {
     artifactsCount = Array.isArray(opts.artifacts) ? opts.artifacts.length : listLibraryArtifacts(proj.defaultDir, { threads }).length, pinnedFilesCount = Array.isArray(opts.pinned) ? opts.pinned.length : readPinnedFiles(proj.defaultDir).length;
     let topicsDir = getProjectHubPaths(proj.defaultDir).memoryTopicsDir;
-    fs11.existsSync(topicsDir) && (topicsCount = fs11.readdirSync(topicsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".md")).length);
+    fs12.existsSync(topicsDir) && (topicsCount = fs12.readdirSync(topicsDir, { withFileTypes: !0 }).filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".md")).length);
   } catch {
   }
   let filesCount = pinnedFilesCount + artifactsCount;
@@ -31884,9 +32153,9 @@ function computeProjectUsageSummary(proj, opts = {}) {
 
 // src/core/composer.mjs
 import crypto4 from "node:crypto";
-import fs12 from "node:fs";
-import os7 from "node:os";
-import path11 from "node:path";
+import fs13 from "node:fs";
+import os8 from "node:os";
+import path12 from "node:path";
 var completionsCache = /* @__PURE__ */ new Map(), COMPLETIONS_TTL_MS = 12e3, IGNORE_DIRS = /* @__PURE__ */ new Set([
   ".git",
   ".project-hub",
@@ -31907,14 +32176,14 @@ var completionsCache = /* @__PURE__ */ new Map(), COMPLETIONS_TTL_MS = 12e3, IGN
 ]), MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 function collectProjectEntries(rootDir, { maxFiles = 120, maxDirs = 60, maxDepth = 4, maxVisited = 1500 } = {}) {
   let files = [], dirs = [];
-  if (!rootDir || !fs12.existsSync(rootDir)) return { files, dirs };
+  if (!rootDir || !fs13.existsSync(rootDir)) return { files, dirs };
   let visited = 0, queue = [{ dir: rootDir, depth: 0 }];
   for (; queue.length > 0 && visited < maxVisited && (files.length < maxFiles || dirs.length < maxDirs); ) {
     let { dir, depth } = queue.shift();
     if (depth > maxDepth) continue;
     let entries;
     try {
-      entries = fs12.readdirSync(dir, { withFileTypes: !0 });
+      entries = fs13.readdirSync(dir, { withFileTypes: !0 });
     } catch {
       continue;
     }
@@ -31922,14 +32191,14 @@ function collectProjectEntries(rootDir, { maxFiles = 120, maxDirs = 60, maxDepth
     for (let ent of entries) {
       if (visited++, visited >= maxVisited || files.length >= maxFiles && dirs.length >= maxDirs) break;
       if (ent.name.startsWith(".") && ent.name !== ".env.example") continue;
-      let full = path11.join(dir, ent.name);
+      let full = path12.join(dir, ent.name);
       if (ent.isDirectory()) {
         if (IGNORE_DIRS.has(ent.name)) continue;
-        let rel = path11.relative(rootDir, full).replace(/\\/g, "/");
+        let rel = path12.relative(rootDir, full).replace(/\\/g, "/");
         dirs.length < maxDirs && depth < 3 && dirs.push({ name: `${ent.name}/`, rel: `${rel}/`, path: full }), depth < maxDepth && queue.push({ dir: full, depth: depth + 1 });
       } else if (ent.isFile()) {
         if (files.length >= maxFiles) continue;
-        let rel = path11.relative(rootDir, full).replace(/\\/g, "/");
+        let rel = path12.relative(rootDir, full).replace(/\\/g, "/");
         files.push({ name: ent.name, rel, path: full });
       }
     }
@@ -31938,11 +32207,11 @@ function collectProjectEntries(rootDir, { maxFiles = 120, maxDirs = 60, maxDepth
 }
 function discoverRuleFiles(proj) {
   let rules = [], seen = /* @__PURE__ */ new Set(), addRule = (filePath, label, rel) => {
-    if (!filePath || !fs12.existsSync(filePath)) return;
+    if (!filePath || !fs13.existsSync(filePath)) return;
     let norm = normalizePathWin(filePath);
     if (!seen.has(norm)) {
       try {
-        if (!fs12.statSync(filePath).isFile()) return;
+        if (!fs13.statSync(filePath).isFile()) return;
       } catch {
         return;
       }
@@ -31950,28 +32219,28 @@ function discoverRuleFiles(proj) {
     }
   };
   addRule(
-    path11.join(proj.defaultDir, ".project-hub", "instructions.md"),
+    path12.join(proj.defaultDir, ".project-hub", "instructions.md"),
     "instructions.md",
     "\u9879\u76EE\u6307\u4EE4\u89C4\u8303"
   );
-  let roots = proj.linkedDirs?.length ? proj.linkedDirs : [{ path: proj.defaultDir, label: path11.basename(proj.defaultDir), isDefault: !0 }];
+  let roots = proj.linkedDirs?.length ? proj.linkedDirs : [{ path: proj.defaultDir, label: path12.basename(proj.defaultDir), isDefault: !0 }];
   for (let dirObj of roots) {
     if (!dirObj?.path) continue;
-    let base = dirObj.path, prefix = dirObj.isDefault ? "" : `${dirObj.label || path11.basename(base)}/`;
-    addRule(path11.join(base, "AGENTS.md"), `${prefix}AGENTS.md`, "\u9879\u76EE Agent \u89C4\u5219"), addRule(path11.join(base, "GEMINI.md"), `${prefix}GEMINI.md`, "\u9879\u76EE Gemini \u89C4\u5219");
-    let rulesDir = path11.join(base, ".gemini", "rules");
-    if (fs12.existsSync(rulesDir))
+    let base = dirObj.path, prefix = dirObj.isDefault ? "" : `${dirObj.label || path12.basename(base)}/`;
+    addRule(path12.join(base, "AGENTS.md"), `${prefix}AGENTS.md`, "\u9879\u76EE Agent \u89C4\u5219"), addRule(path12.join(base, "GEMINI.md"), `${prefix}GEMINI.md`, "\u9879\u76EE Gemini \u89C4\u5219");
+    let rulesDir = path12.join(base, ".gemini", "rules");
+    if (fs13.existsSync(rulesDir))
       try {
-        for (let ent of fs12.readdirSync(rulesDir, { withFileTypes: !0 }))
-          ent.isFile() && /\.(md|txt)$/i.test(ent.name) && addRule(path11.join(rulesDir, ent.name), ent.name, `${prefix}.gemini/rules/${ent.name}`);
+        for (let ent of fs13.readdirSync(rulesDir, { withFileTypes: !0 }))
+          ent.isFile() && /\.(md|txt)$/i.test(ent.name) && addRule(path12.join(rulesDir, ent.name), ent.name, `${prefix}.gemini/rules/${ent.name}`);
       } catch {
       }
   }
-  let globalRulesDir = path11.join(os7.homedir(), ".gemini", "config", "rules");
-  if (fs12.existsSync(globalRulesDir))
+  let globalRulesDir = path12.join(os8.homedir(), ".gemini", "config", "rules");
+  if (fs13.existsSync(globalRulesDir))
     try {
-      for (let ent of fs12.readdirSync(globalRulesDir, { withFileTypes: !0 }))
-        ent.isFile() && /\.(md|txt)$/i.test(ent.name) && addRule(path11.join(globalRulesDir, ent.name), ent.name, `\u5168\u5C40\u89C4\u5219 \xB7 ${ent.name}`);
+      for (let ent of fs13.readdirSync(globalRulesDir, { withFileTypes: !0 }))
+        ent.isFile() && /\.(md|txt)$/i.test(ent.name) && addRule(path12.join(globalRulesDir, ent.name), ent.name, `\u5168\u5C40\u89C4\u5219 \xB7 ${ent.name}`);
     } catch {
     }
   return rules.slice(0, 20);
@@ -31988,19 +32257,19 @@ function discoverMcpServers() {
           serverName: name
         }));
   };
-  addFromConfig(path11.join(os7.homedir(), ".gemini", "config", "mcp_config.json"), "\u7528\u6237\u914D\u7F6E");
-  let pluginsDir = path11.join(os7.homedir(), ".gemini", "config", "plugins");
-  if (fs12.existsSync(pluginsDir))
+  addFromConfig(path12.join(os8.homedir(), ".gemini", "config", "mcp_config.json"), "\u7528\u6237\u914D\u7F6E");
+  let pluginsDir = path12.join(os8.homedir(), ".gemini", "config", "plugins");
+  if (fs13.existsSync(pluginsDir))
     try {
-      for (let ent of fs12.readdirSync(pluginsDir, { withFileTypes: !0 }))
-        ent.isDirectory() && addFromConfig(path11.join(pluginsDir, ent.name, "mcp_config.json"), `\u63D2\u4EF6 ${ent.name}`);
+      for (let ent of fs13.readdirSync(pluginsDir, { withFileTypes: !0 }))
+        ent.isDirectory() && addFromConfig(path12.join(pluginsDir, ent.name, "mcp_config.json"), `\u63D2\u4EF6 ${ent.name}`);
     } catch {
     }
   return servers.slice(0, 25);
 }
 function readSkillHeader(skillMdPath, sourceTag) {
   try {
-    let fmMatch = fs12.readFileSync(skillMdPath, "utf8").slice(0, 1800).match(/^---\r?\n([\s\S]*?)\r?\n---/), fm = fmMatch ? fmMatch[1] : "", nameMatch = fm.match(/^name:\s*(.+)$/m), descMatch = fm.match(/^description:\s*(?:[>|][-+]?\s*\r?\n\s*)?(.+)$/m), folderName = path11.basename(path11.dirname(skillMdPath));
+    let fmMatch = fs13.readFileSync(skillMdPath, "utf8").slice(0, 1800).match(/^---\r?\n([\s\S]*?)\r?\n---/), fm = fmMatch ? fmMatch[1] : "", nameMatch = fm.match(/^name:\s*(.+)$/m), descMatch = fm.match(/^description:\s*(?:[>|][-+]?\s*\r?\n\s*)?(.+)$/m), folderName = path12.basename(path12.dirname(skillMdPath));
     return {
       name: nameMatch ? nameMatch[1].trim().replace(/^["']|["']$/g, "") : folderName,
       description: (descMatch ? descMatch[1].trim().replace(/^["']|["']$/g, "") : "\u6280\u80FD\u6307\u4EE4").slice(0, 90),
@@ -32013,33 +32282,33 @@ function readSkillHeader(skillMdPath, sourceTag) {
 }
 function discoverInstalledSkills(projectDefaultDir) {
   let seen = /* @__PURE__ */ new Set(), skills = [], addFromSkillsDir = (skillsDir, sourceTag) => {
-    if (!(!skillsDir || !fs12.existsSync(skillsDir)))
+    if (!(!skillsDir || !fs13.existsSync(skillsDir)))
       try {
-        for (let ent of fs12.readdirSync(skillsDir, { withFileTypes: !0 })) {
+        for (let ent of fs13.readdirSync(skillsDir, { withFileTypes: !0 })) {
           if (!ent.isDirectory()) continue;
-          let md = path11.join(skillsDir, ent.name, "SKILL.md");
-          if (!fs12.existsSync(md)) continue;
+          let md = path12.join(skillsDir, ent.name, "SKILL.md");
+          if (!fs13.existsSync(md)) continue;
           let info = readSkillHeader(md, sourceTag);
           !info || seen.has(info.name) || (seen.add(info.name), skills.push(info));
         }
       } catch {
       }
   };
-  projectDefaultDir && addFromSkillsDir(path11.join(projectDefaultDir, ".gemini", "skills"), "\u5DE5\u4F5C\u533A\u6280\u80FD"), addFromSkillsDir(path11.join(os7.homedir(), ".gemini", "config", "skills"), "\u7528\u6237\u6280\u80FD");
-  let pluginsDir = path11.join(os7.homedir(), ".gemini", "config", "plugins");
-  if (fs12.existsSync(pluginsDir))
+  projectDefaultDir && addFromSkillsDir(path12.join(projectDefaultDir, ".gemini", "skills"), "\u5DE5\u4F5C\u533A\u6280\u80FD"), addFromSkillsDir(path12.join(os8.homedir(), ".gemini", "config", "skills"), "\u7528\u6237\u6280\u80FD");
+  let pluginsDir = path12.join(os8.homedir(), ".gemini", "config", "plugins");
+  if (fs13.existsSync(pluginsDir))
     try {
-      for (let ent of fs12.readdirSync(pluginsDir, { withFileTypes: !0 }))
-        ent.isDirectory() && addFromSkillsDir(path11.join(pluginsDir, ent.name, "skills"), `\u63D2\u4EF6 ${ent.name}`);
+      for (let ent of fs13.readdirSync(pluginsDir, { withFileTypes: !0 }))
+        ent.isDirectory() && addFromSkillsDir(path12.join(pluginsDir, ent.name, "skills"), `\u63D2\u4EF6 ${ent.name}`);
     } catch {
     }
-  let builtinSkillsDir = path11.join(os7.homedir(), ".gemini", "antigravity", "builtin", "skills");
-  if (fs12.existsSync(builtinSkillsDir))
+  let builtinSkillsDir = path12.join(os8.homedir(), ".gemini", "antigravity", "builtin", "skills");
+  if (fs13.existsSync(builtinSkillsDir))
     try {
-      for (let ent of fs12.readdirSync(builtinSkillsDir, { withFileTypes: !0 })) {
+      for (let ent of fs13.readdirSync(builtinSkillsDir, { withFileTypes: !0 })) {
         if (!ent.isDirectory() || ent.name === "swarm_monitor" || ent.name === "swarm_pane") continue;
-        let md = path11.join(builtinSkillsDir, ent.name, "SKILL.md");
-        if (!fs12.existsSync(md)) continue;
+        let md = path12.join(builtinSkillsDir, ent.name, "SKILL.md");
+        if (!fs13.existsSync(md)) continue;
         let info = readSkillHeader(md, "\u5185\u7F6E\u6280\u80FD");
         !info || seen.has(info.name) || (seen.add(info.name), skills.push(info));
       }
@@ -32049,68 +32318,76 @@ function discoverInstalledSkills(projectDefaultDir) {
 }
 var BUILTIN_PANEL_COMMANDS = [
   {
+    cmd: "/goal",
+    label: "/goal",
+    kind: "mode",
+    category: "Antigravity \u6A21\u5F0F",
+    description: "\u771F\xB7\u5F3A\u5236\u76EE\u6807\u95ED\u73AF\uFF08Stop Hook \u81EA\u52A8\u7EED\u8DD1\u5BA1\u6821\uFF0C\u76F4\u81F3\u9A8C\u6536\u5B8C\u5168\u901A\u8FC7\uFF09",
+    template: "/goal"
+  },
+  {
+    cmd: "/swarm",
+    label: "/swarm",
+    kind: "mode",
+    category: "Antigravity \u6A21\u5F0F",
+    description: "\u6388\u6743\u672C\u8BA8\u8BBA\u4E32\u5F00\u542F\u539F\u751F Swarm \u591A\u4EE3\u7406\u8702\u7FA4\u534F\u4F5C\uFF08\u914D\u989D\u6D88\u8017\u8F83\u9AD8\uFF09",
+    template: "/swarm"
+  },
+  {
     cmd: "/plan",
     label: "/plan",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity \u6A21\u5F0F",
     description: "\u5148\u7ED9\u51FA\u5206\u6B65\u5B9E\u65BD\u65B9\u6848\u5F85\u786E\u8BA4\uFF0C\u6682\u4E0D\u76F4\u63A5\u6539\u52A8\u4EE3\u7801",
-    template: "\u8BF7\u5148\u5206\u6790\u9700\u6C42\u5E76\u8F93\u51FA\u6E05\u6670\u7684\u5206\u6B65\u5B9E\u65BD\u65B9\u6848\uFF08\u542B\u6D89\u53CA\u6587\u4EF6\u3001\u6838\u5FC3\u8BBE\u8BA1\u4E0E\u98CE\u9669\u70B9\uFF09\uFF0C\u7B49\u6211\u786E\u8BA4\u540E\u518D\u52A8\u624B\u4FEE\u6539\u4EE3\u7801\uFF1A"
+    template: "/plan"
   },
   {
     cmd: "/grill-me",
     label: "/grill-me",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity \u6A21\u5F0F",
     description: "\u5148\u5C31\u5173\u952E\u8BBE\u8BA1\u51B3\u7B56\u4E0E\u8FB9\u754C\u6761\u4EF6\u5411\u6211\u8FFD\u95EE\u5BF9\u9F50\uFF0C\u518D\u6267\u884C",
-    template: "\u5728\u5F00\u59CB\u5B9E\u73B0\u4E4B\u524D\uFF0C\u8BF7\u50CF\u8D44\u6DF1\u67B6\u6784\u5E08\u4E00\u6837\u9010\u9879\u5411\u6211\u8FFD\u95EE\u5173\u952E\u8BBE\u8BA1\u51B3\u7B56\u3001\u8FB9\u754C\u6761\u4EF6\u4E0E\u53D6\u820D\u70B9\uFF0C\u7B49\u6211\u4EEC\u5168\u90E8\u5BF9\u9F50\u540E\u518D\u52A8\u624B\uFF1A"
+    template: "/grill-me"
   },
   {
     cmd: "/boost",
     label: "/boost",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity \u6A21\u5F0F",
     description: "\u542F\u7528\u6DF1\u5EA6\u601D\u8003\u3001\u591A\u89C6\u89D2\u65B9\u6848\u6743\u8861\u4E0E\u4E25\u683C\u9A8C\u8BC1\u6A21\u5F0F",
-    template: "\u8BF7\u542F\u7528\u6DF1\u5EA6\u601D\u8003\u4E0E\u4E25\u683C\u9A8C\u8BC1\u6A21\u5F0F\u5904\u7406\u4EE5\u4E0B\u590D\u6742\u4EFB\u52A1\uFF1A\u5148\u591A\u89D2\u5EA6\u8BC4\u4F30\u6280\u672F\u65B9\u6848\u4E0E\u6F5C\u5728\u98CE\u9669\uFF0C\u5B9E\u73B0\u540E\u52A1\u5FC5\u6267\u884C\u5B8C\u6574\u9A8C\u8BC1\u4E0E\u8FB9\u754C\u81EA\u67E5\uFF1A"
-  },
-  {
-    cmd: "/goal",
-    label: "/goal",
-    kind: "prompt",
-    category: "Antigravity",
-    description: "\u76EE\u6807\u95ED\u73AF\u6A21\u5F0F\uFF1A\u6301\u7EED\u63A8\u8FDB\u5E76\u5F7B\u5E95\u9A8C\u8BC1\uFF0C\u76F4\u81F3\u76EE\u6807\u5B8C\u5168\u8FBE\u6210",
-    template: "\u8BF7\u4EE5\u7AEF\u5230\u7AEF\u76EE\u6807\u95ED\u73AF\u6A21\u5F0F\u5F7B\u5E95\u5B8C\u6210\u4EE5\u4E0B\u4EFB\u52A1\uFF08\u4E0D\u8981\u534A\u9014\u505C\u6B62\uFF0C\u9047\u5230\u62A5\u9519\u81EA\u884C\u6392\u67E5\u4FEE\u590D\uFF0C\u76F4\u81F3\u5168\u90E8\u9A8C\u6536\u6807\u51C6\u901A\u8FC7\uFF09\uFF1A"
-  },
-  {
-    cmd: "/learn",
-    label: "/learn",
-    kind: "prompt",
-    category: "Antigravity",
-    description: "\u603B\u7ED3\u672C\u8F6E\u7EA0\u504F\u7ECF\u9A8C\u4E0E\u6700\u4F73\u5B9E\u8DF5\uFF0C\u5E76\u6C89\u6DC0\u5230\u9879\u76EE\u8BB0\u5FC6\u6216\u89C4\u5219\u4E2D",
-    template: "\u8BF7\u603B\u7ED3\u521A\u624D\u6211\u4EEC\u89E3\u51B3\u590D\u6742\u95EE\u9898/\u7EA0\u504F\u7684\u5173\u952E\u7ECF\u9A8C\u4E0E\u907F\u5751\u89C4\u8303\uFF0C\u5E76\u901A\u8FC7 hub_memory_write \u6C89\u6DC0\u5230\u672C\u9879\u76EE\u7684 memory/topics/ \u4E13\u9898\u8BB0\u5FC6\u4E0E MEMORY.md \u7D22\u5F15\u4E2D\uFF1A"
-  },
-  {
-    cmd: "/browser",
-    label: "/browser",
-    kind: "prompt",
-    category: "Antigravity",
-    description: "\u59D4\u6D3E\u6D4F\u89C8\u5668\u5B50\u4EE3\u7406\u8BBF\u95EE\u7F51\u9875\u6216\u4EA4\u4E92\u5F0F\u9A8C\u8BC1\u524D\u7AEF\u9875\u9762",
-    template: "\u8BF7\u4F7F\u7528\u5185\u7F6E\u6D4F\u89C8\u5668\u5B50\u4EE3\u7406\uFF08browser subagent\uFF09\u6253\u5F00\u5E76\u5B9E\u9645\u64CD\u4F5C/\u9A8C\u8BC1\u4EE5\u4E0B\u7F51\u9875\u6216\u672C\u5730\u524D\u7AEF\u754C\u9762\uFF1A"
+    template: "/boost"
   },
   {
     cmd: "/teamwork",
     label: "/teamwork",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity \u6A21\u5F0F",
     description: "\u62C6\u5206\u5E76\u884C\u5B50\u4EFB\u52A1\u5E76\u8C03\u7528\u591A\u4E2A\u5B50\u4EE3\u7406\u534F\u540C\u5B8C\u6210",
-    template: "\u8BF7\u5C06\u4EE5\u4E0B\u4EFB\u52A1\u5408\u7406\u62C6\u5206\u4E3A\u591A\u4E2A\u72EC\u7ACB\u7684\u5E76\u884C\u5B50\u4EFB\u52A1\uFF0C\u59D4\u6D3E\u5B50\u4EE3\u7406\u534F\u540C\u5B8C\u6210\u5E76\u6700\u7EC8\u6C47\u603B\u6821\u9A8C\uFF1A"
+    template: "/teamwork"
+  },
+  {
+    cmd: "/browser",
+    label: "/browser",
+    kind: "mode",
+    category: "Antigravity \u6A21\u5F0F",
+    description: "\u59D4\u6D3E\u6D4F\u89C8\u5668\u5B50\u4EE3\u7406\u8BBF\u95EE\u7F51\u9875\u6216\u4EA4\u4E92\u5F0F\u9A8C\u8BC1\u524D\u7AEF\u9875\u9762",
+    template: "/browser"
+  },
+  {
+    cmd: "/learn",
+    label: "/learn",
+    kind: "mode",
+    category: "Antigravity \u6A21\u5F0F",
+    description: "\u603B\u7ED3\u672C\u8F6E\u7EA0\u504F\u7ECF\u9A8C\u4E0E\u6700\u4F73\u5B9E\u8DF5\uFF0C\u8F93\u51FA [HUB_MEMORY] \u6C89\u6DC0\u5230\u9879\u76EE\u8BB0\u5FC6",
+    template: "/learn"
   },
   {
     cmd: "/schedule",
     label: "/schedule",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity \u6A21\u5F0F",
     description: "\u4E3A\u5F53\u524D\u4EFB\u52A1\u8BBE\u8BA1\u5B9A\u65F6\u5DE1\u67E5\u4F8B\u7A0B\u6216\u5468\u671F\u63D0\u9192",
-    template: "\u8BF7\u4E3A\u4EE5\u4E0B\u9700\u6C42\u8BBE\u8BA1\u5B9A\u65F6\u6267\u884C\u65B9\u6848\uFF08\u53EF\u901A\u8FC7 Project Hub \u7684 hub_routine_upsert \u6216 schedule \u5DE5\u5177\u914D\u7F6E\uFF09\uFF1A"
+    template: "/schedule"
   },
   {
     cmd: "/summary",
@@ -32126,7 +32403,7 @@ var BUILTIN_PANEL_COMMANDS = [
     kind: "prompt",
     category: "Project Hub",
     description: "\u5C06\u672C\u8BA8\u8BBA\u4E32\u7684\u5173\u952E\u67B6\u6784\u51B3\u7B56\u6C89\u6DC0\u5230\u9879\u76EE\u53CC\u5C42\u5171\u4EAB\u8BB0\u5FC6",
-    template: "\u8BF7\u8C03\u7528 hub_memory_write \u5C06\u672C\u8BA8\u8BBA\u4E32\u7684\u5173\u952E\u7ED3\u8BBA\u4E0E\u8E29\u5751\u660E\u7EC6\u5199\u5165 memory/topics/ \u4E13\u9898\u6587\u4EF6\uFF0C\u5E76\u5728 MEMORY.md \u7559\u4E00\u884C\u7CBE\u70BC\u7D22\u5F15\u3002"
+    template: "\u8BF7\u603B\u7ED3\u672C\u8BA8\u8BBA\u4E32\u7684\u5173\u952E\u7ED3\u8BBA\u4E0E\u8E29\u5751\u660E\u7EC6\uFF0C\u8F93\u51FA [HUB_MEMORY: ...] \u4EA4\u7531\u534F\u8C03\u8005\u5199\u5165 memory/topics/ \u4E13\u9898\u6587\u4EF6\u4E0E MEMORY.md \u7D22\u5F15\u3002"
   },
   {
     cmd: "/review",
@@ -32143,14 +32420,6 @@ var BUILTIN_PANEL_COMMANDS = [
     category: "\u539F\u751F\u4E13\u5C5E",
     description: "\u538B\u7F29\u4E0A\u4E0B\u6587\u7A97\u53E3\uFF08\u9700\u5728 Antigravity \u539F\u751F\u804A\u5929\u6846\u8F93\u5165\uFF09",
     template: ""
-  },
-  {
-    cmd: "/swarm",
-    label: "/swarm",
-    kind: "native_only",
-    category: "\u539F\u751F\u4E13\u5C5E",
-    description: "\u542F\u52A8\u539F\u751F Swarm \u534F\u4F5C\u9762\u677F\uFF08\u9700\u5728 Antigravity \u539F\u751F\u804A\u5929\u6846\u8F93\u5165\uFF09",
-    template: ""
   }
 ];
 function getThreadComposerCompletions(proj, { bypassCache = !1 } = {}) {
@@ -32166,19 +32435,19 @@ function getThreadComposerCompletions(proj, { bypassCache = !1 } = {}) {
     let norm = normalizePathWin(p.path);
     if (seenPaths.has(norm)) continue;
     seenPaths.add(norm);
-    let baseLbl = String(p.label || path11.basename(p.path) || p.path).replace(/[\\/]+$/, "");
+    let baseLbl = String(p.label || path12.basename(p.path) || p.path).replace(/[\\/]+$/, "");
     pinnedMentions.push({
       kind: p.isDir ? "dir" : "file",
       pinned: !0,
-      label: p.isDir ? `${baseLbl}/` : p.label || path11.basename(p.path),
-      rel: p.isDir ? `\u7F6E\u9876\u6587\u4EF6\u5939 \xB7 ${p.path}` : p.label || path11.basename(p.path),
+      label: p.isDir ? `${baseLbl}/` : p.label || path12.basename(p.path),
+      rel: p.isDir ? `\u7F6E\u9876\u6587\u4EF6\u5939 \xB7 ${p.path}` : p.label || path12.basename(p.path),
       path: p.path
     });
   }
-  let dirRoots = proj.linkedDirs?.length ? proj.linkedDirs : [{ path: proj.defaultDir, label: path11.basename(proj.defaultDir), isDefault: !0 }];
+  let dirRoots = proj.linkedDirs?.length ? proj.linkedDirs : [{ path: proj.defaultDir, label: path12.basename(proj.defaultDir), isDefault: !0 }];
   for (let dirObj of dirRoots) {
-    if (!dirObj?.path || !fs12.existsSync(dirObj.path)) continue;
-    let baseLabel = String(dirObj.label || path11.basename(dirObj.path) || dirObj.path).replace(/[\\/]+$/, ""), rootNorm = normalizePathWin(dirObj.path);
+    if (!dirObj?.path || !fs13.existsSync(dirObj.path)) continue;
+    let baseLabel = String(dirObj.label || path12.basename(dirObj.path) || dirObj.path).replace(/[\\/]+$/, ""), rootNorm = normalizePathWin(dirObj.path);
     seenPaths.has(rootNorm) || (seenPaths.add(rootNorm), rootFolders.push({
       kind: "dir",
       pinned: !1,
@@ -32213,13 +32482,13 @@ function getThreadComposerCompletions(proj, { bypassCache = !1 } = {}) {
       kind: "memory",
       label: "MEMORY.md",
       rel: "\u9879\u76EE\u5171\u4EAB\u8BB0\u5FC6\u7D22\u5F15",
-      path: path11.join(proj.defaultDir, ".project-hub", "memory", "MEMORY.md")
+      path: path12.join(proj.defaultDir, ".project-hub", "memory", "MEMORY.md")
     },
     ...(mem.topics || []).map((t) => ({
       kind: "memory",
       label: t.filename,
       rel: t.preview || "\u4E13\u9898\u8BB0\u5FC6",
-      path: path11.join(proj.defaultDir, ".project-hub", "memory", "topics", t.filename)
+      path: path12.join(proj.defaultDir, ".project-hub", "memory", "topics", t.filename)
     }))
   ], rules = discoverRuleFiles(proj), threads = [];
   proj.coordinatorConversationId && threads.push({
@@ -32251,9 +32520,9 @@ function getThreadComposerCompletions(proj, { bypassCache = !1 } = {}) {
   return completionsCache.size > 24 && completionsCache.clear(), completionsCache.set(cacheKey, { ts: Date.now(), data: result }), result;
 }
 function stageThreadAttachment(defaultDir, { filename, base64Data }) {
-  let rawName = path11.basename(String(filename || "attachment.bin")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").trim();
+  let rawName = path12.basename(String(filename || "attachment.bin")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").trim();
   if ((!rawName || rawName === "." || rawName === "..") && (rawName = "attachment.bin"), rawName.length > 120) {
-    let ext = path11.extname(rawName).slice(0, 20);
+    let ext = path12.extname(rawName).slice(0, 20);
     rawName = rawName.slice(0, Math.max(1, 120 - ext.length)) + ext;
   }
   let safeName = rawName, cleanB64 = String(base64Data || "").replace(/^data:[^,]*;base64,/i, "").trim();
@@ -32271,15 +32540,15 @@ function stageThreadAttachment(defaultDir, { filename, base64Data }) {
     throw new Error(`\u5355\u4E2A\u9644\u4EF6\u8D85\u8FC7 ${(MAX_ATTACHMENT_BYTES / (1024 * 1024)).toFixed(0)} MB \u4E0A\u9650`);
   let uploadsDir = getProjectHubPaths(defaultDir).uploadsDir;
   ensureDir(uploadsDir);
-  let stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19), suffix = crypto4.randomBytes(4).toString("hex"), finalName = `${stamp}-${suffix}-${safeName}`, outPath = path11.join(uploadsDir, finalName), tmpPath = `${outPath}.tmp.${process.pid}`;
+  let stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19), suffix = crypto4.randomBytes(4).toString("hex"), finalName = `${stamp}-${suffix}-${safeName}`, outPath = path12.join(uploadsDir, finalName), tmpPath = `${outPath}.tmp.${process.pid}`;
   try {
-    fs12.writeFileSync(tmpPath, buf), fs12.renameSync(tmpPath, outPath);
+    fs13.writeFileSync(tmpPath, buf), fs13.renameSync(tmpPath, outPath);
   } catch {
     try {
-      fs12.unlinkSync(tmpPath);
+      fs13.unlinkSync(tmpPath);
     } catch {
     }
-    fs12.writeFileSync(outPath, buf);
+    fs13.writeFileSync(outPath, buf);
   }
   return {
     filename: safeName,
@@ -32290,11 +32559,11 @@ function stageThreadAttachment(defaultDir, { filename, base64Data }) {
 }
 
 // src/core/os_picker.mjs
-import fs13 from "node:fs";
-import path12 from "node:path";
+import fs14 from "node:fs";
+import path13 from "node:path";
 import { execFile as execFile2 } from "node:child_process";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var __dirname2 = path12.dirname(fileURLToPath2(import.meta.url)), PICKER_TIMEOUT_MS = 18e4;
+var __dirname2 = path13.dirname(fileURLToPath2(import.meta.url)), PICKER_TIMEOUT_MS = 18e4;
 function runExecFile(cmd, args, opts = {}) {
   return new Promise((resolve) => {
     execFile2(
@@ -32323,13 +32592,13 @@ function normalizePickedPath(rawPath) {
   return cleaned ? cleaned.length > 1 && !/^[A-Za-z]:[\\/]$/.test(cleaned) ? cleaned.replace(/[\\/]+$/, "") : cleaned : "";
 }
 function formatDirLabel(picked) {
-  return picked ? picked === "/" || /^[A-Za-z]:[\\/]$/.test(picked) ? picked : `${(path12.basename(picked) || picked).replace(/[\\/]+$/, "")}/` : "";
+  return picked ? picked === "/" || /^[A-Za-z]:[\\/]$/.test(picked) ? picked : `${(path13.basename(picked) || picked).replace(/[\\/]+$/, "")}/` : "";
 }
 function resolveValidInitialDir(initialDir) {
   if (!initialDir) return "";
   try {
-    let abs = path12.resolve(initialDir);
-    if (fs13.existsSync(abs) && fs13.statSync(abs).isDirectory()) return abs;
+    let abs = path13.resolve(initialDir);
+    if (fs14.existsSync(abs) && fs14.statSync(abs).isDirectory()) return abs;
   } catch {
   }
   return "";
@@ -32337,18 +32606,18 @@ function resolveValidInitialDir(initialDir) {
 async function pickLocalFolder({ title = "\u9009\u62E9\u8981\u9644\u52A0\u7684\u6587\u4EF6\u5939", initialDir = "", pluginRoot: pluginRoot2 = "" } = {}) {
   let safeTitle = String(title || "\u9009\u62E9\u6587\u4EF6\u5939").replace(/^[-]+/, "").trim().slice(0, 100) || "\u9009\u62E9\u6587\u4EF6\u5939", validInit = resolveValidInitialDir(initialDir);
   if (process.platform === "win32") {
-    let psExe = path12.join(
+    let psExe = path13.join(
       process.env.SystemRoot || "C:\\Windows",
       "System32",
       "WindowsPowerShell",
       "v1.0",
       "powershell.exe"
     ), scriptPath = [
-      pluginRoot2 ? path12.join(pluginRoot2, "src", "sidecar", "pick_folder.ps1") : "",
-      path12.resolve(__dirname2, "..", "sidecar", "pick_folder.ps1"),
-      path12.resolve(__dirname2, "..", "src", "sidecar", "pick_folder.ps1"),
-      path12.resolve("src", "sidecar", "pick_folder.ps1")
-    ].filter(Boolean).find((p) => fs13.existsSync(p));
+      pluginRoot2 ? path13.join(pluginRoot2, "src", "sidecar", "pick_folder.ps1") : "",
+      path13.resolve(__dirname2, "..", "sidecar", "pick_folder.ps1"),
+      path13.resolve(__dirname2, "..", "src", "sidecar", "pick_folder.ps1"),
+      path13.resolve("src", "sidecar", "pick_folder.ps1")
+    ].filter(Boolean).find((p) => fs14.existsSync(p));
     if (!scriptPath)
       return { ok: !1, cancelled: !1, error: "\u672A\u627E\u5230 Windows \u6587\u4EF6\u5939\u9009\u62E9\u5668\u811A\u672C pick_folder.ps1" };
     let args = [
@@ -32435,7 +32704,7 @@ async function pickLocalFolder({ title = "\u9009\u62E9\u8981\u9644\u52A0\u7684\u
 }
 
 // src/server/index.mjs
-var __dirname3 = path13.dirname(fileURLToPath3(import.meta.url)), pluginRoot = fs14.existsSync(path13.join(__dirname3, "app.html")) ? path13.resolve(__dirname3, "..") : path13.resolve(__dirname3, "..", ".."), globalDataDir = resolveGlobalDataDir(), uiPrefsPath = path13.join(globalDataDir, "ui-prefs.json"), SERVER_VERSION = (() => {
+var __dirname3 = path14.dirname(fileURLToPath3(import.meta.url)), pluginRoot = fs15.existsSync(path14.join(__dirname3, "app.html")) ? path14.resolve(__dirname3, "..") : path14.resolve(__dirname3, "..", ".."), globalDataDir = resolveGlobalDataDir(), uiPrefsPath = path14.join(globalDataDir, "ui-prefs.json"), SERVER_VERSION = (() => {
   let v = getInstalledPluginVersion(pluginRoot);
   return v && v !== "0.0.0" ? v : "1.5.0";
 })();
@@ -32527,7 +32796,7 @@ function isDirMatchingSession(targetDir, sessLike) {
   ].filter(Boolean).some((d) => isPathWithin(targetDir, d) || isPathWithin(d, targetDir));
 }
 async function detectCurrentNativeSession() {
-  let sess = readJsonSafe(path13.join(globalDataDir, "last-active-session.json"), null);
+  let sess = readJsonSafe(path14.join(globalDataDir, "last-active-session.json"), null);
   if (!sess?.conversationId) return null;
   let convMatch = findProjectByConversation(sess.conversationId, globalDataDir);
   if (convMatch?.mapping?.role === "thread") return null;
@@ -32545,7 +32814,7 @@ async function detectCurrentNativeSession() {
     convTitle,
     defaultDir,
     linkedDirs,
-    suggestedName: defaultDir ? path13.basename(defaultDir) : convTitle || "\u65B0\u534F\u8C03\u8005\u9879\u76EE",
+    suggestedName: defaultDir ? path14.basename(defaultDir) : convTitle || "\u65B0\u534F\u8C03\u8005\u9879\u76EE",
     updatedAt: sess.updatedAt,
     alreadyRegisteredProject: existingOwner ? {
       key: existingOwner.key,
@@ -32597,8 +32866,39 @@ async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { fo
       message: `\u8BA8\u8BBA\u4E32\u300C${existing.title}\u300D\u5F53\u524D\u4ECD\u5728\u540E\u53F0\u8FD0\u884C\u4E2D\uFF08RUN_STATE_RUNNING\uFF09\uFF0C\u5DF2\u81EA\u52A8\u6821\u6B63\u72B6\u6001\u4E3A working\uFF0C\u7981\u6B62\u6807\u4E3A\u5DF2\u89E3\u51B3\u5E76\u5F52\u6863\u3002\u5982\u9700\u5F3A\u5236\u5F52\u6863\u8BF7\u4F20 force=true\u3002`
     };
   }
-  existing.status === "resolved" && effectivePatch.status === "idle" && liveRunState === "RUN_STATE_RUNNING" && (effectivePatch.status = "working"), effectivePatch.status === "resolved" && (effectivePatch.waitingReason === void 0 && (effectivePatch.waitingReason = ""), effectivePatch.unread === void 0 && (effectivePatch.unread = !1));
-  let updated = updateThreadRecord(proj.defaultDir, existing.id, effectivePatch), archiveSynced = null, archiveError = null;
+  if (existing.status === "resolved" && effectivePatch.status === "idle" && liveRunState === "RUN_STATE_RUNNING" && (effectivePatch.status = "working"), effectivePatch.cancelGoal === !0) {
+    let prevMeta = existing.modeMeta && typeof existing.modeMeta == "object" ? existing.modeMeta : {}, prevGoal = prevMeta.goal && typeof prevMeta.goal == "object" ? prevMeta.goal : {};
+    effectivePatch.modeMeta = {
+      ...prevMeta,
+      goal: {
+        ...prevGoal,
+        active: !1,
+        cancelled: !0
+      }
+    }, delete effectivePatch.cancelGoal;
+  } else if (Array.isArray(effectivePatch.modes)) {
+    let nextModes = normalizeModesList(effectivePatch.modes);
+    effectivePatch.modes = nextModes, effectivePatch.modeMeta = buildInitialModeMeta({
+      modes: nextModes,
+      prevMeta: existing.modeMeta,
+      resetGoal: nextModes.includes("goal") && !existing.modes?.includes("goal")
+    });
+  }
+  effectivePatch.status === "resolved" && (effectivePatch.waitingReason === void 0 && (effectivePatch.waitingReason = ""), effectivePatch.unread === void 0 && (effectivePatch.unread = !1), existing.modeMeta?.goal?.active && !effectivePatch.modeMeta && (effectivePatch.modeMeta = {
+    ...existing.modeMeta,
+    goal: {
+      ...existing.modeMeta.goal,
+      active: !1
+    }
+  }));
+  let updated = updateThreadRecord(proj.defaultDir, existing.id, effectivePatch);
+  patch.cancelGoal === !0 && updated && addActivityLog(proj.defaultDir, {
+    eventType: "goal_cancelled",
+    threadId: updated.id,
+    conversationId: updated.conversationId,
+    summary: `Goal loop cancelled for '${updated.title}'`
+  });
+  let archiveSynced = null, archiveError = null;
   if (updated && effectivePatch.status) {
     let archRes = await syncNativeArchiveOnStatusChange(proj, updated, existing.status, effectivePatch.status);
     archiveSynced = archRes.synced, archiveError = archRes.error || null;
@@ -32742,15 +33042,38 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     ...snapCore
   };
 }
-async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, existingConversationId, scopePaths = [] }) {
-  let proj = requireProject(projectKey), chosenModel = model || proj.models?.threadDefault || "inherit", chosenDir = workDir || proj.defaultDir, cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [], fullPrompt = [
+async function dispatchThreadCore({
+  projectKey,
+  title,
+  prompt,
+  model,
+  workDir,
+  existingConversationId,
+  scopePaths = [],
+  modes = [],
+  skills = [],
+  goalMaxRounds
+}) {
+  let proj = requireProject(projectKey), chosenModel = model || proj.models?.threadDefault || "inherit", chosenDir = workDir || proj.defaultDir, cleanScopes = Array.isArray(scopePaths) ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12) : [], resolvedModes = resolveThreadModesAndSkills({
+    text: prompt,
+    modes,
+    skills,
+    goalMaxRounds,
+    projectDefaultDir: proj.defaultDir
+  }), modeMeta = resolvedModes.modes.length > 0 || resolvedModes.skills.length > 0 ? buildInitialModeMeta({
+    modes: resolvedModes.modes,
+    skills: resolvedModes.skills,
+    goalMaxRounds: resolvedModes.goalMaxRounds,
+    resetGoal: !0
+  }) : {}, modesSummaryLine = formatModesSummaryLine(resolvedModes.modes, resolvedModes.skills), fullPrompt = [
     `[Project Hub \u8BA8\u8BBA\u4E32\u4EFB\u52A1] \u9879\u76EE\uFF1A${proj.name} (${proj.key})`,
     `\u4EFB\u52A1\u6807\u9898\uFF1A${title}`,
     `\u5DE5\u4F5C\u76EE\u5F55\uFF1A${chosenDir}`,
+    modesSummaryLine ? `\u6267\u884C\u6A21\u5F0F\uFF1A${modesSummaryLine}` : "",
     cleanScopes.length > 0 ? `\u8D1F\u8D23\u8303\u56F4\uFF08\u9632\u5E76\u884C\u4FEE\u6539\u51B2\u7A81\uFF09\uFF1A${cleanScopes.join(", ")}` : "",
     `---
 ### \u672C\u8BA8\u8BBA\u4E32\u5177\u4F53\u4EFB\u52A1
-${prompt}`
+${resolvedModes.cleanText}`
   ].filter(Boolean).join(`
 
 `), preThreadId = `th_${crypto5.randomBytes(5).toString("hex")}`, convId = existingConversationId || null, dispatchMode = "existing";
@@ -32783,12 +33106,14 @@ ${prompt}`
     id: preThreadId,
     conversationId: convId,
     title,
-    brief: prompt,
+    brief: resolvedModes.cleanText,
     model: chosenModel,
     workDir: chosenDir,
     status: "working",
-    statusSummary: "\u5DF2\u6D3E\u53D1\uFF0C\u6B63\u5728\u6267\u884C\u2026",
-    scopePaths: cleanScopes
+    statusSummary: resolvedModes.modes.includes("goal") ? "Goal \u95ED\u73AF\u6267\u884C\u4E2D\u2026" : "\u5DF2\u6D3E\u53D1\uFF0C\u6B63\u5728\u6267\u884C\u2026",
+    scopePaths: cleanScopes,
+    modes: resolvedModes.modes,
+    modeMeta
   });
   return convId ? registerThreadConversation(proj.key, thread.id, convId, title, globalDataDir) : enqueueEvent(
     {
@@ -32804,33 +33129,54 @@ ${prompt}`
     eventType: "thread_dispatched",
     threadId: thread.id,
     conversationId: convId,
-    summary: `Dispatched thread '${title}' (${chosenModel})`
+    summary: `Dispatched thread '${title}' (${chosenModel}${modesSummaryLine ? ` | ${modesSummaryLine}` : ""})`
   }), {
     thread,
     dispatchMode,
+    appliedModes: resolvedModes.modes,
+    appliedSkills: resolvedModes.skills.map((s) => s.name),
+    modeWarnings: resolvedModes.warnings,
     link: convId ? `conversation://${convId}` : null
   };
 }
-async function sendThreadFollowupCore(proj, threadIdOrConvId, { message, attachments = [], senderTag = "Project Hub \u9762\u677F\u8FFD\u95EE" } = {}) {
+async function sendThreadFollowupCore(proj, threadIdOrConvId, { message, attachments = [], modes = [], skills = [], goalMaxRounds, senderTag = "Project Hub \u9762\u677F\u8FFD\u95EE" } = {}) {
   let thread = getThreadById(proj.defaultDir, threadIdOrConvId) || getThreadByConversationId(proj.defaultDir, threadIdOrConvId);
   if (!thread)
     throw new Error(`Thread not found: ${threadIdOrConvId}`);
   if (!thread.conversationId)
     throw new Error("\u8BE5\u8BA8\u8BBA\u4E32\u5C1A\u672A\u5173\u8054\u539F\u751F\u4F1A\u8BDD ID\uFF0C\u65E0\u6CD5\u53D1\u9001\u8FFD\u95EE\u3002");
-  let cleanMsg = String(message || "").trim();
-  if (!cleanMsg)
+  let rawMsg = String(message || "").trim();
+  if (!rawMsg)
     throw new Error("\u8FFD\u95EE\u5185\u5BB9\u4E0D\u80FD\u4E3A\u7A7A\u3002");
+  let resolvedModes = resolveThreadModesAndSkills({
+    text: rawMsg,
+    modes,
+    skills,
+    goalMaxRounds,
+    projectDefaultDir: proj.defaultDir
+  }), cleanMsg = resolvedModes.cleanText, hasNewModesOrSkills = resolvedModes.modes.length > 0 || resolvedModes.skills.length > 0;
   if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir))
     try {
       await updateConversation(thread.conversationId, { archived: !1 }, globalDataDir);
     } catch {
     }
-  let updatedThread = updateThreadRecord(proj.defaultDir, thread.id, {
+  let patch = {
     status: "working",
-    statusSummary: "\u5DF2\u53D1\u9001\u8FFD\u95EE\uFF0C\u6B63\u5728\u5904\u7406\u2026",
+    statusSummary: resolvedModes.modes.includes("goal") ? "\u5DF2\u6FC0\u6D3B Goal \u95ED\u73AF\u5E76\u7EE7\u7EED\u6267\u884C\u2026" : "\u5DF2\u53D1\u9001\u8FFD\u95EE\uFF0C\u6B63\u5728\u5904\u7406\u2026",
     waitingReason: "",
     unread: !1
-  }), attachedDirs = Array.isArray(attachments) ? attachments.filter((a) => a.isDir) : [], attachedFiles = Array.isArray(attachments) ? attachments.filter((a) => !a.isDir) : [], attachParts = [];
+  };
+  if (hasNewModesOrSkills) {
+    let mergedModes = normalizeModesList([...thread.modes || [], ...resolvedModes.modes]);
+    patch.modes = mergedModes, patch.modeMeta = buildInitialModeMeta({
+      modes: mergedModes,
+      skills: resolvedModes.skills,
+      goalMaxRounds: resolvedModes.goalMaxRounds,
+      prevMeta: thread.modeMeta,
+      resetGoal: resolvedModes.modes.includes("goal")
+    });
+  }
+  let updatedThread = updateThreadRecord(proj.defaultDir, thread.id, patch), attachedDirs = Array.isArray(attachments) ? attachments.filter((a) => a.isDir) : [], attachedFiles = Array.isArray(attachments) ? attachments.filter((a) => !a.isDir) : [], attachParts = [];
   attachedDirs.length > 0 && attachParts.push(
     `[\u5F15\u7528\u6587\u4EF6\u5939\uFF08\u8BF7\u7528 list_dir / find_by_name \u67E5\u770B\uFF09]
 ${attachedDirs.map((a) => `- ${a.label}: ${a.path}`).join(`
@@ -32844,7 +33190,8 @@ ${attachedFiles.map((a) => `- ${a.label}: ${a.path}`).join(`
 
 ${attachParts.join(`
 
-`)}` : "", { id } = enqueueEvent(
+`)}` : "", modeHeaderLine = hasNewModesOrSkills ? `[\u6FC0\u6D3B\u6267\u884C\u6A21\u5F0F\uFF1A${formatModesSummaryLine(resolvedModes.modes, resolvedModes.skills)}]
+` : "", { id } = enqueueEvent(
     {
       type: "send_thread_message",
       projectKey: proj.key,
@@ -32853,7 +33200,7 @@ ${attachParts.join(`
       conversationId: thread.conversationId,
       title: `\u8FFD\u95EE \xB7 ${thread.title}`,
       message: `[${senderTag}]
-${cleanMsg}${attachBlock}`
+${modeHeaderLine}${cleanMsg}${attachBlock}`
     },
     globalDataDir
   );
@@ -32861,10 +33208,13 @@ ${cleanMsg}${attachBlock}`
     eventType: "thread_followup_sent",
     threadId: thread.id,
     conversationId: thread.conversationId,
-    summary: `Follow-up sent to '${thread.title}': ${cleanMsg.slice(0, 80)}`
+    summary: `Follow-up sent to '${thread.title}'${hasNewModesOrSkills ? ` [${resolvedModes.modes.join(",")}]` : ""}: ${cleanMsg.slice(0, 80)}`
   }), {
     eventId: id,
     thread: updatedThread || thread,
+    appliedModes: resolvedModes.modes,
+    appliedSkills: resolvedModes.skills.map((s) => s.name),
+    modeWarnings: resolvedModes.warnings,
     link: `conversation://${thread.conversationId}`
   };
 }
@@ -32885,7 +33235,7 @@ server.registerResource(
     }
   },
   async () => {
-    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path13.join(pluginRoot, "dist", "app.html"), html = fs14.existsSync(htmlPath) ? fs14.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${escapeHtml(htmlPath)}</p></body></html>`;
+    let htmlPath = process.env.PROJECT_HUB_APP_HTML || path14.join(pluginRoot, "dist", "app.html"), html = fs15.existsSync(htmlPath) ? fs15.readFileSync(htmlPath, "utf8") : `<!doctype html><html><body><h3>Project Hub UI bundle missing</h3><p>Expected: ${escapeHtml(htmlPath)}</p></body></html>`;
     return {
       contents: [
         {
@@ -32988,9 +33338,9 @@ server.registerTool(
       let { id, filePath: pendingPath } = enqueueEvent(
         { type: "ping_daemon", expiresAt: Date.now() + timeoutMs + 3e3 },
         globalDataDir
-      ), q = getQueuePaths(globalDataDir, { createDirs: !1 }), donePath = path13.join(q.done, `${id}.json`), failPath = path13.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
+      ), q = getQueuePaths(globalDataDir, { createDirs: !1 }), donePath = path14.join(q.done, `${id}.json`), failPath = path14.join(q.failed, `${id}.json`), deadline = Date.now() + timeoutMs;
       for (; Date.now() < deadline; ) {
-        if (fs14.existsSync(donePath)) {
+        if (fs15.existsSync(donePath)) {
           let res = readJsonSafe(donePath, null);
           if (res)
             return okJson(`hub-daemon responded to ping ${id}.`, {
@@ -33000,7 +33350,7 @@ server.registerTool(
               daemon: readDaemonStatus(globalDataDir)
             });
         }
-        if (fs14.existsSync(failPath)) {
+        if (fs15.existsSync(failPath)) {
           let res = readJsonSafe(failPath, null);
           if (res)
             return errText(`hub-daemon failed ping ${id}: ${JSON.stringify(res.result)}`);
@@ -33008,7 +33358,7 @@ server.registerTool(
         await new Promise((r) => setTimeout(r, 100));
       }
       try {
-        fs14.unlinkSync(pendingPath);
+        fs15.unlinkSync(pendingPath);
       } catch {
       }
       return okJson(`Timed out waiting ${timeoutMs}ms for hub-daemon.`, {
@@ -33041,7 +33391,7 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside a native Antigravity Project or pass defaultDir explicitly."
         );
       let matchesDetected = !!(detected && (!defaultDir || isDirMatchingSession(targetDir, detected))), res = await attachNativeProjectCore({
-        name: name || (matchesDetected ? detected?.suggestedName : null) || path13.basename(targetDir),
+        name: name || (matchesDetected ? detected?.suggestedName : null) || path14.basename(targetDir),
         defaultDir: targetDir,
         linkedDirs: matchesDetected ? detected?.linkedDirs || [] : [],
         antigravityProjectId: matchesDetected && detected?.antigravityProjectId || null,
@@ -33088,7 +33438,7 @@ server.registerTool(
           "Could not auto-detect a local workspace folder. Open a conversation inside the existing Antigravity project or pass defaultDir explicitly."
         );
       let matchesDetected = !!(detected && (!defaultDir || isDirMatchingSession(targetDir, detected))), attached = await attachNativeProjectCore({
-        name: name || (matchesDetected ? detected?.suggestedName : null) || path13.basename(targetDir),
+        name: name || (matchesDetected ? detected?.suggestedName : null) || path14.basename(targetDir),
         defaultDir: targetDir,
         linkedDirs: matchesDetected ? detected?.linkedDirs || [] : [],
         antigravityProjectId: matchesDetected && detected?.antigravityProjectId || null,
@@ -33589,14 +33939,19 @@ server.registerTool(
       model: external_exports.string().optional(),
       workDir: external_exports.string().optional(),
       scopePaths: external_exports.array(external_exports.string().min(1).max(260)).max(12).optional().describe("Optional list of directory/file paths owned by this thread to prevent edit conflicts across parallel threads."),
+      modes: external_exports.array(external_exports.string().min(1).max(40)).max(8).optional().describe(
+        "Optional Antigravity execution modes to activate on the worker thread: 'goal' (Stop-hook forced completion audit loop), 'swarm' (ONLY when user explicitly requested Swarm!), 'plan', 'boost', 'grill-me', 'teamwork', 'browser', 'learn', 'schedule'. Leading /goal /swarm /plan tokens in prompt are also auto-extracted."
+      ),
+      skills: external_exports.array(external_exports.string().min(1).max(80)).max(6).optional().describe("Optional installed skill names (resolved to SKILL.md paths automatically) for the worker thread to read and follow."),
+      goalMaxRounds: external_exports.number().int().min(1).max(20).optional().describe("Max Stop-hook forced audit rounds when 'goal' mode is active (default 6)."),
       existingConversationId: external_exports.string().optional()
     }
   },
   async (args) => {
     try {
-      let res = await dispatchThreadCore(args);
+      let res = await dispatchThreadCore(args), modeTag = res.appliedModes?.length ? ` [modes: ${res.appliedModes.join("+")}]` : "", warnTag = res.modeWarnings?.length ? ` (note: ${res.modeWarnings.join("; ")})` : "";
       return okJson(
-        `Dispatched thread '${res.thread.title}' (${res.thread.id})${res.link ? ` -> [${res.thread.title}](${res.link})` : " (queued via sidecar)"}.`,
+        `Dispatched thread '${res.thread.title}' (${res.thread.id})${modeTag}${res.link ? ` -> [${res.thread.title}](${res.link})` : " (queued via sidecar)"}${warnTag}.`,
         res
       );
     } catch (e) {
@@ -33639,6 +33994,8 @@ server.registerTool(
       unread: external_exports.boolean().optional(),
       pinned: external_exports.boolean().optional(),
       scopePaths: external_exports.array(external_exports.string().min(1).max(260)).max(12).optional(),
+      modes: external_exports.array(external_exports.string().min(1).max(40)).max(8).optional(),
+      cancelGoal: external_exports.boolean().optional().describe("Set true to cancel an active /goal forced-continuation loop on this thread."),
       force: external_exports.boolean().optional(),
       artifacts: external_exports.array(
         external_exports.object({
@@ -33679,18 +34036,24 @@ server.registerTool(
           path: external_exports.string().min(1).max(1e3),
           isDir: external_exports.boolean().optional()
         })
-      ).max(10).optional()
+      ).max(10).optional(),
+      modes: external_exports.array(external_exports.string().min(1).max(40)).max(8).optional().describe("Optional execution modes to activate on this follow-up ('goal', 'swarm' [only if user explicitly asked], 'plan', 'boost', 'grill-me', 'teamwork', 'browser', 'learn', 'schedule')."),
+      skills: external_exports.array(external_exports.string().min(1).max(80)).max(6).optional(),
+      goalMaxRounds: external_exports.number().int().min(1).max(20).optional()
     }
   },
-  async ({ projectKey, threadIdOrConversationId, message, attachments = [] }) => {
+  async ({ projectKey, threadIdOrConversationId, message, attachments = [], modes = [], skills = [], goalMaxRounds }) => {
     try {
       let proj = requireProject(projectKey), res = await sendThreadFollowupCore(proj, threadIdOrConversationId, {
         message,
         attachments,
+        modes,
+        skills,
+        goalMaxRounds,
         senderTag: "Project Hub \u534F\u8C03\u8005\u8FFD\u52A0\u6307\u4EE4"
-      });
+      }), modeTag = res.appliedModes?.length ? ` [modes: ${res.appliedModes.join("+")}]` : "", warnTag = res.modeWarnings?.length ? ` (note: ${res.modeWarnings.join("; ")})` : "";
       return okJson(
-        `Queued follow-up to thread '${res.thread.title}' (${res.thread.id}) -> [${res.thread.title}](${res.link}).`,
+        `Queued follow-up to thread '${res.thread.title}' (${res.thread.id})${modeTag} -> [${res.thread.title}](${res.link})${warnTag}.`,
         { ok: !0, ...res }
       );
     } catch (e) {
@@ -33896,7 +34259,7 @@ server.registerTool(
   async ({ action }) => {
     try {
       if (action === "status") {
-        let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path13.join(globalDataDir, "overlay-state.json"), null);
+        let daemon = readDaemonStatus(globalDataDir), state = readJsonSafe(path14.join(globalDataDir, "overlay-state.json"), null);
         return okJson("Taskbar tray status", { overlayPrefs: daemon.status?.overlayPrefs, state });
       }
       let { id } = enqueueEvent({ type: "overlay_control", action }, globalDataDir);
@@ -33965,7 +34328,7 @@ server.registerTool(
   async (args) => {
     try {
       if (args.coordinatorConversationId || args.antigravityProjectId) {
-        let lastSess = readJsonSafe(path13.join(globalDataDir, "last-active-session.json"), null), lastSessDirs = [
+        let lastSess = readJsonSafe(path14.join(globalDataDir, "last-active-session.json"), null), lastSessDirs = [
           ...Array.isArray(lastSess?.workspacePaths) ? lastSess.workspacePaths : [],
           lastSess?.cwd
         ].filter(Boolean);
@@ -34046,7 +34409,10 @@ server.registerTool(
       prompt: external_exports.string().min(1),
       model: external_exports.string().optional(),
       workDir: external_exports.string().optional(),
-      scopePaths: external_exports.array(external_exports.string().min(1).max(260)).max(12).optional()
+      scopePaths: external_exports.array(external_exports.string().min(1).max(260)).max(12).optional(),
+      modes: external_exports.array(external_exports.string().min(1).max(40)).max(8).optional(),
+      skills: external_exports.array(external_exports.string().min(1).max(80)).max(6).optional(),
+      goalMaxRounds: external_exports.number().int().min(1).max(20).optional()
     },
     _meta: APP_ONLY_META
   },
@@ -34073,6 +34439,8 @@ server.registerTool(
       pinned: external_exports.boolean().optional(),
       statusSummary: external_exports.string().optional(),
       waitingReason: external_exports.string().optional(),
+      modes: external_exports.array(external_exports.string().min(1).max(40)).max(8).optional(),
+      cancelGoal: external_exports.boolean().optional(),
       force: external_exports.boolean().optional()
     },
     _meta: APP_ONLY_META
@@ -34632,21 +35000,30 @@ server.registerTool(
           path: external_exports.string().min(1).max(1e3),
           isDir: external_exports.boolean().optional()
         })
-      ).max(10).optional()
+      ).max(10).optional(),
+      modes: external_exports.array(external_exports.string().min(1).max(40)).max(8).optional(),
+      skills: external_exports.array(external_exports.string().min(1).max(80)).max(6).optional(),
+      goalMaxRounds: external_exports.number().int().min(1).max(20).optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey, threadId, message, attachments = [] }) => {
+  async ({ projectKey, threadId, message, attachments = [], modes = [], skills = [], goalMaxRounds }) => {
     try {
       let proj = requireProject(projectKey), res = await sendThreadFollowupCore(proj, threadId, {
         message,
         attachments,
+        modes,
+        skills,
+        goalMaxRounds,
         senderTag: "Project Hub \u9762\u677F\u8FFD\u95EE"
       });
       return appOk({
         ok: !0,
         eventId: res.eventId,
         thread: res.thread,
+        appliedModes: res.appliedModes,
+        appliedSkills: res.appliedSkills,
+        modeWarnings: res.modeWarnings,
         snapshot: buildAppSnapshot(projectKey)
       });
     } catch (e) {

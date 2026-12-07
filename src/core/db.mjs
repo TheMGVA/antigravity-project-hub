@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ensureDir, getProjectHubPaths, normalizePathWin, nowIso } from "./paths.mjs";
 import { parseCron } from "./cron.mjs";
+import { normalizeModesList } from "./modes.mjs";
 
 const initializedDbPaths = new Set();
 const VALID_STATUS_SET = new Set([
@@ -53,6 +54,8 @@ export function initProjectDb(defaultDir) {
           artifacts_json TEXT NOT NULL DEFAULT '[]',
           token_usage_json TEXT NOT NULL DEFAULT '{}',
           scope_paths_json TEXT NOT NULL DEFAULT '[]',
+          modes_json TEXT NOT NULL DEFAULT '[]',
+          mode_meta_json TEXT NOT NULL DEFAULT '{}',
           pinned INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
@@ -94,6 +97,12 @@ export function initProjectDb(defaultDir) {
       if (!threadCols.includes("pinned")) {
         db.exec("ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
       }
+      if (!threadCols.includes("modes_json")) {
+        db.exec("ALTER TABLE threads ADD COLUMN modes_json TEXT NOT NULL DEFAULT '[]'");
+      }
+      if (!threadCols.includes("mode_meta_json")) {
+        db.exec("ALTER TABLE threads ADD COLUMN mode_meta_json TEXT NOT NULL DEFAULT '{}'");
+      }
       const cols = db.prepare("PRAGMA table_info(routines)").all().map((c) => c.name);
       if (!cols.includes("model")) {
         db.exec("ALTER TABLE routines ADD COLUMN model TEXT NOT NULL DEFAULT 'inherit'");
@@ -116,11 +125,22 @@ function hydrateThread(row) {
   let artifacts = [];
   let tokenUsage = {};
   let scopePaths = [];
+  let modes = [];
+  let modeMeta = {};
   try { artifacts = JSON.parse(row.artifacts_json || "[]"); } catch {}
   try { tokenUsage = JSON.parse(row.token_usage_json || "{}"); } catch {}
   try {
     const parsed = JSON.parse(row.scope_paths_json || "[]");
     if (Array.isArray(parsed)) scopePaths = parsed.map((s) => String(s || "").trim()).filter(Boolean);
+  } catch {}
+  try {
+    modes = normalizeModesList(JSON.parse(row.modes_json || "[]"));
+  } catch {}
+  try {
+    const parsedMeta = JSON.parse(row.mode_meta_json || "{}");
+    if (parsedMeta && typeof parsedMeta === "object" && !Array.isArray(parsedMeta)) {
+      modeMeta = parsedMeta;
+    }
   } catch {}
   return {
     id: row.id,
@@ -138,6 +158,8 @@ function hydrateThread(row) {
     artifacts,
     tokenUsage,
     scopePaths,
+    modes,
+    modeMeta,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -165,13 +187,17 @@ export function createThreadRecord(defaultDir, {
   unread = false,
   pinned = false,
   tokenUsage = {},
-  scopePaths = []
+  scopePaths = [],
+  modes = [],
+  modeMeta = {}
 }) {
   const threadId = id || `th_${crypto.randomBytes(5).toString("hex")}`;
   const now = nowIso();
   const cleanScopes = Array.isArray(scopePaths)
     ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12)
     : [];
+  const cleanModes = normalizeModesList(modes);
+  const safeModeMeta = modeMeta && typeof modeMeta === "object" && !Array.isArray(modeMeta) ? modeMeta : {};
   const safeStatus = VALID_STATUS_SET.has(status) ? status : "working";
   const tokenUsageJson = JSON.stringify(tokenUsage && typeof tokenUsage === "object" ? tokenUsage : {});
   return withProjectDb(defaultDir, (db) => {
@@ -185,8 +211,8 @@ export function createThreadRecord(defaultDir, {
       INSERT INTO threads (
         id, conversation_id, title, brief, model, work_dir, worktree_branch,
         status, status_summary, waiting_reason, unread, pinned, artifacts_json, token_usage_json,
-        scope_paths_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '[]', ?, ?, ?, ?)
+        scope_paths_json, modes_json, mode_meta_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '[]', ?, ?, ?, ?, ?, ?)
     `).run(
       threadId,
       conversationId || null,
@@ -201,6 +227,8 @@ export function createThreadRecord(defaultDir, {
       pinned ? 1 : 0,
       tokenUsageJson,
       JSON.stringify(cleanScopes),
+      JSON.stringify(cleanModes),
+      JSON.stringify(safeModeMeta),
       now,
       now
     );
@@ -347,6 +375,16 @@ export function updateThreadRecord(defaultDir, threadIdOrConvId, patch = {}) {
         const cleanScopes = patch.scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12);
         sets.push("scope_paths_json = ?");
         params.push(JSON.stringify(cleanScopes));
+        isSubstantiveChange = true;
+      }
+      if (Array.isArray(patch.modes)) {
+        sets.push("modes_json = ?");
+        params.push(JSON.stringify(normalizeModesList(patch.modes)));
+        isSubstantiveChange = true;
+      }
+      if (patch.modeMeta && typeof patch.modeMeta === "object" && !Array.isArray(patch.modeMeta)) {
+        sets.push("mode_meta_json = ?");
+        params.push(JSON.stringify(patch.modeMeta));
         isSubstantiveChange = true;
       }
       if (isSubstantiveChange) {

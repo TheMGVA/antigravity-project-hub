@@ -245,70 +245,79 @@ function discoverInstalledSkills(projectDefaultDir) {
 }
 
 // Aligned with Antigravity built-in slash commands + Project Hub thread commands
+// Commands starting with /<mode> are automatically promoted by sendThreadFollowupCore into structured Hook-enforced modes!
 const BUILTIN_PANEL_COMMANDS = [
+  {
+    cmd: "/goal",
+    label: "/goal",
+    kind: "mode",
+    category: "Antigravity 模式",
+    description: "真·强制目标闭环（Stop Hook 自动续跑审校，直至验收完全通过）",
+    template: "/goal"
+  },
+  {
+    cmd: "/swarm",
+    label: "/swarm",
+    kind: "mode",
+    category: "Antigravity 模式",
+    description: "授权本讨论串开启原生 Swarm 多代理蜂群协作（配额消耗较高）",
+    template: "/swarm"
+  },
   {
     cmd: "/plan",
     label: "/plan",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity 模式",
     description: "先给出分步实施方案待确认，暂不直接改动代码",
-    template: "请先分析需求并输出清晰的分步实施方案（含涉及文件、核心设计与风险点），等我确认后再动手修改代码："
+    template: "/plan"
   },
   {
     cmd: "/grill-me",
     label: "/grill-me",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity 模式",
     description: "先就关键设计决策与边界条件向我追问对齐，再执行",
-    template: "在开始实现之前，请像资深架构师一样逐项向我追问关键设计决策、边界条件与取舍点，等我们全部对齐后再动手："
+    template: "/grill-me"
   },
   {
     cmd: "/boost",
     label: "/boost",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity 模式",
     description: "启用深度思考、多视角方案权衡与严格验证模式",
-    template: "请启用深度思考与严格验证模式处理以下复杂任务：先多角度评估技术方案与潜在风险，实现后务必执行完整验证与边界自查："
-  },
-  {
-    cmd: "/goal",
-    label: "/goal",
-    kind: "prompt",
-    category: "Antigravity",
-    description: "目标闭环模式：持续推进并彻底验证，直至目标完全达成",
-    template: "请以端到端目标闭环模式彻底完成以下任务（不要半途停止，遇到报错自行排查修复，直至全部验收标准通过）："
-  },
-  {
-    cmd: "/learn",
-    label: "/learn",
-    kind: "prompt",
-    category: "Antigravity",
-    description: "总结本轮纠偏经验与最佳实践，并沉淀到项目记忆或规则中",
-    template: "请总结刚才我们解决复杂问题/纠偏的关键经验与避坑规范，并通过 hub_memory_write 沉淀到本项目的 memory/topics/ 专题记忆与 MEMORY.md 索引中："
-  },
-  {
-    cmd: "/browser",
-    label: "/browser",
-    kind: "prompt",
-    category: "Antigravity",
-    description: "委派浏览器子代理访问网页或交互式验证前端页面",
-    template: "请使用内置浏览器子代理（browser subagent）打开并实际操作/验证以下网页或本地前端界面："
+    template: "/boost"
   },
   {
     cmd: "/teamwork",
     label: "/teamwork",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity 模式",
     description: "拆分并行子任务并调用多个子代理协同完成",
-    template: "请将以下任务合理拆分为多个独立的并行子任务，委派子代理协同完成并最终汇总校验："
+    template: "/teamwork"
+  },
+  {
+    cmd: "/browser",
+    label: "/browser",
+    kind: "mode",
+    category: "Antigravity 模式",
+    description: "委派浏览器子代理访问网页或交互式验证前端页面",
+    template: "/browser"
+  },
+  {
+    cmd: "/learn",
+    label: "/learn",
+    kind: "mode",
+    category: "Antigravity 模式",
+    description: "总结本轮纠偏经验与最佳实践，输出 [HUB_MEMORY] 沉淀到项目记忆",
+    template: "/learn"
   },
   {
     cmd: "/schedule",
     label: "/schedule",
-    kind: "prompt",
-    category: "Antigravity",
+    kind: "mode",
+    category: "Antigravity 模式",
     description: "为当前任务设计定时巡查例程或周期提醒",
-    template: "请为以下需求设计定时执行方案（可通过 Project Hub 的 hub_routine_upsert 或 schedule 工具配置）："
+    template: "/schedule"
   },
   {
     cmd: "/summary",
@@ -324,7 +333,7 @@ const BUILTIN_PANEL_COMMANDS = [
     kind: "prompt",
     category: "Project Hub",
     description: "将本讨论串的关键架构决策沉淀到项目双层共享记忆",
-    template: "请调用 hub_memory_write 将本讨论串的关键结论与踩坑明细写入 memory/topics/ 专题文件，并在 MEMORY.md 留一行精炼索引。"
+    template: "请总结本讨论串的关键结论与踩坑明细，输出 [HUB_MEMORY: ...] 交由协调者写入 memory/topics/ 专题文件与 MEMORY.md 索引。"
   },
   {
     cmd: "/review",
@@ -340,14 +349,6 @@ const BUILTIN_PANEL_COMMANDS = [
     kind: "native_only",
     category: "原生专属",
     description: "压缩上下文窗口（需在 Antigravity 原生聊天框输入）",
-    template: ""
-  },
-  {
-    cmd: "/swarm",
-    label: "/swarm",
-    kind: "native_only",
-    category: "原生专属",
-    description: "启动原生 Swarm 协作面板（需在 Antigravity 原生聊天框输入）",
     template: ""
   }
 ];

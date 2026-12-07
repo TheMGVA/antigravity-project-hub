@@ -82,6 +82,12 @@ import { readThreadTranscript } from "../core/transcript.mjs";
 import { computeProjectUsageSummary } from "../core/usage.mjs";
 import { getThreadComposerCompletions, stageThreadAttachment } from "../core/composer.mjs";
 import { pickLocalFolder } from "../core/os_picker.mjs";
+import {
+  buildInitialModeMeta,
+  formatModesSummaryLine,
+  normalizeModesList,
+  resolveThreadModesAndSkills
+} from "../core/modes.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = fs.existsSync(path.join(__dirname, "app.html"))
@@ -329,13 +335,53 @@ async function updateThreadWithRunStateGuard(proj, threadIdOrConvId, patch, { fo
     effectivePatch.status = "working";
   }
 
-  // Auto-clear stale waitingReason and unread when resolving unless explicitly overridden
+  // Handle explicit Goal cancellation or modes update cleanly
+  if (effectivePatch.cancelGoal === true) {
+    const prevMeta = existing.modeMeta && typeof existing.modeMeta === "object" ? existing.modeMeta : {};
+    const prevGoal = prevMeta.goal && typeof prevMeta.goal === "object" ? prevMeta.goal : {};
+    effectivePatch.modeMeta = {
+      ...prevMeta,
+      goal: {
+        ...prevGoal,
+        active: false,
+        cancelled: true
+      }
+    };
+    delete effectivePatch.cancelGoal;
+  } else if (Array.isArray(effectivePatch.modes)) {
+    const nextModes = normalizeModesList(effectivePatch.modes);
+    effectivePatch.modes = nextModes;
+    effectivePatch.modeMeta = buildInitialModeMeta({
+      modes: nextModes,
+      prevMeta: existing.modeMeta,
+      resetGoal: nextModes.includes("goal") && !existing.modes?.includes("goal")
+    });
+  }
+
+  // Auto-clear stale waitingReason, unread, and active Goal loop when resolving unless explicitly overridden
   if (effectivePatch.status === "resolved") {
     if (effectivePatch.waitingReason === undefined) effectivePatch.waitingReason = "";
     if (effectivePatch.unread === undefined) effectivePatch.unread = false;
+    if (existing.modeMeta?.goal?.active && !effectivePatch.modeMeta) {
+      effectivePatch.modeMeta = {
+        ...existing.modeMeta,
+        goal: {
+          ...existing.modeMeta.goal,
+          active: false
+        }
+      };
+    }
   }
 
   const updated = updateThreadRecord(proj.defaultDir, existing.id, effectivePatch);
+  if (patch.cancelGoal === true && updated) {
+    addActivityLog(proj.defaultDir, {
+      eventType: "goal_cancelled",
+      threadId: updated.id,
+      conversationId: updated.conversationId,
+      summary: `Goal loop cancelled for '${updated.title}'`
+    });
+  }
   let archiveSynced = null;
   let archiveError = null;
   if (updated && effectivePatch.status) {
@@ -536,7 +582,18 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   };
 }
 
-async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, existingConversationId, scopePaths = [] }) {
+async function dispatchThreadCore({
+  projectKey,
+  title,
+  prompt,
+  model,
+  workDir,
+  existingConversationId,
+  scopePaths = [],
+  modes = [],
+  skills = [],
+  goalMaxRounds
+}) {
   const proj = requireProject(projectKey);
   const chosenModel = model || proj.models?.threadDefault || "inherit";
   const chosenDir = workDir || proj.defaultDir;
@@ -544,14 +601,33 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
     ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12)
     : [];
 
+  const resolvedModes = resolveThreadModesAndSkills({
+    text: prompt,
+    modes,
+    skills,
+    goalMaxRounds,
+    projectDefaultDir: proj.defaultDir
+  });
+  const modeMeta =
+    resolvedModes.modes.length > 0 || resolvedModes.skills.length > 0
+      ? buildInitialModeMeta({
+          modes: resolvedModes.modes,
+          skills: resolvedModes.skills,
+          goalMaxRounds: resolvedModes.goalMaxRounds,
+          resetGoal: true
+        })
+      : {};
+  const modesSummaryLine = formatModesSummaryLine(resolvedModes.modes, resolvedModes.skills);
+
   // Keep Turn-0 USER_INPUT clean and concise — SessionStart (with PreInvocation race-proof fallback)
-  // injects instructions.md, MEMORY.md, topic index, and the Thread Execution Protocol exactly ONCE.
+  // injects instructions.md, MEMORY.md, topic index, Thread Execution Protocol, and active Execution Modes ONCE.
   const fullPrompt = [
     `[Project Hub 讨论串任务] 项目：${proj.name} (${proj.key})`,
     `任务标题：${title}`,
     `工作目录：${chosenDir}`,
+    modesSummaryLine ? `执行模式：${modesSummaryLine}` : "",
     cleanScopes.length > 0 ? `负责范围（防并行修改冲突）：${cleanScopes.join(", ")}` : "",
-    `---\n### 本讨论串具体任务\n${prompt}`
+    `---\n### 本讨论串具体任务\n${resolvedModes.cleanText}`
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -603,12 +679,14 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
     id: preThreadId,
     conversationId: convId,
     title,
-    brief: prompt,
+    brief: resolvedModes.cleanText,
     model: chosenModel,
     workDir: chosenDir,
     status: "working",
-    statusSummary: "已派发，正在执行…",
-    scopePaths: cleanScopes
+    statusSummary: resolvedModes.modes.includes("goal") ? "Goal 闭环执行中…" : "已派发，正在执行…",
+    scopePaths: cleanScopes,
+    modes: resolvedModes.modes,
+    modeMeta
   });
 
   if (convId) {
@@ -631,12 +709,15 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
     eventType: "thread_dispatched",
     threadId: thread.id,
     conversationId: convId,
-    summary: `Dispatched thread '${title}' (${chosenModel})`
+    summary: `Dispatched thread '${title}' (${chosenModel}${modesSummaryLine ? ` | ${modesSummaryLine}` : ""})`
   });
 
   return {
     thread,
     dispatchMode,
+    appliedModes: resolvedModes.modes,
+    appliedSkills: resolvedModes.skills.map((s) => s.name),
+    modeWarnings: resolvedModes.warnings,
     link: convId ? `conversation://${convId}` : null
   };
 }
@@ -644,7 +725,7 @@ async function dispatchThreadCore({ projectKey, title, prompt, model, workDir, e
 async function sendThreadFollowupCore(
   proj,
   threadIdOrConvId,
-  { message, attachments = [], senderTag = "Project Hub 面板追问" } = {}
+  { message, attachments = [], modes = [], skills = [], goalMaxRounds, senderTag = "Project Hub 面板追问" } = {}
 ) {
   const thread =
     getThreadById(proj.defaultDir, threadIdOrConvId) ||
@@ -656,10 +737,20 @@ async function sendThreadFollowupCore(
     throw new Error("该讨论串尚未关联原生会话 ID，无法发送追问。");
   }
 
-  const cleanMsg = String(message || "").trim();
-  if (!cleanMsg) {
+  const rawMsg = String(message || "").trim();
+  if (!rawMsg) {
     throw new Error("追问内容不能为空。");
   }
+
+  const resolvedModes = resolveThreadModesAndSkills({
+    text: rawMsg,
+    modes,
+    skills,
+    goalMaxRounds,
+    projectDefaultDir: proj.defaultDir
+  });
+  const cleanMsg = resolvedModes.cleanText;
+  const hasNewModesOrSkills = resolvedModes.modes.length > 0 || resolvedModes.skills.length > 0;
 
   // Automatically unarchive native conversation if thread was resolved & auto-archived
   if (thread.status === "resolved" && isConversationApiAvailable(globalDataDir)) {
@@ -670,12 +761,25 @@ async function sendThreadFollowupCore(
     }
   }
 
-  const updatedThread = updateThreadRecord(proj.defaultDir, thread.id, {
+  const patch = {
     status: "working",
-    statusSummary: "已发送追问，正在处理…",
+    statusSummary: resolvedModes.modes.includes("goal") ? "已激活 Goal 闭环并继续执行…" : "已发送追问，正在处理…",
     waitingReason: "",
     unread: false
-  });
+  };
+  if (hasNewModesOrSkills) {
+    const mergedModes = normalizeModesList([...(thread.modes || []), ...resolvedModes.modes]);
+    patch.modes = mergedModes;
+    patch.modeMeta = buildInitialModeMeta({
+      modes: mergedModes,
+      skills: resolvedModes.skills,
+      goalMaxRounds: resolvedModes.goalMaxRounds,
+      prevMeta: thread.modeMeta,
+      resetGoal: resolvedModes.modes.includes("goal")
+    });
+  }
+
+  const updatedThread = updateThreadRecord(proj.defaultDir, thread.id, patch);
 
   const attachedDirs = Array.isArray(attachments) ? attachments.filter((a) => a.isDir) : [];
   const attachedFiles = Array.isArray(attachments) ? attachments.filter((a) => !a.isDir) : [];
@@ -695,6 +799,9 @@ async function sendThreadFollowupCore(
     );
   }
   const attachBlock = attachParts.length > 0 ? `\n\n${attachParts.join("\n\n")}` : "";
+  const modeHeaderLine = hasNewModesOrSkills
+    ? `[激活执行模式：${formatModesSummaryLine(resolvedModes.modes, resolvedModes.skills)}]\n`
+    : "";
 
   const { id } = enqueueEvent(
     {
@@ -704,7 +811,7 @@ async function sendThreadFollowupCore(
       threadId: thread.id,
       conversationId: thread.conversationId,
       title: `追问 · ${thread.title}`,
-      message: `[${senderTag}]\n${cleanMsg}${attachBlock}`
+      message: `[${senderTag}]\n${modeHeaderLine}${cleanMsg}${attachBlock}`
     },
     globalDataDir
   );
@@ -713,12 +820,15 @@ async function sendThreadFollowupCore(
     eventType: "thread_followup_sent",
     threadId: thread.id,
     conversationId: thread.conversationId,
-    summary: `Follow-up sent to '${thread.title}': ${cleanMsg.slice(0, 80)}`
+    summary: `Follow-up sent to '${thread.title}'${hasNewModesOrSkills ? ` [${resolvedModes.modes.join(",")}]` : ""}: ${cleanMsg.slice(0, 80)}`
   });
 
   return {
     eventId: id,
     thread: updatedThread || thread,
+    appliedModes: resolvedModes.modes,
+    appliedSkills: resolvedModes.skills.map((s) => s.name),
+    modeWarnings: resolvedModes.warnings,
     link: `conversation://${thread.conversationId}`
   };
 }
@@ -1553,14 +1663,35 @@ server.registerTool(
         .max(12)
         .optional()
         .describe("Optional list of directory/file paths owned by this thread to prevent edit conflicts across parallel threads."),
+      modes: z
+        .array(z.string().min(1).max(40))
+        .max(8)
+        .optional()
+        .describe(
+          "Optional Antigravity execution modes to activate on the worker thread: 'goal' (Stop-hook forced completion audit loop), 'swarm' (ONLY when user explicitly requested Swarm!), 'plan', 'boost', 'grill-me', 'teamwork', 'browser', 'learn', 'schedule'. Leading /goal /swarm /plan tokens in prompt are also auto-extracted."
+        ),
+      skills: z
+        .array(z.string().min(1).max(80))
+        .max(6)
+        .optional()
+        .describe("Optional installed skill names (resolved to SKILL.md paths automatically) for the worker thread to read and follow."),
+      goalMaxRounds: z
+        .number()
+        .int()
+        .min(1)
+        .max(20)
+        .optional()
+        .describe("Max Stop-hook forced audit rounds when 'goal' mode is active (default 6)."),
       existingConversationId: z.string().optional()
     }
   },
   async (args) => {
     try {
       const res = await dispatchThreadCore(args);
+      const modeTag = res.appliedModes?.length ? ` [modes: ${res.appliedModes.join("+")}]` : "";
+      const warnTag = res.modeWarnings?.length ? ` (note: ${res.modeWarnings.join("; ")})` : "";
       return okJson(
-        `Dispatched thread '${res.thread.title}' (${res.thread.id})${res.link ? ` -> [${res.thread.title}](${res.link})` : " (queued via sidecar)"}.`,
+        `Dispatched thread '${res.thread.title}' (${res.thread.id})${modeTag}${res.link ? ` -> [${res.thread.title}](${res.link})` : " (queued via sidecar)"}${warnTag}.`,
         res
       );
     } catch (e) {
@@ -1607,6 +1738,8 @@ server.registerTool(
       unread: z.boolean().optional(),
       pinned: z.boolean().optional(),
       scopePaths: z.array(z.string().min(1).max(260)).max(12).optional(),
+      modes: z.array(z.string().min(1).max(40)).max(8).optional(),
+      cancelGoal: z.boolean().optional().describe("Set true to cancel an active /goal forced-continuation loop on this thread."),
       force: z.boolean().optional(),
       artifacts: z
         .array(
@@ -1662,19 +1795,31 @@ server.registerTool(
           })
         )
         .max(10)
+        .optional(),
+      modes: z
+        .array(z.string().min(1).max(40))
+        .max(8)
         .optional()
+        .describe("Optional execution modes to activate on this follow-up ('goal', 'swarm' [only if user explicitly asked], 'plan', 'boost', 'grill-me', 'teamwork', 'browser', 'learn', 'schedule')."),
+      skills: z.array(z.string().min(1).max(80)).max(6).optional(),
+      goalMaxRounds: z.number().int().min(1).max(20).optional()
     }
   },
-  async ({ projectKey, threadIdOrConversationId, message, attachments = [] }) => {
+  async ({ projectKey, threadIdOrConversationId, message, attachments = [], modes = [], skills = [], goalMaxRounds }) => {
     try {
       const proj = requireProject(projectKey);
       const res = await sendThreadFollowupCore(proj, threadIdOrConversationId, {
         message,
         attachments,
+        modes,
+        skills,
+        goalMaxRounds,
         senderTag: "Project Hub 协调者追加指令"
       });
+      const modeTag = res.appliedModes?.length ? ` [modes: ${res.appliedModes.join("+")}]` : "";
+      const warnTag = res.modeWarnings?.length ? ` (note: ${res.modeWarnings.join("; ")})` : "";
       return okJson(
-        `Queued follow-up to thread '${res.thread.title}' (${res.thread.id}) -> [${res.thread.title}](${res.link}).`,
+        `Queued follow-up to thread '${res.thread.title}' (${res.thread.id})${modeTag} -> [${res.thread.title}](${res.link})${warnTag}.`,
         { ok: true, ...res }
       );
     } catch (e) {
@@ -2079,7 +2224,10 @@ server.registerTool(
       prompt: z.string().min(1),
       model: z.string().optional(),
       workDir: z.string().optional(),
-      scopePaths: z.array(z.string().min(1).max(260)).max(12).optional()
+      scopePaths: z.array(z.string().min(1).max(260)).max(12).optional(),
+      modes: z.array(z.string().min(1).max(40)).max(8).optional(),
+      skills: z.array(z.string().min(1).max(80)).max(6).optional(),
+      goalMaxRounds: z.number().int().min(1).max(20).optional()
     },
     _meta: APP_ONLY_META
   },
@@ -2107,6 +2255,8 @@ server.registerTool(
       pinned: z.boolean().optional(),
       statusSummary: z.string().optional(),
       waitingReason: z.string().optional(),
+      modes: z.array(z.string().min(1).max(40)).max(8).optional(),
+      cancelGoal: z.boolean().optional(),
       force: z.boolean().optional()
     },
     _meta: APP_ONLY_META
@@ -2751,16 +2901,22 @@ server.registerTool(
           })
         )
         .max(10)
-        .optional()
+        .optional(),
+      modes: z.array(z.string().min(1).max(40)).max(8).optional(),
+      skills: z.array(z.string().min(1).max(80)).max(6).optional(),
+      goalMaxRounds: z.number().int().min(1).max(20).optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey, threadId, message, attachments = [] }) => {
+  async ({ projectKey, threadId, message, attachments = [], modes = [], skills = [], goalMaxRounds }) => {
     try {
       const proj = requireProject(projectKey);
       const res = await sendThreadFollowupCore(proj, threadId, {
         message,
         attachments,
+        modes,
+        skills,
+        goalMaxRounds,
         senderTag: "Project Hub 面板追问"
       });
 
@@ -2768,6 +2924,9 @@ server.registerTool(
         ok: true,
         eventId: res.eventId,
         thread: res.thread,
+        appliedModes: res.appliedModes,
+        appliedSkills: res.appliedSkills,
+        modeWarnings: res.modeWarnings,
         snapshot: buildAppSnapshot(projectKey)
       });
     } catch (e) {

@@ -202,6 +202,54 @@ function renderProjectIconGlyph(icon, size = 15) {
 // FORMATTING, ESCAPING & SAFE MARKDOWN TOKENIZER
 // ============================================================================
 
+const UI_THREAD_MODES = [
+  { id: "goal", shortLabel: "Goal", tone: "purple", tip: "Goal 闭环：Stop Hook 自动续跑审校，直至验收完全通过" },
+  { id: "swarm", shortLabel: "Swarm", tone: "amber", tip: "Swarm 蜂群：授权拉起原生多 Worker 看板协作（配额消耗较高）" },
+  { id: "plan", shortLabel: "Plan", tone: "blue", tip: "先出方案：先输出分步实施方案待确认，暂不改代码" },
+  { id: "boost", shortLabel: "Boost", tone: "blue", tip: "深度思考：多视角方案权衡与严格边界自查" },
+  { id: "grill-me", shortLabel: "Grill-me", tone: "gray", tip: "追问对齐：先逐项追问关键设计决策再动手" },
+  { id: "teamwork", shortLabel: "Teamwork", tone: "teal", tip: "多子代理：拆分独立并行子任务协同完成" },
+  { id: "browser", shortLabel: "Browser", tone: "teal", tip: "浏览器实测：委派内置 browser 子代理实际打开并验证页面" }
+];
+const UI_MODE_LABEL_MAP = new Map([
+  ...UI_THREAD_MODES.map((m) => [m.id, m]),
+  ["learn", { id: "learn", shortLabel: "Learn", tone: "gray", tip: "经验沉淀模式" }],
+  ["schedule", { id: "schedule", shortLabel: "Schedule", tone: "gray", tip: "定时巡查设计模式" }]
+]);
+const UI_FOLLOWUP_QUICK_MODES = ["goal", "swarm", "plan", "boost"];
+
+function renderThreadModeBadges(t) {
+  const modes = Array.isArray(t?.modes) ? t.modes : [];
+  if (modes.length === 0) return "";
+  const goal = t?.modeMeta?.goal;
+  return modes
+    .map((id) => {
+      if (id === "goal") {
+        if (goal?.active) {
+          const roundTxt = Number(goal.count || 0) > 0 ? ` ${goal.count}/${goal.maxRounds || 6}` : "";
+          return `<span class="badge soft-purple" title="Goal 强制闭环审校运行中（${goal.count || 0}/${goal.maxRounds || 6} 轮）">Goal${roundTxt}</span>`;
+        }
+        if (goal?.completed) {
+          return `<span class="badge soft-green" title="Goal 闭环已完成">Goal ✓</span>`;
+        }
+        if (goal?.cancelled) {
+          return `<span class="badge soft-gray" title="Goal 闭环已中止">Goal 已停</span>`;
+        }
+        if (goal?.capReached) {
+          return `<span class="badge soft-amber" title="Goal 审校已达最大轮次上限">Goal 上限</span>`;
+        }
+        return `<span class="badge soft-purple" title="Goal 闭环模式">Goal</span>`;
+      }
+      if (id === "swarm") {
+        return `<span class="badge soft-amber" title="已授权原生 Swarm 蜂群协作模式">Swarm</span>`;
+      }
+      const def = UI_MODE_LABEL_MAP.get(id);
+      const cls = def?.tone === "teal" ? "soft-teal" : def?.tone === "blue" ? "soft-blue" : "soft-gray";
+      return `<span class="badge ${cls}" title="${esc(def?.tip || id)}">${esc(def?.shortLabel || id)}</span>`;
+    })
+    .join("");
+}
+
 function esc(s) {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -666,8 +714,9 @@ function computeSnapshotSig(snap) {
     parts.push(`rtn:${(ap.routines || []).map((r) => `${r.id}:${r.enabled ? 1 : 0}:${r.cron}:${r.lastRunAt || ""}:${r.name}`).join(",")}`);
     parts.push(`usg:${ap.usagePreview?.totalTokens || 0}:${ap.usagePreview?.displayCost ?? ""}:${ap.usagePreview?.subagentCount || 0}`);
     for (const t of ap.threads || []) {
+      const gm = t.modeMeta?.goal;
       parts.push(
-        `th:${t.id}:${t.status}:${t.unread ? 1 : 0}:${t.pinned ? 1 : 0}:${t.updatedAt}:${t.title}:${t.statusSummary || ""}:${t.waitingReason || ""}:${t.model || ""}:${t.subagentCount || 0}:${(t.artifacts || []).length}:${(t.scopePaths || []).join(";")}`
+        `th:${t.id}:${t.status}:${t.unread ? 1 : 0}:${t.pinned ? 1 : 0}:${t.updatedAt}:${t.title}:${t.statusSummary || ""}:${t.waitingReason || ""}:${t.model || ""}:${t.subagentCount || 0}:${(t.artifacts || []).length}:${(t.scopePaths || []).join(";")}:${(t.modes || []).join(",")}:${gm ? `${gm.active ? 1 : 0}:${gm.count || 0}:${gm.completed ? 1 : 0}:${gm.cancelled ? 1 : 0}` : ""}`
       );
     }
   }
@@ -697,6 +746,7 @@ const state = {
 
   // Drawers & Modals (New Project / Memory Editor / File Preview render in #modal-root!)
   showNewThread: false,
+  newThreadModes: [],
   showNewProject: false,
   showNewRoutine: false,
   showNewTopic: false,
@@ -794,9 +844,12 @@ const state = {
 };
 
 function getThreadDraft(tid) {
-  if (!tid) return { text: "", attachments: [] };
+  if (!tid) return { text: "", attachments: [], modes: [] };
   if (!state.threadDraftsById[tid]) {
-    state.threadDraftsById[tid] = { text: "", attachments: [] };
+    state.threadDraftsById[tid] = { text: "", attachments: [], modes: [] };
+  }
+  if (!Array.isArray(state.threadDraftsById[tid].modes)) {
+    state.threadDraftsById[tid].modes = [];
   }
   return state.threadDraftsById[tid];
 }
@@ -1134,6 +1187,7 @@ function switchProject(nextKey) {
   state.editingContent = "";
   state.drafts = { instructions: null, instructionsKey: null, memEditor: null };
   state.showNewThread = false;
+  state.newThreadModes = [];
   state.showNewRoutine = false;
   state.showNewTopic = false;
   state.editingRoutineId = null;
@@ -1449,9 +1503,11 @@ function renderThreadAcMenu() {
                         : ""
               : it.kind === "native_only"
                 ? `<span class="badge soft-amber">原生专属</span>`
-                : it.category
-                  ? `<span class="badge soft-gray">${esc(it.category)}</span>`
-                  : "";
+                : it.kind === "mode"
+                  ? `<span class="badge ${it.cmd === "/goal" ? "soft-purple" : it.cmd === "/swarm" ? "soft-amber" : "soft-blue"}">执行模式</span>`
+                  : it.category
+                    ? `<span class="badge soft-gray">${esc(it.category)}</span>`
+                    : "";
           return `
           <button class="tv-ac-item ${idx === state.acIndex ? "active" : ""}" data-key="ac-${idx}" data-act="pick-ac-item" data-idx="${idx}" role="option" aria-selected="${idx === state.acIndex ? "true" : "false"}">
             <div class="tv-ac-main">
@@ -2234,7 +2290,7 @@ function renderBannerInner() {
     <div class="proj-banner-right">
       ${
         proj && state.activeView === "project" && !inUsageTab
-          ? `<div class="usage-pill-wrap ${hideUsageWhenWideInspector ? "hide-when-wide-inspector" : ""}">
+          ? `<div class="usage-pill-wrap ${hideUsageWhenWideInspector ? "hide-when-wide-inspector" : ""}" data-key="banner-usage-pill">
               <button class="usage-pill-btn" data-act="toggle-usage-popover" title="查看项目与讨论串 Token / 成本消耗" aria-expanded="${state.showUsagePopover ? "true" : "false"}">
                 ${ic("barChart", 12)}
                 <span>${esc(usageShort)}<span class="usage-pill-cost">${esc(usageCost)}</span></span>
@@ -2245,20 +2301,20 @@ function renderBannerInner() {
       }
       ${
         snap?.pluginUpdate?.hasUpdate
-          ? `<button class="xs soft-btn narrow-only-btn" data-act="open-update-card" title="发现新版本 v${esc(snap.pluginUpdate.latestVersion)}">${ic("download", 12)}</button>`
+          ? `<button class="xs soft-btn narrow-only-btn" data-key="banner-update-btn" data-act="open-update-card" title="发现新版本 v${esc(snap.pluginUpdate.latestVersion)}">${ic("download", 12)}</button>`
           : ""
       }
       ${
         showInspectorBtn
-          ? `<button class="icon-btn inspector-toggle-btn ${!state.inspectorCollapsed ? "active" : ""}" data-act="toggle-inspector" title="${state.inspectorCollapsed ? "展开右侧知识面板" : "收起右侧知识面板"}" aria-label="切换右侧知识面板">${ic("panelRight", 15)}</button>`
+          ? `<button class="icon-btn inspector-toggle-btn ${!state.inspectorCollapsed ? "active" : ""}" data-key="banner-inspector-btn" data-act="toggle-inspector" title="${state.inspectorCollapsed ? "展开右侧知识面板" : "收起右侧知识面板"}" aria-label="切换右侧知识面板">${ic("panelRight", 15)}</button>`
           : ""
       }
       ${
         proj && state.activeView === "project"
-          ? `<button class="icon-btn ${state.activeTab === "memory" ? "active" : ""}" data-act="open-settings-gear" title="项目记忆与设置" aria-label="项目记忆与设置">${ic("settings", 15)}</button>`
+          ? `<button class="icon-btn ${state.activeTab === "memory" ? "active" : ""}" data-key="banner-settings-btn" data-act="open-settings-gear" title="项目记忆与设置" aria-label="项目记忆与设置">${ic("settings", 15)}</button>`
           : ""
       }
-      <button class="icon-btn narrow-only-btn" data-act="toggle-new-proj" title="新建或接入项目" aria-label="新建或接入项目">${ic("plus", 15)}</button>
+      <button class="icon-btn narrow-only-btn" data-key="banner-new-proj-btn" data-act="toggle-new-proj" title="新建或接入项目" aria-label="新建或接入项目">${ic("plus", 15)}</button>
     </div>
   `;
 }
@@ -2494,6 +2550,7 @@ function renderThreadRow(t) {
               : `<div class="thread-title">
                   ${t.pinned ? `<span class="thread-pin-ic" title="已置顶">${ic("pin", 11)}</span>` : ""}
                   <span class="name">${esc(t.title)}</span>
+                  ${renderThreadModeBadges(t)}
                   ${t.subagentCount > 0 ? `<span class="badge soft-blue" title="含 ${t.subagentCount} 个关联子代理">+${t.subagentCount}</span>` : ""}
                   ${shortModel ? `<span class="thread-quiet-meta" title="${esc(t.model)}">${esc(shortModel)}</span>` : ""}
                 </div>`
@@ -2521,6 +2578,11 @@ function renderThreadRow(t) {
                     ${
                       t.unread
                         ? `<button class="menu-item" data-act="thread-read" data-tid="${esc(t.id)}" ${isBusy ? "disabled" : ""}><span class="menu-item-left">${ic("checkCircle", 13)}<span>标为已读</span></span></button>`
+                        : ""
+                    }
+                    ${
+                      t.modeMeta?.goal?.active
+                        ? `<button class="menu-item" data-act="cancel-thread-goal" data-tid="${esc(t.id)}" ${isBusy ? "disabled" : ""}><span class="menu-item-left">${ic("x", 13)}<span>停止 Goal 闭环</span></span></button>`
                         : ""
                     }
                     ${
@@ -2712,7 +2774,19 @@ function renderThreadsTab(proj) {
                 )}
               </div>
             </div>
-            <textarea id="nt-prompt" rows="3" placeholder="具体任务目标、输入路径与验收要求…"></textarea>
+            <textarea id="nt-prompt" rows="3" placeholder="具体任务目标、输入路径与验收要求（也支持开头写 /goal /swarm /plan 等）…"></textarea>
+            <div class="mode-picker-row">
+              <span class="mode-picker-label">执行模式</span>
+              ${UI_THREAD_MODES.map((m) => {
+                const on = state.newThreadModes.includes(m.id);
+                return `<button type="button" class="mode-chip tone-${m.tone} ${on ? "active" : ""}" data-act="toggle-new-thread-mode" data-mode="${m.id}" title="${esc(m.tip)}" aria-pressed="${on ? "true" : "false"}">${esc(m.shortLabel)}</button>`;
+              }).join("")}
+            </div>
+            ${
+              state.newThreadModes.includes("swarm")
+                ? `<div class="tiny" style="color:var(--amber);margin-top:-4px;">已选 Swarm：将授权本讨论串拉起多 Worker 看板并行协作（配额消耗较高）。</div>`
+                : ""
+            }
             <input type="text" id="nt-scopes" placeholder="可选：负责文件范围（英文逗号分隔，防并行修改冲突，如 src/api/, test/api/）" />
             <div style="display:flex;justify-content:flex-end;gap:6px;">
               <button class="ghost" data-act="toggle-new-thread">取消</button>
@@ -2812,6 +2886,12 @@ function renderThreadMetaStripInner(detail, proj) {
 
   return `
     <span id="tv-live-status">${renderThreadLiveBadge(detail || { thread: t })}</span>
+    ${renderThreadModeBadges(t)}
+    ${
+      t.modeMeta?.goal?.active
+        ? `<button class="xs ghost" data-act="cancel-thread-goal" data-tid="${esc(t.id)}" title="取消当前 Goal 强制续跑循环，本轮结束后正常汇报">停止 Goal</button>`
+        : ""
+    }
     ${effectiveModel ? `<span title="${esc(effectiveModel)}">${esc(formatModelLabel(effectiveModel, { compact: true }))}</span>` : ""}
     ${subCount > 0 ? `<span class="badge soft-blue">+${subCount} 子代理</span>` : ""}
     ${tokenText ? `<span class="tabular">${esc(tokenText)}</span>` : ""}
@@ -2979,6 +3059,11 @@ function renderThreadDetailHeaderMenuInner(t) {
       <button class="menu-item" data-act="start-rename-thread" data-tid="${esc(t.id)}" data-title="${esc(t.title)}"><span class="menu-item-left">${ic("edit", 13)}<span>重命名</span></span></button>
       <button class="menu-item" data-act="thread-toggle-pin" data-tid="${esc(t.id)}" data-pinned="${t.pinned ? "1" : "0"}"><span class="menu-item-left">${ic("pin", 13)}<span>${t.pinned ? "取消置顶" : "置顶讨论串"}</span></span></button>
       ${
+        t.modeMeta?.goal?.active
+          ? `<button class="menu-item" data-act="cancel-thread-goal" data-tid="${esc(t.id)}"><span class="menu-item-left">${ic("x", 13)}<span>停止 Goal 闭环</span></span></button>`
+          : ""
+      }
+      ${
         t.conversationId
           ? `<button class="menu-item" data-act="copy-conv" data-cid="${esc(t.conversationId)}" data-title="${esc(t.title)}"><span class="menu-item-left">${ic("link", 13)}<span>复制直达链接</span></span></button>`
           : ""
@@ -3072,6 +3157,18 @@ function renderThreadDetailView(proj) {
               .join("")}
           </div>
           <input type="file" id="tv-file-input" multiple style="display:none;" />
+          ${
+            t.conversationId
+              ? `<div class="tv-mode-bar">
+                  <span class="mode-picker-label">模式</span>
+                  ${UI_FOLLOWUP_QUICK_MODES.map((id) => {
+                    const m = UI_MODE_LABEL_MAP.get(id);
+                    const on = draft.modes.includes(id);
+                    return `<button type="button" class="mode-chip tone-${m.tone} ${on ? "active" : ""}" data-act="toggle-followup-mode" data-tid="${esc(t.id)}" data-mode="${id}" title="${esc(m.tip)}" aria-pressed="${on ? "true" : "false"}">${esc(m.shortLabel)}</button>`;
+                  }).join("")}
+                </div>`
+              : ""
+          }
           <div class="tv-composer">
             <textarea
               id="thread-followup-input"
@@ -4471,12 +4568,15 @@ document.addEventListener("input", (e) => {
     syncNewProjectDirBinding(t.value, { autoUpdateName: false });
   } else if (t.id === "inline-rename-input") {
     state.renamingThreadValue = t.value;
+  } else if (isInteractiveInput(t)) {
+    t.dataset.dirty = "1";
   }
 });
 
 document.addEventListener("change", async (e) => {
   const target = e.target;
   if (!target) return;
+  if (isInteractiveInput(target)) target.dataset.dirty = "1";
   if (target.dataset?.modelCustom) {
     const customInput = document.getElementById(target.dataset.modelCustom);
     if (customInput) {
@@ -4918,16 +5018,22 @@ document.addEventListener("click", async (e) => {
         path: a.path,
         isDir: Boolean(a.isDir)
       }));
-      if (!msg && attachmentsToSend.length === 0) {
+      const modesToSend = Array.isArray(draft.modes) ? [...draft.modes] : [];
+      if (!msg && attachmentsToSend.length === 0 && modesToSend.length === 0) {
         showToast("请输入追问内容或添加附件");
         return;
       }
-      const finalMsg = msg || "请查看我附带的以下文件或目录并结合当前讨论串继续处理。";
+      const finalMsg =
+        msg ||
+        (modesToSend.length > 0
+          ? "请按已启用的执行模式继续推进并完成当前任务。"
+          : "请查看我附带的以下文件或目录并结合当前讨论串继续处理。");
       state.threadSending = true;
       state.acMode = null;
       state.acDirOnly = false;
       state.threadPendingBubble = {
         text:
+          (modesToSend.length > 0 ? `[模式：${modesToSend.map((m) => `/${m}`).join(" + ")}]\n` : "") +
           finalMsg +
           (attachmentsToSend.length > 0
             ? `\n\n${attachmentsToSend.map((a) => `[${a.isDir ? "目录" : "附件"}] ${a.label}`).join("  ")}`
@@ -4937,6 +5043,7 @@ document.addEventListener("click", async (e) => {
       };
       draft.text = "";
       draft.attachments = [];
+      draft.modes = [];
       if (inp) { inp.value = ""; autoGrowTextarea(inp); }
       renderMain();
       scrollThreadChatToBottom();
@@ -4945,7 +5052,8 @@ document.addEventListener("click", async (e) => {
           projectKey: state.activeKey,
           threadId: tid,
           message: finalMsg,
-          attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined
+          attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
+          modes: modesToSend.length > 0 ? modesToSend : undefined
         });
         if (res?.thread && state.threadDetail?.thread?.id === tid) {
           state.threadDetail.thread = res.thread;
@@ -4955,17 +5063,61 @@ document.addEventListener("click", async (e) => {
           state.lastSnapSig = computeSnapshotSig(res.snapshot);
           if (res.snapshot.snapshotRev) state.lastSnapshotRev = res.snapshot.snapshotRev;
         }
-        showToast("已投递追问，讨论串正在处理…");
+        const warnNote = res?.modeWarnings?.length ? `（${res.modeWarnings[0]}）` : "";
+        const modeNote = res?.appliedModes?.length ? ` [${res.appliedModes.map((m) => `/${m}`).join("+")}]` : "";
+        showToast(`已投递追问${modeNote}，讨论串正在处理…${warnNote}`);
       } catch (sendErr) {
         state.threadPendingBubble = null;
         draft.text = msg;
         draft.attachments = attachmentsToSend;
+        draft.modes = modesToSend;
         showToast(`⚠️ 发送追问失败：${sendErr.message}`);
       } finally {
         state.threadSending = false;
         renderMain();
         renderSidebar();
         scrollThreadChatToBottom();
+      }
+    } else if (act === "toggle-new-thread-mode") {
+      const modeId = el.dataset.mode;
+      if (modeId) {
+        const idx = state.newThreadModes.indexOf(modeId);
+        if (idx >= 0) state.newThreadModes.splice(idx, 1);
+        else state.newThreadModes.push(modeId);
+        renderMain();
+      }
+    } else if (act === "toggle-followup-mode") {
+      const tid = el.dataset.tid || state.activeThreadId;
+      const modeId = el.dataset.mode;
+      if (tid && modeId) {
+        const draft = getThreadDraft(tid);
+        const idx = draft.modes.indexOf(modeId);
+        if (idx >= 0) draft.modes.splice(idx, 1);
+        else draft.modes.push(modeId);
+        renderMain();
+      }
+    } else if (act === "cancel-thread-goal") {
+      const tid = el.dataset.tid || state.activeThreadId;
+      if (!tid || state.busyThreadIds.has(tid)) return;
+      state.busyThreadIds.add(tid);
+      render();
+      try {
+        const res = await callTool("app_update_thread", {
+          projectKey: state.activeKey,
+          threadId: tid,
+          cancelGoal: true
+        });
+        state.busyThreadIds.delete(tid);
+        if (res?.thread && state.threadDetail?.thread?.id === tid) {
+          state.threadDetail.thread = res.thread;
+        }
+        if (res?.snapshot) applySnapshot(res.snapshot);
+        else render();
+        showToast("已停止该讨论串的 Goal 强制续跑循环");
+      } catch (err) {
+        state.busyThreadIds.delete(tid);
+        render();
+        throw err;
       }
     } else if (act === "manual-refresh") {
       if (state.activeTab === "threads" && state.activeThreadId) {
@@ -5084,10 +5236,14 @@ document.addEventListener("click", async (e) => {
           model: chosenModel || undefined
         };
         if (scopePaths.length > 0) dispatchArgs.scopePaths = scopePaths;
+        if (state.newThreadModes.length > 0) dispatchArgs.modes = [...state.newThreadModes];
         const res = await callTool("app_dispatch_thread", dispatchArgs);
         state.showNewThread = false;
+        state.newThreadModes = [];
         applySnapshot(res.snapshot);
-        showToast(`已派发讨论串「${title}」`);
+        const modeTag = res?.appliedModes?.length ? `（${res.appliedModes.map((m) => `/${m}`).join("+")}）` : "";
+        const warnNote = res?.modeWarnings?.length ? ` · ${res.modeWarnings[0]}` : "";
+        showToast(`已派发讨论串「${title}」${modeTag}${warnNote}`);
       } finally {
         state.busyActions.delete("submit-new-thread");
         renderMain();
@@ -5251,8 +5407,8 @@ document.addEventListener("click", async (e) => {
       state.settingsSubTab = el.dataset.sub;
       state.confirmDeleteKey = null;
       if (state.settingsSubTab === "usage") state.showUsagePopover = false;
-      renderMain();
       renderPopoversAndHeader();
+      renderMain();
       if (state.settingsSubTab === "usage" && state.usageDetail?.projectKey !== state.activeKey) {
         await refreshProjectUsage();
       }
