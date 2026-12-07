@@ -5,7 +5,7 @@ import {
   applyHostFonts
 } from "./mcp_bridge.js";
 
-const UI_VERSION = "1.6.0";
+const UI_VERSION = "1.6.1";
 const MAX_ATTACHMENTS = 10;
 const app = new App({ name: "Project Hub", version: UI_VERSION }, {}, { autoResize: false });
 
