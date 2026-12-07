@@ -901,7 +901,7 @@ textarea { resize: vertical; line-height: 1.55; }
 }
 
 /* ============================================================================
- * Workspace Split (Primary + Collapsible Right Knowledge Inspector >= 1040px)
+ * Workspace Split (Primary + Adaptive Docked / Overlay Right Knowledge Inspector)
  * ============================================================================ */
 
 .workspace-split {
@@ -936,7 +936,29 @@ textarea { resize: vertical; line-height: 1.55; }
   max-width: 1120px;
 }
 
-/* Right Knowledge Inspector (Wide Global View >= 1040px) */
+/* Right Knowledge Inspector (Docked >=1040px or >=840px w/ collapsed rail; Overlay Drawer on narrower viewports) */
+.inspector-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 38;
+  background: rgba(15, 23, 42, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.inspector-backdrop.show {
+  opacity: 1;
+  pointer-events: auto;
+}
+[data-theme="dark"] .inspector-backdrop {
+  background: rgba(0, 0, 0, 0.48);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .inspector-backdrop {
+    background: rgba(0, 0, 0, 0.48);
+  }
+}
+
 .inspector {
   width: 300px;
   flex-shrink: 0;
@@ -947,12 +969,53 @@ textarea { resize: vertical; line-height: 1.55; }
   overflow: hidden;
   transition: width 220ms var(--ease-out), opacity 160ms ease, border-color 220ms ease;
 }
+.inspector.compact {
+  width: 268px;
+}
 .inspector.collapsed,
 .inspector.hidden {
   width: 0;
   border-left-color: transparent;
   opacity: 0;
   pointer-events: none;
+}
+.inspector.overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  width: min(304px, 88vw);
+  max-width: 100%;
+  border-left: 1px solid var(--bd);
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16);
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+  transition: transform 220ms var(--ease-out), opacity 180ms ease;
+}
+.inspector.overlay.collapsed,
+.inspector.overlay.hidden {
+  width: min(304px, 88vw);
+  border-left-color: transparent;
+  transform: translateX(100%);
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: none;
+}
+.inspector-drawer-head {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 8px 14px;
+  border-bottom: 1px solid var(--bd);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  flex-shrink: 0;
+}
+.inspector.overlay .inspector-drawer-head {
+  display: flex;
 }
 .inspector-body {
   flex: 1;
@@ -3394,16 +3457,11 @@ textarea { resize: vertical; line-height: 1.55; }
 }
 
 /* ============================================================================
- * Responsive Breakpoints (1040px Inspector, 820px Settings, 740px Aux Pane, 420px Narrow)
+ * Responsive Breakpoints (Adaptive Inspector, 820px Settings, 740px Aux Pane, 440px Narrow)
  * ============================================================================ */
 
-@media (min-width: 1040px) {
-  .usage-pill-wrap.hide-when-wide-inspector { display: none; }
-}
-
-@media (max-width: 1039px) {
-  .inspector { display: none; }
-  .inspector-toggle-btn { display: none; }
+.usage-pill-wrap.hide-when-wide-inspector {
+  display: none;
 }
 
 @media (max-width: 819px) {

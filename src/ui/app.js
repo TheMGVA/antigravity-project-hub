@@ -837,6 +837,7 @@ const state = {
   railPrefsLoaded: false,
   inspectorCollapsed: false,
   inspectorPrefsLoaded: false,
+  inspectorDrawerOpen: false,
 
   // Usage state
   usageDetail: null,
@@ -1309,6 +1310,23 @@ function isBrowseDirInsideProject(browseDir, projCfg) {
 function isPathPinned(proj, filePath) {
   const norm = normalizeUiPath(filePath);
   return (proj?.pinned || []).some((p) => normalizeUiPath(p.path) === norm);
+}
+
+function canDockInspector() {
+  const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+  return vw >= 1040 || (vw >= 840 && state.railCollapsed);
+}
+
+function isInspectorCompactDocked() {
+  const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+  return vw >= 840 && vw < 1040 && state.railCollapsed;
+}
+
+function isInspectorCurrentlyOpen() {
+  const proj = state.snapshot?.activeProject;
+  const shouldShow = Boolean(proj && state.activeView === "project" && state.activeTab === "threads");
+  if (!shouldShow) return false;
+  return canDockInspector() ? !state.inspectorCollapsed : state.inspectorDrawerOpen;
 }
 
 function closeAllModals() {
@@ -2508,10 +2526,13 @@ function renderBannerInner() {
   const usageShort = up && up.totalTokens > 0 ? formatCompactTokens(up.totalTokens) : "用量";
   const usageCost = up && up.usageMonitorInstalled && up.displayCost !== null ? ` · ${formatCurrency(up.displayCost, up.currencySymbol)}` : "";
   const showInspectorBtn = Boolean(proj && state.activeView === "project" && state.activeTab === "threads");
+  const isDockedInspector = canDockInspector();
+  const isInspectorOpen = Boolean(showInspectorBtn && (isDockedInspector ? !state.inspectorCollapsed : state.inspectorDrawerOpen));
   const inUsageTab = Boolean(
     proj && state.activeView === "project" && state.activeTab === "memory" && state.settingsSubTab === "usage"
   );
-  const hideUsageWhenWideInspector = Boolean(showInspectorBtn && !state.inspectorCollapsed);
+  // Only hide top usage pill when Inspector is permanently docked side-by-side AND open
+  const hideUsageWhenWideInspector = Boolean(showInspectorBtn && isDockedInspector && !state.inspectorCollapsed);
 
   return `
     <div class="proj-banner-left">
@@ -2572,7 +2593,7 @@ function renderBannerInner() {
       }
       ${
         showInspectorBtn
-          ? `<button class="icon-btn inspector-toggle-btn ${!state.inspectorCollapsed ? "active" : ""}" data-key="banner-inspector-btn" data-act="toggle-inspector" title="${state.inspectorCollapsed ? "展开右侧知识面板" : "收起右侧知识面板"}" aria-label="切换右侧知识面板">${ic("panelRight", 15)}</button>`
+          ? `<button class="icon-btn inspector-toggle-btn ${isInspectorOpen ? "active" : ""}" data-key="banner-inspector-btn" data-act="toggle-inspector" title="${isInspectorOpen ? "收起右侧知识面板" : "展开右侧知识面板"}" aria-label="切换右侧知识面板" aria-expanded="${isInspectorOpen ? "true" : "false"}">${ic("panelRight", 15)}</button>`
           : ""
       }
       ${
@@ -2685,6 +2706,10 @@ function renderInspectorInner() {
   const up = proj.usagePreview;
 
   return `
+    <div class="inspector-drawer-head">
+      <span>项目知识</span>
+      <button class="icon-btn sm" data-act="close-inspector-drawer" title="收起右侧知识面板" aria-label="收起右侧知识面板">${ic("x", 14)}</button>
+    </div>
     <div class="inspector-body">
       <div class="insp-sec">
         <div class="insp-sec-head">
@@ -5096,7 +5121,7 @@ function ensureShellMounted() {
   if (!root) return false;
   if (state.shellMounted && document.getElementById("main-slot")) return true;
   root.innerHTML = `
-    <div class="shell">
+    <div class="shell ${state.railCollapsed ? "rail-collapsed" : ""}" id="app-shell">
       <aside class="rail ${state.railCollapsed ? "collapsed" : ""}" id="proj-rail"></aside>
       <div class="main">
         <header class="proj-banner" id="banner-slot"></header>
@@ -5104,6 +5129,7 @@ function ensureShellMounted() {
         <nav class="tabbar" id="tabbar-slot"></nav>
         <div class="workspace-split" id="workspace-split">
           <div class="workspace-primary" id="main-slot"></div>
+          <div class="inspector-backdrop" id="inspector-backdrop" data-act="close-inspector-drawer" aria-hidden="true"></div>
           <aside class="inspector ${state.inspectorCollapsed ? "collapsed" : ""}" id="inspector-slot"></aside>
         </div>
       </div>
@@ -5116,6 +5142,8 @@ function ensureShellMounted() {
 
 function renderSidebar() {
   const railEl = document.getElementById("proj-rail");
+  const shellEl = document.getElementById("app-shell");
+  if (shellEl) shellEl.classList.toggle("rail-collapsed", state.railCollapsed);
   if (!railEl) return;
   railEl.classList.toggle("collapsed", state.railCollapsed);
   morphHtml(railEl, renderSidebarInner());
@@ -5139,11 +5167,22 @@ function renderAlerts() {
 
 function renderInspector() {
   const inspEl = document.getElementById("inspector-slot");
+  const backdropEl = document.getElementById("inspector-backdrop");
   if (!inspEl) return;
   const proj = state.snapshot?.activeProject;
   const shouldShow = Boolean(proj && state.activeView === "project" && state.activeTab === "threads");
+  const isDocked = canDockInspector();
+  if (!shouldShow || isDocked) {
+    state.inspectorDrawerOpen = false;
+  }
+  const isOpen = shouldShow && (isDocked ? !state.inspectorCollapsed : state.inspectorDrawerOpen);
   inspEl.classList.toggle("hidden", !shouldShow);
-  inspEl.classList.toggle("collapsed", state.inspectorCollapsed);
+  inspEl.classList.toggle("overlay", !isDocked);
+  inspEl.classList.toggle("compact", isInspectorCompactDocked());
+  inspEl.classList.toggle("collapsed", !isOpen);
+  if (backdropEl) {
+    backdropEl.classList.toggle("show", Boolean(shouldShow && !isDocked && state.inspectorDrawerOpen));
+  }
   morphHtml(inspEl, shouldShow ? renderInspectorInner() : "");
 }
 
@@ -5481,21 +5520,48 @@ document.addEventListener("click", async (e) => {
   }
   if (popoverClosed) renderPopoversAndHeader();
 
+  if (state.inspectorDrawerOpen && act !== "close-inspector-drawer" && act !== "toggle-inspector" && el.closest("#inspector-slot")) {
+    state.inspectorDrawerOpen = false;
+    renderInspector();
+    renderPopoversAndHeader();
+  }
+
   try {
     if (act === "toggle-rail") {
       state.railCollapsed = !state.railCollapsed;
       state.railPrefsLoaded = true;
+      state.inspectorDrawerOpen = false;
       const railEl = document.getElementById("proj-rail");
+      const shellEl = document.getElementById("app-shell");
       if (railEl) railEl.classList.toggle("collapsed", state.railCollapsed);
+      if (shellEl) shellEl.classList.toggle("rail-collapsed", state.railCollapsed);
+      renderInspector();
       renderPopoversAndHeader();
       callTool("app_set_ui_prefs", { railCollapsed: state.railCollapsed }).catch(() => {});
     } else if (act === "toggle-inspector") {
-      state.inspectorCollapsed = !state.inspectorCollapsed;
-      state.inspectorPrefsLoaded = true;
-      if (!state.inspectorCollapsed) state.showUsagePopover = false;
-      renderInspector();
-      renderPopoversAndHeader();
-      callTool("app_set_ui_prefs", { inspectorCollapsed: state.inspectorCollapsed }).catch(() => {});
+      if (canDockInspector()) {
+        state.inspectorCollapsed = !state.inspectorCollapsed;
+        state.inspectorPrefsLoaded = true;
+        if (!state.inspectorCollapsed) state.showUsagePopover = false;
+        renderInspector();
+        renderPopoversAndHeader();
+        callTool("app_set_ui_prefs", { inspectorCollapsed: state.inspectorCollapsed }).catch(() => {});
+      } else {
+        state.inspectorDrawerOpen = !state.inspectorDrawerOpen;
+        if (state.inspectorDrawerOpen) {
+          state.showUsagePopover = false;
+          state.showProjSwitcher = false;
+          state.showIconPicker = false;
+        }
+        renderInspector();
+        renderPopoversAndHeader();
+      }
+    } else if (act === "close-inspector-drawer") {
+      if (state.inspectorDrawerOpen) {
+        state.inspectorDrawerOpen = false;
+        renderInspector();
+        renderPopoversAndHeader();
+      }
     } else if (act === "toggle-proj-switcher") {
       state.showProjSwitcher = !state.showProjSwitcher;
       renderPopoversAndHeader();
@@ -5963,7 +6029,13 @@ document.addEventListener("click", async (e) => {
     } else if (act === "toggle-new-thread") {
       state.showNewThread = !state.showNewThread;
       renderMain();
-      if (state.showNewThread) {
+      if (state.inspectorDrawerOpen) {
+      state.inspectorDrawerOpen = false;
+      renderInspector();
+      renderPopoversAndHeader();
+      return;
+    }
+    if (state.showNewThread) {
         requestAnimationFrame(() => document.getElementById("nt-title")?.focus());
       }
     } else if (act === "submit-new-thread") {
@@ -7015,6 +7087,12 @@ document.addEventListener("keydown", (e) => {
       renderModalOnly();
       return;
     }
+    if (state.inspectorDrawerOpen) {
+      state.inspectorDrawerOpen = false;
+      renderInspector();
+      renderPopoversAndHeader();
+      return;
+    }
     if (state.showNewThread) {
       state.showNewThread = false;
       renderMain();
@@ -7103,6 +7181,23 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && state.snapshot && !state.postUpdateReloadPending) {
     scheduleNextPoll(250);
   }
+});
+
+let inspectorResizeRaf = 0;
+let lastInspectorDocked = null;
+window.addEventListener("resize", () => {
+  if (inspectorResizeRaf) return;
+  inspectorResizeRaf = requestAnimationFrame(() => {
+    inspectorResizeRaf = 0;
+    if (!state.snapshot) return;
+    const nowDocked = canDockInspector();
+    if (nowDocked && lastInspectorDocked === false) {
+      state.inspectorDrawerOpen = false;
+    }
+    lastInspectorDocked = nowDocked;
+    renderInspector();
+    renderPopoversAndHeader();
+  });
 });
 
 // Render immediate shimmer skeleton before handshake completes
