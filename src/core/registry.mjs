@@ -15,6 +15,7 @@ import {
   writeJsonAtomic
 } from "./paths.mjs";
 import { initProjectDb, listThreads } from "./db.mjs";
+import { DEFAULT_GUARDRAILS, DEFAULT_QUALITY_GATE, normalizeGuardrails, normalizeQualityGate } from "./guardrails.mjs";
 
 export function getRegistryPath(globalDataDir) {
   const dir = resolveGlobalDataDir(globalDataDir);
@@ -65,7 +66,13 @@ export function saveRegistry(registry, globalDataDir) {
 
 export function readProjectConfig(defaultDir) {
   const p = getProjectHubPaths(defaultDir);
-  return readJsonSafe(p.projectJson, null);
+  const raw = readJsonSafe(p.projectJson, null);
+  if (!raw || typeof raw !== "object") return raw;
+  return {
+    ...raw,
+    guardrails: normalizeGuardrails(raw.guardrails),
+    qualityGate: normalizeQualityGate(raw.qualityGate)
+  };
 }
 
 export function writeProjectConfig(defaultDir, config) {
@@ -82,9 +89,10 @@ export function findBindingConflicts(
     antigravityProjectId = null,
     coordinatorConversationId = null
   } = {},
-  globalDataDir
+  globalDataDir,
+  registryOverride = null
 ) {
-  const registry = loadRegistry(globalDataDir);
+  const registry = registryOverride || loadRegistry(globalDataDir);
   const normDir = defaultDir ? normalizePathWin(defaultDir) : null;
   const selfKey =
     projectKey ||
@@ -156,8 +164,8 @@ export function findBindingConflicts(
   return { ok: conflicts.length === 0, conflicts };
 }
 
-function assertNoBindingConflicts(params, globalDataDir) {
-  const check = findBindingConflicts(params, globalDataDir);
+function assertNoBindingConflicts(params, globalDataDir, registryOverride = null) {
+  const check = findBindingConflicts(params, globalDataDir, registryOverride);
   if (!check.ok) {
     throw new Error(
       `跨项目绑定冲突，已拦截：${check.conflicts.map((c) => c.message).join("；")}。请勿将已有项目的原生项目 ID 或协调者对话复用给不同目录的新项目。`
@@ -214,7 +222,8 @@ export function initProject({
         antigravityProjectId,
         coordinatorConversationId
       },
-      globalDataDir
+      globalDataDir,
+      registry
     );
 
     ensureDir(resolvedDir);
@@ -236,7 +245,8 @@ export function initProject({
     if (safeExistingNativeId) {
       const chk = findBindingConflicts(
         { projectKey, defaultDir: resolvedDir, antigravityProjectId: safeExistingNativeId },
-        globalDataDir
+        globalDataDir,
+        registry
       );
       if (!chk.ok) safeExistingNativeId = null;
     }
@@ -244,7 +254,8 @@ export function initProject({
     if (safeExistingCoordId) {
       const chk = findBindingConflicts(
         { projectKey, defaultDir: resolvedDir, coordinatorConversationId: safeExistingCoordId },
-        globalDataDir
+        globalDataDir,
+        registry
       );
       if (!chk.ok) safeExistingCoordId = null;
     }
@@ -313,6 +324,8 @@ export function initProject({
             overlay: true,
             taskbarFlash: true
           },
+          guardrails: { ...DEFAULT_GUARDRAILS, blockedPaths: [] },
+          qualityGate: { ...DEFAULT_QUALITY_GATE },
           createdAt: now,
           updatedAt: now
         };
@@ -523,7 +536,8 @@ export function bindCoordinator(
           antigravityProjectId: antigravityProjectId || null,
           coordinatorConversationId: cleanCoordId
         },
-        globalDataDir
+        globalDataDir,
+        registry
       );
     } else {
       // Prevent split-brain ownership when force-reassigning from another project
@@ -651,7 +665,8 @@ export function updateProjectSettings(projectKey, patch, globalDataDir) {
           antigravityProjectId: patch.antigravityProjectId || null,
           coordinatorConversationId: patch.coordinatorConversationId || null
         },
-        globalDataDir
+        globalDataDir,
+        registry
       );
     }
 
@@ -670,13 +685,18 @@ export function updateProjectSettings(projectKey, patch, globalDataDir) {
       "paused",
       "archiveResolvedThreads",
       "crossProjectReadAllowlist",
-      "notifications"
+      "notifications",
+      "guardrails",
+      "qualityGate"
     ];
     for (const k of allowed) {
       if (patch[k] !== undefined) {
         if (k === "name") {
           const cleanName = String(patch.name || "").trim();
           if (cleanName) cfg.name = cleanName.slice(0, 120);
+        } else if (k === "color") {
+          const cleanColor = String(patch.color || "").trim();
+          if (/^#[0-9a-fA-F]{3,8}$/.test(cleanColor)) cfg.color = cleanColor;
         } else if (k === "linkedDirs") {
           if (!Array.isArray(patch.linkedDirs)) {
             throw new Error("linkedDirs must be an array");
@@ -711,6 +731,16 @@ export function updateProjectSettings(projectKey, patch, globalDataDir) {
             throw new Error(`${k} must be an object`);
           }
           cfg[k] = { ...(cfg[k] || {}), ...patch[k] };
+        } else if (k === "guardrails") {
+          if (!isPlainObj(patch.guardrails)) {
+            throw new Error("guardrails must be an object");
+          }
+          cfg.guardrails = normalizeGuardrails({ ...(cfg.guardrails || DEFAULT_GUARDRAILS), ...patch.guardrails });
+        } else if (k === "qualityGate") {
+          if (!isPlainObj(patch.qualityGate)) {
+            throw new Error("qualityGate must be an object");
+          }
+          cfg.qualityGate = normalizeQualityGate({ ...(cfg.qualityGate || DEFAULT_QUALITY_GATE), ...patch.qualityGate });
         } else if (k === "paused" || k === "archiveResolvedThreads") {
           cfg[k] = Boolean(patch[k]);
         } else {

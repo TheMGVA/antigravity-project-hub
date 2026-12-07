@@ -166,8 +166,7 @@ export function writeMemory(defaultDir, { target = "index", topicName = null, co
     return Buffer.byteLength(nextContent, "utf8");
   };
 
-  const bytes =
-    mode === "append" ? withFileLockSync(`${filePath}.lock`, doWrite) : doWrite();
+  const bytes = withFileLockSync(`${filePath}.lock`, doWrite);
   const idx = getMemoryIndexStatus(defaultDir);
 
   return {

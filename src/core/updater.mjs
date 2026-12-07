@@ -637,29 +637,49 @@ function locateExtractedPluginRoot(extractDir) {
 async function extractZipCrossPlatform(zipPath, extractDir) {
   fs.mkdirSync(extractDir, { recursive: true });
   if (process.platform === "win32") {
+    // Validate every ZIP entry path before extracting to prevent Zip-Slip traversal
     const psScript = [
       "$ErrorActionPreference = 'Stop'",
       "Add-Type -AssemblyName System.IO.Compression.FileSystem",
-      `[System.IO.Compression.ZipFile]::ExtractToDirectory(${psQuote(zipPath)}, ${psQuote(extractDir)})`
-    ].join("; ");
-    try {
-      await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", psScript]);
-      return;
-    } catch {
-      await execFileAsync("powershell.exe", [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        `Expand-Archive -LiteralPath ${psQuote(zipPath)} -DestinationPath ${psQuote(extractDir)} -Force`
-      ]);
-      return;
-    }
+      `$root = [System.IO.Path]::GetFullPath(${psQuote(extractDir)})`,
+      `$rootPrefix = $root.TrimEnd('\\', '/') + [System.IO.Path]::DirectorySeparatorChar`,
+      `$zip = [System.IO.Compression.ZipFile]::OpenRead(${psQuote(zipPath)})`,
+      "try {",
+      "  foreach ($entry in $zip.Entries) {",
+      "    $rel = $entry.FullName.Replace('/', [System.IO.Path]::DirectorySeparatorChar)",
+      "    if ([System.IO.Path]::IsPathRooted($rel) -or $rel -match '(^|[\\\\/])\\.\\.([\\\\/]|$)') { throw \"Unsafe ZIP entry: $($entry.FullName)\" }",
+      "    $dest = [System.IO.Path]::GetFullPath((Join-Path $root $rel))",
+      "    if (-not $dest.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and -not $dest.Equals($root, [System.StringComparison]::OrdinalIgnoreCase)) { throw \"ZIP path escape: $($entry.FullName)\" }",
+      "    if ($entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('\\')) { [System.IO.Directory]::CreateDirectory($dest) | Out-Null; continue }",
+      "    [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($dest)) | Out-Null",
+      "    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)",
+      "  }",
+      "} finally { $zip.Dispose() }"
+    ].join("\n");
+    await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", psScript]);
+    return;
   }
 
+  // POSIX: pre-validate entry names before unzipping
   try {
+    const { stdout } = await execFileAsync("unzip", ["-Z1", zipPath]);
+    for (const entry of stdout.split(/\r?\n/).filter(Boolean)) {
+      if (entry.startsWith("/") || entry.startsWith("\\") || /(^|[\\/])\.\.([\\/]|$)/.test(entry)) {
+        throw new Error(`更新包包含不安全路径: ${entry}`);
+      }
+    }
     await execFileAsync("unzip", ["-oq", zipPath, "-d", extractDir]);
-  } catch {
-    await execFileAsync("python3", ["-m", "zipfile", "-e", zipPath, extractDir]);
+  } catch (e) {
+    if (/不安全路径/.test(String(e?.message || ""))) throw e;
+    const pyCheck =
+      "import os, sys, zipfile\n" +
+      "z, d = sys.argv[1], os.path.realpath(sys.argv[2])\n" +
+      "with zipfile.ZipFile(z) as f:\n" +
+      "  for n in f.namelist():\n" +
+      "    t = os.path.realpath(os.path.join(d, n))\n" +
+      "    if t != d and not t.startswith(d + os.sep): raise ValueError('Unsafe ZIP entry: ' + n)\n" +
+      "  f.extractall(d)\n";
+    await execFileAsync("python3", ["-c", pyCheck, zipPath, extractDir]);
   }
 }
 
@@ -787,6 +807,8 @@ function copyPluginTree(srcRoot, dstRoot) {
         walkCopy(srcPath, dstPath, rel);
       } else if (ATOMIC_CRITICAL_FILES.has(rel)) {
         deferredCritical.push([srcPath, dstPath]);
+      } else if (/\.(?:mjs|js|json)$/i.test(entry.name)) {
+        copyFileAtomic(srcPath, dstPath);
       } else {
         fs.copyFileSync(srcPath, dstPath);
       }

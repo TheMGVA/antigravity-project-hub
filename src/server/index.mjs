@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -10,6 +11,7 @@ import {
   findProjectByConversation,
   findProjectByDir,
   getProject,
+  getRegistryPath,
   initProject,
   listProjects,
   registerThreadConversation,
@@ -70,6 +72,8 @@ import {
   updateConversation
 } from "../core/conversation_client.mjs";
 import {
+  getFileSig,
+  getProjectHubPaths,
   isPathWithin,
   normalizePathWin,
   readJsonSafe,
@@ -79,7 +83,7 @@ import {
 import { reconcileResolvedThreadArchives, syncExistingProjectConversations } from "../core/upgrade.mjs";
 import { getInstalledPluginVersion, handleUpdaterAction, readPersistedUpdateStatus } from "../core/updater.mjs";
 import { readThreadTranscript } from "../core/transcript.mjs";
-import { computeProjectUsageSummary } from "../core/usage.mjs";
+import { computeProjectUsageSummary, invalidateProjectUsageCache } from "../core/usage.mjs";
 import { getThreadComposerCompletions, stageThreadAttachment } from "../core/composer.mjs";
 import { pickLocalFolder } from "../core/os_picker.mjs";
 import {
@@ -88,6 +92,19 @@ import {
   normalizeModesList,
   resolveThreadModesAndSkills
 } from "../core/modes.mjs";
+import {
+  createThreadWorktree,
+  getWorktreesRoot,
+  getWorktreeStatusAndDiff,
+  isGitRepo,
+  mergeThreadWorktree,
+  removeThreadWorktree
+} from "../core/worktree.mjs";
+import {
+  listProjectCustomizations,
+  readProjectCustomization,
+  saveProjectCustomization
+} from "../core/rules_skills.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = fs.existsSync(path.join(__dirname, "app.html"))
@@ -192,6 +209,23 @@ const PROJECT_PATCH_SCHEMA = z.object({
       sound: z.boolean().optional(),
       overlay: z.boolean().optional(),
       taskbarFlash: z.boolean().optional()
+    })
+    .passthrough()
+    .optional(),
+  guardrails: z
+    .object({
+      enforceScopeLock: z.boolean().optional(),
+      confirmDangerousCommands: z.boolean().optional(),
+      blockedPaths: z.union([z.array(z.string()), z.string()]).optional()
+    })
+    .passthrough()
+    .optional(),
+  qualityGate: z
+    .object({
+      enabled: z.boolean().optional(),
+      command: z.string().max(500).optional(),
+      timeoutSec: z.number().int().min(5).max(75).optional(),
+      maxRetries: z.number().int().min(1).max(5).optional()
     })
     .passthrough()
     .optional()
@@ -464,7 +498,82 @@ function requireProject(projectKey) {
   return proj;
 }
 
-function buildAppSnapshot(selectedKey = null, requestedTab = null) {
+const snapshotFastCache = new Map();
+const SNAPSHOT_FAST_TTL_MS = 6000;
+const UM_SQLITE_PATH = path.join(
+  os.homedir(),
+  ".gemini",
+  "antigravity",
+  "sidecar_data",
+  "usage-monitor",
+  "panel",
+  "data",
+  "trajectory_store.sqlite"
+);
+
+function computeFastSnapshotPreKey(watchMeta) {
+  if (!watchMeta) return "";
+  const daemon = readDaemonStatus(globalDataDir);
+  const parts = [
+    getFileSig(getRegistryPath(globalDataDir)),
+    getFileSig(uiPrefsPath),
+    getFileSig(path.join(globalDataDir, "update-status.json")),
+    daemon.alive ? "1" : "0",
+    String(daemon.status?.pid || ""),
+    daemon.status?.agentapiFound ? "1" : "0",
+    daemon.status?.conversationServiceAvailable ? "1" : "0",
+    JSON.stringify(daemon.status?.overlayPrefs || {}),
+    getFileSig(UM_SQLITE_PATH),
+    getFileSig(`${UM_SQLITE_PATH}-wal`)
+  ];
+
+  for (const dir of watchMeta.allProjectDirs || []) {
+    const hp = getProjectHubPaths(dir);
+    parts.push(getFileSig(hp.projectJson), getFileSig(hp.stateDb), getFileSig(`${hp.stateDb}-wal`));
+  }
+
+  if (watchMeta.activeDir) {
+    const hp = getProjectHubPaths(watchMeta.activeDir);
+    parts.push(
+      getFileSig(hp.instructionsMd),
+      getFileSig(hp.memoryIndexMd),
+      getFileSig(hp.memoryTopicsDir),
+      getFileSig(hp.pinnedJson),
+      getFileSig(hp.artifactsDir),
+      getFileSig(path.join(hp.libraryDir, "artifacts-index.json")),
+      getFileSig(hp.dashboardsDir),
+      getFileSig(path.join(watchMeta.activeDir, "AGENTS.md")),
+      getFileSig(path.join(watchMeta.activeDir, "GEMINI.md")),
+      getFileSig(path.join(watchMeta.activeDir, ".agents", "rules")),
+      getFileSig(path.join(watchMeta.activeDir, ".agents", "skills")),
+      getFileSig(path.join(watchMeta.activeDir, ".gemini", "rules")),
+      getFileSig(path.join(watchMeta.activeDir, ".gemini", "skills"))
+    );
+    for (const extraPath of watchMeta.extraFiles || []) {
+      parts.push(getFileSig(extraPath));
+    }
+  }
+  return parts.join("|");
+}
+
+function tryFastSnapshotUnchanged(selectedKey, ifNoneMatch) {
+  if (!ifNoneMatch) return null;
+  const cacheSlot = selectedKey || "__default__";
+  const cached = snapshotFastCache.get(cacheSlot);
+  if (!cached || cached.snapshotRev !== ifNoneMatch) return null;
+  if (Date.now() - cached.ts >= SNAPSHOT_FAST_TTL_MS) return null;
+  const curPreKey = computeFastSnapshotPreKey(cached.watchMeta);
+  if (curPreKey && curPreKey === cached.preKey) {
+    return { unchanged: true, snapshotRev: cached.snapshotRev };
+  }
+  return null;
+}
+
+function buildAppSnapshot(
+  selectedKey = null,
+  requestedTab = null,
+  { requestedThreadId = null, requestedDashboardId = null } = {}
+) {
   const daemon = readDaemonStatus(globalDataDir);
   const allProjects = listProjects(globalDataDir).filter((p) => !p.missing);
   const activeProjRaw =
@@ -475,6 +584,7 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
 
   let activeProject = null;
   let activeCounts = null;
+  const extraFiles = [];
   if (activeProjRaw) {
     const p = { ...activeProjRaw, missing: false };
     const { threads, routines } = getProjectDbSnapshot(p.defaultDir);
@@ -483,6 +593,20 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     const artifacts = listLibraryArtifacts(p.defaultDir, { threads });
     const pinned = readPinnedFiles(p.defaultDir);
     const dashboards = listDashboards(p.defaultDir);
+    const gitRepo = isGitRepo(p.defaultDir);
+    const customizations = listProjectCustomizations(p);
+
+    // Track individual dashboard & customization files in fast-poll watch list so edits never appear stale
+    const hp = getProjectHubPaths(p.defaultDir);
+    for (const d of dashboards) {
+      if (d?.id) extraFiles.push(path.join(hp.dashboardsDir, `${d.id}.json`));
+    }
+    for (const r of customizations.rules || []) {
+      if (r?.path) extraFiles.push(r.path);
+    }
+    for (const s of customizations.skills || []) {
+      if (s?.path) extraFiles.push(s.path);
+    }
 
     let waitingCount = 0;
     let workingCount = 0;
@@ -524,6 +648,8 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     }));
     activeProject = {
       config: p,
+      isGitRepo: gitRepo,
+      customizations,
       threads: enrichedThreads,
       instructions: instr,
       memory: mem,
@@ -556,6 +682,8 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
   const snapCore = {
     version: SERVER_VERSION,
     requestedTab: requestedTab || null,
+    requestedThreadId: requestedThreadId || null,
+    requestedDashboardId: requestedDashboardId || null,
     pluginUpdate: readPersistedUpdateStatus(globalDataDir, pluginRoot),
     uiPrefs: loadUiPrefs(),
     daemon: {
@@ -576,6 +704,22 @@ function buildAppSnapshot(selectedKey = null, requestedTab = null) {
     .digest("hex")
     .slice(0, 16);
 
+  if (!requestedTab && !requestedThreadId && !requestedDashboardId) {
+    const watchMeta = {
+      allProjectDirs: allProjects.map((p) => p.defaultDir).filter(Boolean),
+      activeDir: activeProjRaw?.defaultDir || null,
+      extraFiles
+    };
+    const cacheSlot = selectedKey || "__default__";
+    if (snapshotFastCache.size > 16) snapshotFastCache.clear();
+    snapshotFastCache.set(cacheSlot, {
+      preKey: computeFastSnapshotPreKey(watchMeta),
+      watchMeta,
+      snapshotRev,
+      ts: Date.now()
+    });
+  }
+
   return {
     snapshotRev,
     ...snapCore
@@ -592,11 +736,16 @@ async function dispatchThreadCore({
   scopePaths = [],
   modes = [],
   skills = [],
-  goalMaxRounds
+  goalMaxRounds,
+  useWorktree = false,
+  worktreeBranch = "",
+  environmentId = ""
 }) {
   const proj = requireProject(projectKey);
   const chosenModel = model || proj.models?.threadDefault || "inherit";
-  const chosenDir = workDir || proj.defaultDir;
+  let chosenDir = workDir || proj.defaultDir;
+  let createdBranch = "";
+  let createdWorktree = null;
   const cleanScopes = Array.isArray(scopePaths)
     ? scopePaths.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 12)
     : [];
@@ -619,24 +768,11 @@ async function dispatchThreadCore({
       : {};
   const modesSummaryLine = formatModesSummaryLine(resolvedModes.modes, resolvedModes.skills);
 
-  // Keep Turn-0 USER_INPUT clean and concise — SessionStart (with PreInvocation race-proof fallback)
-  // injects instructions.md, MEMORY.md, topic index, Thread Execution Protocol, and active Execution Modes ONCE.
-  const fullPrompt = [
-    `[Project Hub 讨论串任务] 项目：${proj.name} (${proj.key})`,
-    `任务标题：${title}`,
-    `工作目录：${chosenDir}`,
-    modesSummaryLine ? `执行模式：${modesSummaryLine}` : "",
-    cleanScopes.length > 0 ? `负责范围（防并行修改冲突）：${cleanScopes.join(", ")}` : "",
-    `---\n### 本讨论串具体任务\n${resolvedModes.cleanText}`
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-
   const preThreadId = `th_${crypto.randomBytes(5).toString("hex")}`;
   let convId = existingConversationId || null;
   let dispatchMode = "existing";
 
-  // Pre-validate existingConversationId ownership BEFORE inserting into SQLite so no orphan thread rows are left on error
+  // Pre-validate existingConversationId ownership BEFORE creating worktrees or inserting into SQLite
   if (convId) {
     const ownerCheck = findProjectByConversation(convId, globalDataDir);
     if (ownerCheck && ownerCheck.project.key !== proj.key) {
@@ -653,23 +789,62 @@ async function dispatchThreadCore({
     }
   }
 
+  // Feature #3: Optional Git Worktree isolation
+  if (useWorktree) {
+    createdWorktree = createThreadWorktree(proj.defaultDir, {
+      threadId: preThreadId,
+      title,
+      branchName: worktreeBranch
+    });
+    chosenDir = createdWorktree.worktreePath;
+    createdBranch = createdWorktree.branch;
+  }
+
+  // Keep Turn-0 USER_INPUT clean and concise — SessionStart (with PreInvocation race-proof fallback)
+  // injects instructions.md, MEMORY.md, topic index, Thread Execution Protocol, and active Execution Modes ONCE.
+  const fullPrompt = [
+    `[Project Hub 讨论串任务] 项目：${proj.name} (${proj.key})`,
+    `任务标题：${title}`,
+    `工作目录：${chosenDir}`,
+    createdBranch ? `Git Worktree 隔离分支：${createdBranch}（请在上述独立 Worktree 目录内修改与提交，勿改动主目录）` : "",
+    modesSummaryLine ? `执行模式：${modesSummaryLine}` : "",
+    cleanScopes.length > 0 ? `负责范围（防并行修改冲突）：${cleanScopes.join(", ")}` : "",
+    `---\n### 本讨论串具体任务\n${resolvedModes.cleanText}`
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
   if (!convId) {
     if (isConversationApiAvailable(globalDataDir)) {
-      const conv = await createConversation({
-        projectId: proj.antigravityProjectId || undefined,
-        title,
-        model: chosenModel,
-        tags: ["project-hub", "thread", proj.key],
-        promptText: fullPrompt,
-        registerThread: {
-          projectKey: proj.key,
-          threadId: preThreadId,
-          title
-        },
-        globalDataDir
-      });
-      convId = conv.id;
-      dispatchMode = "conversation_service";
+      try {
+        const conv = await createConversation({
+          projectId: proj.antigravityProjectId || undefined,
+          environmentId: environmentId || undefined,
+          title,
+          model: chosenModel,
+          tags: ["project-hub", "thread", proj.key],
+          promptText: fullPrompt,
+          registerThread: {
+            projectKey: proj.key,
+            threadId: preThreadId,
+            title
+          },
+          globalDataDir
+        });
+        convId = conv.id;
+        dispatchMode = "conversation_service";
+      } catch (err) {
+        // Roll back newly created worktree if conversation creation fails so no orphan branches linger
+        if (createdWorktree) {
+          try {
+            removeThreadWorktree(proj.defaultDir, {
+              worktreePath: createdWorktree.worktreePath,
+              branch: createdWorktree.branch
+            });
+          } catch {}
+        }
+        throw err;
+      }
     } else {
       dispatchMode = "sidecar_fallback";
     }
@@ -682,6 +857,7 @@ async function dispatchThreadCore({
     brief: resolvedModes.cleanText,
     model: chosenModel,
     workDir: chosenDir,
+    worktreeBranch: createdBranch,
     status: "working",
     statusSummary: resolvedModes.modes.includes("goal") ? "Goal 闭环执行中…" : "已派发，正在执行…",
     scopePaths: cleanScopes,
@@ -709,17 +885,93 @@ async function dispatchThreadCore({
     eventType: "thread_dispatched",
     threadId: thread.id,
     conversationId: convId,
-    summary: `Dispatched thread '${title}' (${chosenModel}${modesSummaryLine ? ` | ${modesSummaryLine}` : ""})`
+    summary: `Dispatched thread '${title}' (${chosenModel}${createdBranch ? ` | wt:${createdBranch}` : ""}${modesSummaryLine ? ` | ${modesSummaryLine}` : ""})`
   });
 
   return {
     thread,
     dispatchMode,
+    worktree: createdWorktree,
     appliedModes: resolvedModes.modes,
     appliedSkills: resolvedModes.skills.map((s) => s.name),
     modeWarnings: resolvedModes.warnings,
     link: convId ? `conversation://${convId}` : null
   };
+}
+
+function handleWorktreeActionCore(proj, threadIdOrConvId, action, { removeAfter = false } = {}) {
+  const thread =
+    getThreadById(proj.defaultDir, threadIdOrConvId) ||
+    getThreadByConversationId(proj.defaultDir, threadIdOrConvId);
+  if (!thread) {
+    throw new Error(`Thread not found: ${threadIdOrConvId}`);
+  }
+  const hasWtPath = Boolean(thread.workDir && isPathWithin(thread.workDir, getWorktreesRoot(proj.defaultDir)));
+  if (!thread.worktreeBranch && !hasWtPath) {
+    throw new Error(`讨论串「${thread.title}」未启用 Git Worktree 隔离。`);
+  }
+
+  if (action === "status" || action === "diff") {
+    const info = getWorktreeStatusAndDiff(proj.defaultDir, thread.workDir, thread.worktreeBranch);
+    return {
+      ok: true,
+      action,
+      threadId: thread.id,
+      ...info
+    };
+  }
+
+  if (action === "merge") {
+    const res = mergeThreadWorktree(proj.defaultDir, {
+      worktreePath: thread.workDir,
+      branch: thread.worktreeBranch,
+      removeAfter: Boolean(removeAfter)
+    });
+    if (res.removed) {
+      updateThreadRecord(proj.defaultDir, thread.id, {
+        worktreeBranch: "",
+        workDir: proj.defaultDir
+      });
+    }
+    addActivityLog(proj.defaultDir, {
+      eventType: "worktree_merged",
+      threadId: thread.id,
+      conversationId: thread.conversationId,
+      summary: `Merged worktree branch '${res.branch}' into '${res.baseBranch}'${res.removed ? " (cleaned up)" : ""}`
+    });
+    return {
+      ok: true,
+      action: "merge",
+      threadId: thread.id,
+      ...res
+    };
+  }
+
+  if (action === "remove") {
+    const prevBranch = thread.worktreeBranch;
+    const res = removeThreadWorktree(proj.defaultDir, {
+      worktreePath: thread.workDir,
+      branch: thread.worktreeBranch
+    });
+    updateThreadRecord(proj.defaultDir, thread.id, {
+      worktreeBranch: "",
+      workDir: proj.defaultDir
+    });
+    addActivityLog(proj.defaultDir, {
+      eventType: "worktree_removed",
+      threadId: thread.id,
+      conversationId: thread.conversationId,
+      summary: `Removed worktree '${prevBranch || thread.workDir}'`
+    });
+    return {
+      ok: true,
+      action: "remove",
+      threadId: thread.id,
+      ...res
+    };
+  }
+
+  throw new Error(`Unsupported worktree action: ${action}`);
 }
 
 async function sendThreadFollowupCore(
@@ -770,13 +1022,25 @@ async function sendThreadFollowupCore(
   if (hasNewModesOrSkills) {
     const mergedModes = normalizeModesList([...(thread.modes || []), ...resolvedModes.modes]);
     patch.modes = mergedModes;
-    patch.modeMeta = buildInitialModeMeta({
-      modes: mergedModes,
-      skills: resolvedModes.skills,
-      goalMaxRounds: resolvedModes.goalMaxRounds,
-      prevMeta: thread.modeMeta,
-      resetGoal: resolvedModes.modes.includes("goal")
-    });
+    patch.modeMeta = {
+      ...buildInitialModeMeta({
+        modes: mergedModes,
+        skills: resolvedModes.skills,
+        goalMaxRounds: resolvedModes.goalMaxRounds,
+        prevMeta: thread.modeMeta,
+        resetGoal: resolvedModes.modes.includes("goal")
+      }),
+      qualityGateRetries: 0,
+      qualityGatePassed: false,
+      qualityGateCapReached: false
+    };
+  } else if (thread.modeMeta?.qualityGateRetries || thread.modeMeta?.qualityGatePassed || thread.modeMeta?.qualityGateCapReached) {
+    patch.modeMeta = {
+      ...(thread.modeMeta || {}),
+      qualityGateRetries: 0,
+      qualityGatePassed: false,
+      qualityGateCapReached: false
+    };
   }
 
   const updatedThread = updateThreadRecord(proj.defaultDir, thread.id, patch);
@@ -883,10 +1147,12 @@ server.registerTool(
   {
     title: "Project Hub",
     description:
-      "Open the Project Hub interactive multi-tab control center (Threads, Context, Memory & Settings, and Pinned Live Dashboards) in the side panel or full page.",
+      "Open the Project Hub interactive multi-tab control center (Threads, Context, Memory & Settings, and Pinned Live Dashboards) in the side panel or full page. Pass optional threadId or dashboardId to jump the panel directly to a thread or dashboard.",
     inputSchema: {
       projectKey: z.string().optional(),
-      tab: z.string().optional()
+      tab: z.string().optional(),
+      threadId: z.string().optional(),
+      dashboardId: z.string().optional()
     },
     _meta: {
       ui: {
@@ -900,9 +1166,12 @@ server.registerTool(
       }
     }
   },
-  async ({ projectKey, tab } = {}) => {
+  async ({ projectKey, tab, threadId, dashboardId } = {}) => {
     try {
-      const snap = buildAppSnapshot(projectKey || null, tab || null);
+      const snap = buildAppSnapshot(projectKey || null, tab || null, {
+        requestedThreadId: threadId || null,
+        requestedDashboardId: dashboardId || null
+      });
       const summary = snap.activeProject
         ? `Opened Project Hub on '${snap.activeProject.config.name}' (${snap.activeProject.threads.length} threads).`
         : `Opened Project Hub (${snap.projects.length} project(s)).`;
@@ -1668,7 +1937,7 @@ server.registerTool(
         .max(8)
         .optional()
         .describe(
-          "Optional Antigravity execution modes to activate on the worker thread: 'goal' (Stop-hook forced completion audit loop), 'swarm' (ONLY when user explicitly requested Swarm!), 'plan', 'boost', 'grill-me', 'teamwork', 'browser', 'learn', 'schedule'. Leading /goal /swarm /plan tokens in prompt are also auto-extracted."
+          "Optional Antigravity execution modes to activate on the worker thread: 'goal' (Stop-hook forced completion audit loop), 'swarm' (ONLY when user explicitly requested Swarm!), 'workflow' (run_workflow deterministic Python orchestration), 'plan', 'boost', 'grill-me', 'teamwork', 'browser', 'learn', 'schedule'. Leading /goal /swarm /workflow /plan tokens in prompt are also auto-extracted."
         ),
       skills: z
         .array(z.string().min(1).max(80))
@@ -1682,6 +1951,20 @@ server.registerTool(
         .max(20)
         .optional()
         .describe("Max Stop-hook forced audit rounds when 'goal' mode is active (default 6)."),
+      useWorktree: z
+        .boolean()
+        .optional()
+        .describe("If true, create an isolated Git Worktree branch under .project-hub/worktrees/ for this thread."),
+      worktreeBranch: z
+        .string()
+        .max(120)
+        .optional()
+        .describe("Optional custom Git branch name when useWorktree=true (defaults to hub/<slug>)."),
+      environmentId: z
+        .string()
+        .max(120)
+        .optional()
+        .describe("Optional Antigravity native environmentId to pass to CreateConversation."),
       existingConversationId: z.string().optional()
     }
   },
@@ -1689,11 +1972,36 @@ server.registerTool(
     try {
       const res = await dispatchThreadCore(args);
       const modeTag = res.appliedModes?.length ? ` [modes: ${res.appliedModes.join("+")}]` : "";
+      const wtTag = res.thread.worktreeBranch ? ` [worktree: ${res.thread.worktreeBranch}]` : "";
       const warnTag = res.modeWarnings?.length ? ` (note: ${res.modeWarnings.join("; ")})` : "";
       return okJson(
-        `Dispatched thread '${res.thread.title}' (${res.thread.id})${modeTag}${res.link ? ` -> [${res.thread.title}](${res.link})` : " (queued via sidecar)"}${warnTag}.`,
+        `Dispatched thread '${res.thread.title}' (${res.thread.id})${modeTag}${wtTag}${res.link ? ` -> [${res.thread.title}](${res.link})` : " (queued via sidecar)"}${warnTag}. (Stop hook will auto-wake Coordinator on completion/block — do NOT set polling/schedule timers.)`,
         res
       );
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "hub_worktree_action",
+  {
+    title: "Inspect, Merge, or Remove Thread Git Worktree",
+    description:
+      "Check status/diff, merge a thread's isolated Git Worktree branch back into the project's main branch, or remove/cleanup the worktree.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      threadId: z.string().min(1),
+      action: z.enum(["status", "diff", "merge", "remove"]),
+      removeAfter: z.boolean().optional()
+    }
+  },
+  async ({ projectKey, threadId, action, removeAfter = false }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const res = handleWorktreeActionCore(proj, threadId, action, { removeAfter });
+      return okJson(`Worktree ${action} succeeded for thread ${threadId}.`, res);
     } catch (e) {
       return errText(e.message);
     }
@@ -2078,6 +2386,10 @@ server.registerTool(
   },
   async ({ projectKey, ifNoneMatch } = {}) => {
     try {
+      const fastHit = tryFastSnapshotUnchanged(projectKey || null, ifNoneMatch);
+      if (fastHit) {
+        return appOk(fastHit);
+      }
       const snap = buildAppSnapshot(projectKey || null);
       if (ifNoneMatch && ifNoneMatch === snap.snapshotRev) {
         return appOk({ unchanged: true, snapshotRev: snap.snapshotRev });
@@ -2227,7 +2539,10 @@ server.registerTool(
       scopePaths: z.array(z.string().min(1).max(260)).max(12).optional(),
       modes: z.array(z.string().min(1).max(40)).max(8).optional(),
       skills: z.array(z.string().min(1).max(80)).max(6).optional(),
-      goalMaxRounds: z.number().int().min(1).max(20).optional()
+      goalMaxRounds: z.number().int().min(1).max(20).optional(),
+      useWorktree: z.boolean().optional(),
+      worktreeBranch: z.string().max(120).optional(),
+      environmentId: z.string().max(120).optional()
     },
     _meta: APP_ONLY_META
   },
@@ -2235,6 +2550,81 @@ server.registerTool(
     try {
       const res = await dispatchThreadCore(args);
       return appOk({ ok: true, ...res, snapshot: buildAppSnapshot(args.projectKey) });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "app_worktree_action",
+  {
+    title: "App Git Worktree Action",
+    description: "Inspect status/diff, merge, or remove a thread's Git Worktree from the UI.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      threadId: z.string().min(1),
+      action: z.enum(["status", "diff", "merge", "remove"]),
+      removeAfter: z.boolean().optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, threadId, action, removeAfter = false }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const res = handleWorktreeActionCore(proj, threadId, action, { removeAfter });
+      if (action === "merge" || action === "remove") {
+        return appOk({ ...res, snapshot: buildAppSnapshot(projectKey) });
+      }
+      return appOk(res);
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "app_read_customization",
+  {
+    title: "App Read Project Rule or Skill",
+    description: "Read a project-scoped rule (AGENTS.md, GEMINI.md, .agents/rules/*, .gemini/rules/*) or skill (.agents/skills/*/SKILL.md) file.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      filePath: z.string().min(1)
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, filePath }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const item = readProjectCustomization(proj, filePath);
+      return appOk({ ok: true, ...item });
+    } catch (e) {
+      return errText(e.message);
+    }
+  }
+);
+
+server.registerTool(
+  "app_save_customization",
+  {
+    title: "App Save Project Rule or Skill",
+    description: "Create or update a project-scoped rule or skill strictly within AGENTS.md, GEMINI.md, .agents/, or .gemini/.",
+    inputSchema: {
+      projectKey: z.string().min(1),
+      filePath: z.string().optional(),
+      kind: z.enum(["rule", "skill"]).optional(),
+      name: z.string().optional(),
+      content: z.string()
+    },
+    _meta: APP_ONLY_META
+  },
+  async ({ projectKey, filePath, kind, name, content }) => {
+    try {
+      const proj = requireProject(projectKey);
+      const item = saveProjectCustomization(proj, { filePath, kind, name, content });
+      const customizations = listProjectCustomizations(proj);
+      return appOk({ ok: true, item, customizations, snapshot: buildAppSnapshot(projectKey) });
     } catch (e) {
       return errText(e.message);
     }
@@ -2842,6 +3232,27 @@ server.registerTool(
       if (!thread) return errText(`Thread not found: ${threadId}`);
 
       const transcript = readThreadTranscript(thread.conversationId, { limit });
+
+      // Clear unread badge automatically once opened in panel
+      let currentThread = thread;
+      if (thread.unread) {
+        currentThread = updateThreadRecord(proj.defaultDir, thread.id, { unread: false }) || thread;
+      }
+
+      // Fast short-circuit: skip daemon-proxied GetConversation RPC when unchanged and thread is not actively working!
+      if (lastSignature && transcript.signature && lastSignature === transcript.signature && currentThread.status !== "working") {
+        return appOk({
+          unchanged: true,
+          thread: currentThread,
+          liveRunState: null,
+          transcript: {
+            exists: transcript.exists,
+            conversationId: transcript.conversationId,
+            signature: transcript.signature
+          }
+        });
+      }
+
       let liveRunState = null;
       if (thread.conversationId && isConversationApiAvailable(globalDataDir)) {
         try {
@@ -2850,12 +3261,6 @@ server.registerTool(
         } catch {
           // Best-effort only
         }
-      }
-
-      // Clear unread badge automatically once opened in panel
-      let currentThread = thread;
-      if (thread.unread) {
-        currentThread = updateThreadRecord(proj.defaultDir, thread.id, { unread: false }) || thread;
       }
 
       if (lastSignature && transcript.signature && lastSignature === transcript.signature) {
@@ -2942,14 +3347,16 @@ server.registerTool(
     description:
       "Compute project-wide and per-thread token usage (Coordinator + all threads) and optional equivalent cost using usage-monitor pricing if installed.",
     inputSchema: {
-      projectKey: z.string().min(1)
+      projectKey: z.string().min(1),
+      refresh: z.boolean().optional()
     },
     _meta: APP_ONLY_META
   },
-  async ({ projectKey }) => {
+  async ({ projectKey, refresh = false }) => {
     try {
       const proj = requireProject(projectKey);
-      const usage = computeProjectUsageSummary(proj);
+      if (refresh) invalidateProjectUsageCache(projectKey);
+      const usage = computeProjectUsageSummary(proj, { refresh });
       return appOk({ ok: true, usage });
     } catch (e) {
       return errText(e.message);

@@ -111,15 +111,17 @@ function discoverRuleFiles(proj) {
     const prefix = dirObj.isDefault ? "" : `${dirObj.label || path.basename(base)}/`;
     addRule(path.join(base, "AGENTS.md"), `${prefix}AGENTS.md`, "项目 Agent 规则");
     addRule(path.join(base, "GEMINI.md"), `${prefix}GEMINI.md`, "项目 Gemini 规则");
-    const rulesDir = path.join(base, ".gemini", "rules");
-    if (fs.existsSync(rulesDir)) {
-      try {
-        for (const ent of fs.readdirSync(rulesDir, { withFileTypes: true })) {
-          if (ent.isFile() && /\.(md|txt)$/i.test(ent.name)) {
-            addRule(path.join(rulesDir, ent.name), ent.name, `${prefix}.gemini/rules/${ent.name}`);
+    for (const cfgDir of [".agents", ".agent", ".gemini"]) {
+      const rulesDir = path.join(base, cfgDir, "rules");
+      if (fs.existsSync(rulesDir)) {
+        try {
+          for (const ent of fs.readdirSync(rulesDir, { withFileTypes: true })) {
+            if (ent.isFile() && /\.(md|txt)$/i.test(ent.name)) {
+              addRule(path.join(rulesDir, ent.name), ent.name, `${prefix}${cfgDir}/rules/${ent.name}`);
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
     }
   }
 
@@ -208,8 +210,10 @@ function discoverInstalledSkills(projectDefaultDir) {
     } catch {}
   };
 
-  // Workspace skills
+  // Workspace skills (.agents, .agent, .gemini)
   if (projectDefaultDir) {
+    addFromSkillsDir(path.join(projectDefaultDir, ".agents", "skills"), "工作区技能");
+    addFromSkillsDir(path.join(projectDefaultDir, ".agent", "skills"), "工作区技能");
     addFromSkillsDir(path.join(projectDefaultDir, ".gemini", "skills"), "工作区技能");
   }
   // Global user skills
@@ -262,6 +266,14 @@ const BUILTIN_PANEL_COMMANDS = [
     category: "Antigravity 模式",
     description: "授权本讨论串开启原生 Swarm 多代理蜂群协作（配额消耗较高）",
     template: "/swarm"
+  },
+  {
+    cmd: "/workflow",
+    label: "/workflow",
+    kind: "mode",
+    category: "Antigravity 模式",
+    description: "使用原生 run_workflow Python 脚本确定性编排 parallel/pipeline 批量子代理",
+    template: "/workflow"
   },
   {
     cmd: "/plan",
@@ -531,7 +543,7 @@ export function stageThreadAttachment(defaultDir, { filename, base64Data }) {
   const suffix = crypto.randomBytes(4).toString("hex");
   const finalName = `${stamp}-${suffix}-${safeName}`;
   const outPath = path.join(uploadsDir, finalName);
-  const tmpPath = `${outPath}.tmp.${process.pid}`;
+  const tmpPath = `${outPath}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
   try {
     fs.writeFileSync(tmpPath, buf);
     fs.renameSync(tmpPath, outPath);

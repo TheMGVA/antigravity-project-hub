@@ -3,8 +3,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
   applyHostFonts
-} from "@modelcontextprotocol/ext-apps";
-import { z } from "zod";
+} from "./mcp_bridge.js";
 
 const UI_VERSION = "1.5.0";
 const MAX_ATTACHMENTS = 10;
@@ -180,7 +179,8 @@ const UI_ICONS = {
   lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
   book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
-  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  gitBranch: '<line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>'
 };
 
 function ic(name, size = 15, extraClass = "") {
@@ -205,6 +205,7 @@ function renderProjectIconGlyph(icon, size = 15) {
 const UI_THREAD_MODES = [
   { id: "goal", shortLabel: "Goal", tone: "purple", tip: "Goal 闭环：Stop Hook 自动续跑审校，直至验收完全通过" },
   { id: "swarm", shortLabel: "Swarm", tone: "amber", tip: "Swarm 蜂群：授权拉起原生多 Worker 看板协作（配额消耗较高）" },
+  { id: "workflow", shortLabel: "Workflow", tone: "teal", tip: "动态工作流：使用原生 run_workflow Python 脚本确定性编排批量子代理" },
   { id: "plan", shortLabel: "Plan", tone: "blue", tip: "先出方案：先输出分步实施方案待确认，暂不改代码" },
   { id: "boost", shortLabel: "Boost", tone: "blue", tip: "深度思考：多视角方案权衡与严格边界自查" },
   { id: "grill-me", shortLabel: "Grill-me", tone: "gray", tip: "追问对齐：先逐项追问关键设计决策再动手" },
@@ -216,7 +217,45 @@ const UI_MODE_LABEL_MAP = new Map([
   ["learn", { id: "learn", shortLabel: "Learn", tone: "gray", tip: "经验沉淀模式" }],
   ["schedule", { id: "schedule", shortLabel: "Schedule", tone: "gray", tip: "定时巡查设计模式" }]
 ]);
-const UI_FOLLOWUP_QUICK_MODES = ["goal", "swarm", "plan", "boost"];
+const UI_FOLLOWUP_QUICK_MODES = ["goal", "swarm", "workflow", "plan", "boost"];
+
+const GUIDE_PROMPT_EXAMPLES = [
+  {
+    tag: "新手起步",
+    title: "接入新项目并初始化总览看板",
+    prompt: "请用 Project Hub 接入当前项目并绑定为协调者，把讨论串默认模型设为 gemini-pro-orchestrator-neon，创建一个「项目进度总览」看板，然后打开右侧 Project Hub 面板。"
+  },
+  {
+    tag: "旧项目迁移",
+    title: "一键无损升级已有 Antigravity 项目",
+    prompt: "请用 Project Hub 升级当前旧项目，收编已有历史对话并归档超期旧串，只读梳理 README 与 AGENTS.md 提炼初始 MEMORY.md 与总览看板。"
+  },
+  {
+    tag: "多线并行",
+    title: "并行派发多讨论串（带 scopePaths 防冲突锁）",
+    prompt: "请同时派发 2 条讨论串并行推进并配置 scopePaths 隔离修改范围：1) 后端接口重构（仅限 src/api/, test/api/）；2) 前端界面优化（仅限 src/ui/）。派发完先告诉我，完工后自动回调你验收。"
+  },
+  {
+    tag: "强制闭环",
+    title: "开启 Goal 模式自动审校打磨至验收通过",
+    prompt: "请派发一条启用 Goal 闭环模式（modes: [\"goal\"]）的讨论串，彻底排查并修复当前测试失败问题，完整跑通全部回归测试与边界检查后再收尾。"
+  },
+  {
+    tag: "分支隔离",
+    title: "独立 Git Worktree 沙箱分支开发",
+    prompt: "请使用独立 Git Worktree 分支隔离（useWorktree: true）派发一条讨论串实现大改动重构，避免干扰我当前主工作区；完成后我去面板看 Diff 再决定合并或清理。"
+  },
+  {
+    tag: "批量编排",
+    title: "用 Workflow Python 脚本确定性批量审计",
+    prompt: "请派发一条启用 Workflow 模式（modes: [\"workflow\"]）的讨论串，用动态工作流并行扫描所有核心模块的错误处理与性能瓶颈，生成 Markdown 审计报告并登记到项目 Artifacts。"
+  },
+  {
+    tag: "经验沉淀",
+    title: "沉淀记忆、更新看板并深链跳转查看",
+    prompt: "请把刚才敲定的核心架构决策与避坑规范写入 MEMORY.md（长明细拆分到 memory/topics/），同步更新总览看板的里程碑与待办项，然后打开面板直接跳转到该看板。"
+  }
+];
 
 function renderThreadModeBadges(t) {
   const modes = Array.isArray(t?.modes) ? t.modes : [];
@@ -419,9 +458,19 @@ function renderInlineMarkdown(rawLine, proj) {
   return out;
 }
 
+const MD_CACHE = new Map();
+const MD_CACHE_MAX = 400;
+
 function renderSimpleMarkdown(rawText, proj) {
   const src = String(rawText || "").replace(/\r\n/g, "\n");
   if (!src.trim()) return "";
+
+  const threadSig = src.includes("conversation://")
+    ? (proj?.threads || []).map((t) => `${t.id}:${t.conversationId || ""}`).join(",")
+    : "";
+  const cacheKey = `${src.length}:${fnv1a(src)}:${threadSig}`;
+  const cached = MD_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
 
   const segments = [];
   const fenceRe = /```[^\n]*\n([\s\S]*?)(?:```|$)/g;
@@ -475,7 +524,13 @@ function renderSimpleMarkdown(rawText, proj) {
     }
     closeLists();
   }
-  return `<div class="md-body">${out.join("")}</div>`;
+  const html = `<div class="md-body">${out.join("")}</div>`;
+  if (MD_CACHE.size >= MD_CACHE_MAX) {
+    const firstKey = MD_CACHE.keys().next().value;
+    if (firstKey !== undefined) MD_CACHE.delete(firstKey);
+  }
+  MD_CACHE.set(cacheKey, html);
+  return html;
 }
 
 // ============================================================================
@@ -681,12 +736,14 @@ function computeSnapshotSig(snap) {
   if (snap.snapshotRev) {
     const d = snap.daemon || {};
     const u = snap.pluginUpdate || {};
-    return `rev:${snap.snapshotRev}|${snap.activeKey || ""}|${snap.requestedTab || ""}|${d.alive ? 1 : 0}|${d.overlayPrefs?.visible ? 1 : 0}${d.overlayPrefs?.muted ? 1 : 0}|${u.hasUpdate ? 1 : 0}:${u.latestVersion || ""}:${u.updating ? 1 : 0}:${u.autoInstallUpdates ? 1 : 0}:${u.error || ""}`;
+    return `rev:${snap.snapshotRev}|${snap.activeKey || ""}|${snap.requestedTab || ""}|${snap.requestedThreadId || ""}|${snap.requestedDashboardId || ""}|${d.alive ? 1 : 0}|${d.overlayPrefs?.visible ? 1 : 0}${d.overlayPrefs?.muted ? 1 : 0}|${u.hasUpdate ? 1 : 0}:${u.latestVersion || ""}:${u.updating ? 1 : 0}:${u.autoInstallUpdates ? 1 : 0}:${u.error || ""}`;
   }
   const parts = [
     snap.version || "",
     snap.activeKey || "",
     snap.requestedTab || "",
+    snap.requestedThreadId || "",
+    snap.requestedDashboardId || "",
     snap.conversationServiceAvailable ? 1 : 0,
     snap.daemon?.alive ? 1 : 0,
     snap.daemon?.overlayPrefs?.visible ? 1 : 0,
@@ -704,8 +761,9 @@ function computeSnapshotSig(snap) {
   if (ap) {
     const c = ap.config || {};
     parts.push(
-      `cfg:${c.name}:${c.description || ""}:${c.icon}:${c.color}:${c.paused ? 1 : 0}:${c.archiveResolvedThreads !== false ? 1 : 0}:${c.coordinatorConversationId || ""}:${c.models?.coordinator || ""}:${c.models?.threadDefault || ""}:${(c.linkedDirs || []).map((d) => d.path).join(",")}:${(c.crossProjectReadAllowlist || []).join(",")}`
+      `cfg:${c.name}:${c.description || ""}:${c.icon}:${c.color}:${c.paused ? 1 : 0}:${c.archiveResolvedThreads !== false ? 1 : 0}:${c.coordinatorConversationId || ""}:${c.models?.coordinator || ""}:${c.models?.threadDefault || ""}:${(c.linkedDirs || []).map((d) => d.path).join(",")}:${(c.crossProjectReadAllowlist || []).join(",")}:${c.guardrails?.enforceScopeLock !== false ? 1 : 0}:${c.guardrails?.confirmDangerousCommands ? 1 : 0}:${(c.guardrails?.blockedPaths || []).join(",")}:${c.qualityGate?.enabled ? 1 : 0}:${c.qualityGate?.command || ""}:${c.qualityGate?.maxRetries ?? 2}:${ap.isGitRepo ? 1 : 0}`
     );
+    parts.push(`cust:${(ap.customizations?.rules || []).map((r) => `${r.relPath}:${r.updatedAt}:${r.bytes}`).join(",")}|${(ap.customizations?.skills || []).map((s) => `${s.relPath}:${s.updatedAt}:${s.bytes}`).join(",")}`);
     parts.push(`ins:${ap.instructions?.chars || 0}:${fnv1a(ap.instructions?.content || "")}`);
     parts.push(`mem:${ap.memory?.index?.bytes || 0}:${ap.memory?.index?.level || ""}:${(ap.memory?.topics || []).map((t) => `${t.filename}:${t.bytes}:${t.updatedAt}`).join(",")}`);
     parts.push(`pin:${(ap.pinned || []).map((p) => p.path).join(",")}`);
@@ -716,7 +774,7 @@ function computeSnapshotSig(snap) {
     for (const t of ap.threads || []) {
       const gm = t.modeMeta?.goal;
       parts.push(
-        `th:${t.id}:${t.status}:${t.unread ? 1 : 0}:${t.pinned ? 1 : 0}:${t.updatedAt}:${t.title}:${t.statusSummary || ""}:${t.waitingReason || ""}:${t.model || ""}:${t.subagentCount || 0}:${(t.artifacts || []).length}:${(t.scopePaths || []).join(";")}:${(t.modes || []).join(",")}:${gm ? `${gm.active ? 1 : 0}:${gm.count || 0}:${gm.completed ? 1 : 0}:${gm.cancelled ? 1 : 0}` : ""}`
+        `th:${t.id}:${t.status}:${t.unread ? 1 : 0}:${t.pinned ? 1 : 0}:${t.updatedAt}:${t.title}:${t.statusSummary || ""}:${t.waitingReason || ""}:${t.model || ""}:${t.subagentCount || 0}:${(t.artifacts || []).length}:${(t.scopePaths || []).join(";")}:${(t.modes || []).join(",")}:${t.worktreeBranch || ""}:${gm ? `${gm.active ? 1 : 0}:${gm.count || 0}:${gm.completed ? 1 : 0}:${gm.cancelled ? 1 : 0}` : ""}`
       );
     }
   }
@@ -744,18 +802,24 @@ const state = {
   showResolved: false,
   collapsedGroups: new Set(),
 
-  // Drawers & Modals (New Project / Memory Editor / File Preview render in #modal-root!)
+  // Drawers & Modals (New Project / Memory Editor / File Preview / Guide render in #modal-root!)
   showNewThread: false,
   newThreadModes: [],
+  newThreadUseWorktree: false,
   showNewProject: false,
   showNewRoutine: false,
   showNewTopic: false,
+  showNewRule: false,
+  showGuide: false,
+  guideTab: "quickstart", // "quickstart" | "features" | "prompts"
   editingRoutineId: null,
   confirmDeleteKey: null, // "unregister:<key>" | "topic:<name>" | "routine:<id>" | "linked:<path>"
+  worktreeConfirm: null, // { threadId, title, branch, action: "merge" | "remove" }
   detectedNative: null,
   lastAutoNpName: "",
   npFormRev: 0,
-  filePreview: null, // { loading, error, path, name, bytes, binary, truncated, content }
+  guardrailsSyncRev: 0,
+  filePreview: null, // { loading, error, path, name, bytes, kind, mimeType, dataUrl, binary, truncated, content, viewMode, ... }
 
   // Popovers (mutually exclusive)
   showProjSwitcher: false,
@@ -807,6 +871,7 @@ const state = {
     memEditor: null
   },
   editingTopic: null, // null | "MEMORY.md" | "<filename>"
+  editingCustomization: null, // null | { path, relPath, name, kind, scope }
   editingContent: "",
   editingSyncRev: 0,
   instrSyncRev: 0,
@@ -829,6 +894,7 @@ const state = {
   snapshotReqSeq: 0,
   lastSnapSig: "",
   lastSnapshotRev: "",
+  lastDeepLinkSig: "",
   snapshotInFlight: false,
   threadInFlight: false,
   pollTimer: null,
@@ -920,6 +986,7 @@ const READ_ONLY_APP_TOOLS = new Set([
   "app_browse_folder",
   "app_read_file_preview",
   "app_read_memory",
+  "app_read_customization",
   "app_get_thread_transcript",
   "app_get_project_usage",
   "app_get_composer_completions",
@@ -1031,9 +1098,13 @@ async function openFilePreviewModal(filePath) {
     path: filePath,
     name: pathBaseName(filePath) || filePath,
     bytes: 0,
+    kind: "text",
+    mimeType: "",
+    dataUrl: "",
     binary: false,
     truncated: false,
-    content: ""
+    content: "",
+    viewMode: "rendered"
   };
   renderModalOnly();
   try {
@@ -1042,15 +1113,31 @@ async function openFilePreviewModal(filePath) {
       filePath
     });
     if (!state.filePreview || state.filePreview.path !== filePath) return;
+    const fname = data.name || pathBaseName(filePath);
+    const inferredKind =
+      data.kind ||
+      (data.dataUrl
+        ? "image"
+        : data.binary
+          ? "binary"
+          : /\.(md|markdown|mdx)$/i.test(fname)
+            ? "markdown"
+            : /\.(html|htm)$/i.test(fname)
+              ? "html"
+              : "text");
     state.filePreview = {
       loading: false,
       error: "",
       path: data.path || filePath,
-      name: data.name || pathBaseName(filePath),
+      name: fname,
       bytes: data.bytes || 0,
+      kind: inferredKind,
+      mimeType: data.mimeType || "",
+      dataUrl: data.dataUrl || "",
       binary: Boolean(data.binary),
       truncated: Boolean(data.truncated),
-      content: data.content || ""
+      content: data.content || "",
+      viewMode: "rendered"
     };
     renderModalOnly();
   } catch (e) {
@@ -1059,6 +1146,67 @@ async function openFilePreviewModal(filePath) {
       ...state.filePreview,
       loading: false,
       error: e.message || "读取文件预览失败"
+    };
+    renderModalOnly();
+  }
+}
+
+async function openWorktreeDiffModal(threadId) {
+  if (!threadId || !state.activeKey) return;
+  const proj = state.snapshot?.activeProject;
+  const t = (proj?.threads || []).find((x) => x.id === threadId) || (state.threadDetail?.thread?.id === threadId ? state.threadDetail.thread : null);
+  const branch = t?.worktreeBranch || "";
+  const reqPath = `__worktree__:${threadId}`;
+  state.filePreview = {
+    loading: true,
+    error: "",
+    path: reqPath,
+    name: branch ? `Worktree Diff · ${branch}` : "Worktree Diff",
+    bytes: 0,
+    kind: "worktree-diff",
+    threadId,
+    threadTitle: t?.title || threadId,
+    branch,
+    worktreePath: t?.workDir || "",
+    clean: true,
+    dirtyCount: 0,
+    aheadCount: 0,
+    statusLines: [],
+    diffStat: "",
+    truncated: false,
+    content: "",
+    viewMode: "rendered"
+  };
+  renderModalOnly();
+  try {
+    const res = await callTool(
+      "app_worktree_action",
+      { projectKey: state.activeKey, threadId, action: "diff" },
+      { isWrite: false }
+    );
+    if (!state.filePreview || state.filePreview.path !== reqPath) return;
+    state.filePreview = {
+      ...state.filePreview,
+      loading: false,
+      error: res?.exists === false ? "该 Worktree 目录已不存在（可能已被清理）。" : "",
+      branch: res?.branch || branch,
+      name: `Worktree Diff · ${res?.branch || branch || threadId}`,
+      worktreePath: res?.worktreePath || t?.workDir || "",
+      clean: Boolean(res?.clean),
+      dirtyCount: Number(res?.dirtyCount || 0),
+      aheadCount: Number(res?.aheadCount || 0),
+      statusLines: Array.isArray(res?.statusLines) ? res.statusLines : [],
+      diffStat: res?.diffStat || "",
+      truncated: Boolean(res?.truncated),
+      content: res?.diff || ""
+    };
+    renderModalOnly();
+  } catch (e) {
+    if (!state.filePreview || state.filePreview.path !== reqPath) return;
+    state.filePreview = {
+      ...state.filePreview,
+      loading: false,
+      error: e.message || "获取 Worktree Diff 失败"
     };
     renderModalOnly();
   }
@@ -1073,13 +1221,10 @@ async function openLocalFileInSidePane(filePath) {
     return;
   }
   try {
-    const res = await app.request(
-      {
-        method: "com.google.antigravity/toggle-aux-pane",
-        params: { tabType: "fileView", uri: toFileUri(filePath) }
-      },
-      z.object({ isError: z.boolean().optional() }).passthrough()
-    );
+    const res = await app.request({
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: toFileUri(filePath) }
+    });
     if (res?.isError) {
       await openFilePreviewModal(filePath);
     }
@@ -1099,9 +1244,9 @@ async function attachFileToContext(filePath) {
       projectKey: state.activeKey,
       filePath
     });
-    if (data.binary) {
+    if (data.binary || data.kind === "binary" || data.kind === "image") {
       await copyText(data.path || filePath);
-      showToast(`「${data.name}」为二进制文件，已复制路径供模型工具读取`);
+      showToast(`「${data.name}」为${data.kind === "image" ? "图片" : "二进制"}文件，已复制路径供模型工具读取`);
       return;
     }
     await app.updateModelContext({
@@ -1119,7 +1264,7 @@ async function attachFileToContext(filePath) {
 }
 
 async function openExternalUrl(url) {
-  if (!url) return;
+  if (!url || !/^https?:\/\//i.test(String(url))) return;
   if (state.caps?.openLinks) {
     try {
       await app.openLink({ url });
@@ -1163,11 +1308,18 @@ function isPathPinned(proj, filePath) {
   return (proj?.pinned || []).some((p) => normalizeUiPath(p.path) === norm);
 }
 
-function switchProject(nextKey) {
-  if (!nextKey) return Promise.resolve();
-  state.activeView = "project";
-  state.activeKey = nextKey;
-  state.activeTab = "threads";
+function closeAllModals() {
+  state.showNewProject = false;
+  state.detectedNative = null;
+  state.editingTopic = null;
+  state.editingCustomization = null;
+  state.drafts.memEditor = null;
+  state.filePreview = null;
+  state.showGuide = false;
+  state.worktreeConfirm = null;
+}
+
+function resetProjectScopedState() {
   state.browseDir = null;
   state.browseEntries = [];
   state.browseError = "";
@@ -1184,21 +1336,41 @@ function switchProject(nextKey) {
   state.composerCompletions = null;
   state.acMode = null;
   state.editingTopic = null;
+  state.editingCustomization = null;
   state.editingContent = "";
   state.drafts = { instructions: null, instructionsKey: null, memEditor: null };
   state.showNewThread = false;
   state.newThreadModes = [];
+  state.newThreadUseWorktree = false;
   state.showNewRoutine = false;
   state.showNewTopic = false;
+  state.showNewRule = false;
   state.editingRoutineId = null;
   state.confirmDeleteKey = null;
+  state.worktreeConfirm = null;
   state.renamingThreadId = null;
   state.activeDashSection = null;
   state.filePreview = null;
+  state.guardrailsSyncRev++;
   closeAllPopovers({ skipRender: true });
+}
+
+function switchProject(nextKey) {
+  if (!nextKey) return Promise.resolve();
+  state.activeView = "project";
+  state.activeKey = nextKey;
+  state.activeTab = "threads";
+  resetProjectScopedState();
   state.animHint = "tab";
   state.lastSnapshotRev = "";
   return refreshSnapshot(nextKey, { fromPoll: false });
+}
+
+function applySnapshotIfSameProject(reqKey, snap) {
+  if (!snap) return;
+  if (!reqKey || state.activeKey === reqKey) {
+    applySnapshot(snap);
+  }
 }
 
 // ============================================================================
@@ -1231,7 +1403,10 @@ async function refreshSnapshot(selectKey = null, { fromPoll = false } = {}) {
     if (snap?.unchanged) {
       if (snap.snapshotRev) state.lastSnapshotRev = snap.snapshotRev;
       if (state.activeTab.startsWith("dash:") && state.activeKey) {
-        refreshDashboard(state.activeTab.slice(5), true);
+        const did = state.activeTab.slice(5);
+        if (!state.dashboardsById[getDashCacheKey(state.activeKey, did)]) {
+          refreshDashboard(did, true);
+        }
       }
       return;
     }
@@ -1253,13 +1428,21 @@ function applySnapshot(snap, { fromPoll = false } = {}) {
   if (snap.snapshotRev) state.lastSnapshotRev = snap.snapshotRev;
   if (fromPoll && sig === state.lastSnapSig) {
     if (state.activeTab.startsWith("dash:") && state.activeKey) {
-      refreshDashboard(state.activeTab.slice(5), true);
+      const did = state.activeTab.slice(5);
+      if (!state.dashboardsById[getDashCacheKey(state.activeKey, did)]) {
+        refreshDashboard(did, true);
+      }
     }
     return;
   }
+  const prevKey = state.activeKey;
+  const projectChanged = Boolean(prevKey && snap.activeKey && snap.activeKey !== prevKey);
   state.lastSnapSig = sig;
   state.snapshot = snap;
   state.activeKey = snap.activeKey;
+  if (projectChanged) {
+    resetProjectScopedState();
+  }
   if (!state.railPrefsLoaded && snap.uiPrefs && typeof snap.uiPrefs.railCollapsed === "boolean") {
     state.railCollapsed = snap.uiPrefs.railCollapsed;
     state.railPrefsLoaded = true;
@@ -1268,9 +1451,26 @@ function applySnapshot(snap, { fromPoll = false } = {}) {
     state.inspectorCollapsed = snap.uiPrefs.inspectorCollapsed;
     state.inspectorPrefsLoaded = true;
   }
-  if (snap.requestedTab) {
+  const deepLinkSig = snap.requestedThreadId
+    ? `th:${snap.activeKey || ""}:${snap.requestedThreadId}`
+    : snap.requestedDashboardId
+      ? `dash:${snap.activeKey || ""}:${snap.requestedDashboardId}`
+      : "";
+  let jumpThreadId = null;
+  if (snap.requestedDashboardId && (!fromPoll || deepLinkSig !== state.lastDeepLinkSig)) {
+    state.lastDeepLinkSig = deepLinkSig;
+    state.activeView = "project";
+    state.activeThreadId = null;
+    state.activeTab = `dash:${snap.requestedDashboardId}`;
+  } else if (snap.requestedThreadId && (!fromPoll || deepLinkSig !== state.lastDeepLinkSig)) {
+    state.lastDeepLinkSig = deepLinkSig;
+    state.activeView = "project";
+    state.activeTab = "threads";
+    jumpThreadId = snap.requestedThreadId;
+  } else if (snap.requestedTab) {
     state.activeTab = snap.requestedTab;
     state.activeView = "project";
+    if (snap.requestedTab !== "threads") state.activeThreadId = null;
   }
   const proj = snap.activeProject?.config;
   if (proj && state.browseDir && !isBrowseDirInsideProject(state.browseDir, proj)) {
@@ -1282,9 +1482,18 @@ function applySnapshot(snap, { fromPoll = false } = {}) {
     state.drafts.instructions = null;
     state.drafts.instructionsKey = null;
   }
+  if (jumpThreadId && (state.activeThreadId !== jumpThreadId || !state.threadDetail)) {
+    openThreadDetail(jumpThreadId);
+    return;
+  }
   render();
   if (state.activeTab.startsWith("dash:") && state.activeKey) {
-    refreshDashboard(state.activeTab.slice(5), true);
+    const did = state.activeTab.slice(5);
+    const cached = state.dashboardsById[getDashCacheKey(state.activeKey, did)];
+    const meta = (snap.activeProject?.dashboards || []).find((d) => d.id === did);
+    if (!cached || !meta || cached.version !== meta.version || cached.updatedAt !== meta.updatedAt) {
+      refreshDashboard(did, true);
+    }
   }
 }
 
@@ -1504,7 +1713,7 @@ function renderThreadAcMenu() {
               : it.kind === "native_only"
                 ? `<span class="badge soft-amber">原生专属</span>`
                 : it.kind === "mode"
-                  ? `<span class="badge ${it.cmd === "/goal" ? "soft-purple" : it.cmd === "/swarm" ? "soft-amber" : "soft-blue"}">执行模式</span>`
+                  ? `<span class="badge ${it.cmd === "/goal" ? "soft-purple" : it.cmd === "/swarm" ? "soft-amber" : it.cmd === "/workflow" ? "soft-teal" : "soft-blue"}">执行模式</span>`
                   : it.category
                     ? `<span class="badge soft-gray">${esc(it.category)}</span>`
                     : "";
@@ -1677,14 +1886,17 @@ async function stageBrowserFiles(fileList) {
   }
 }
 
-async function refreshProjectUsage() {
+async function refreshProjectUsage({ refresh = false } = {}) {
   const reqKey = state.activeKey;
   if (!reqKey) return;
   state.usageLoading = true;
   if (state.showUsagePopover) renderPopoversAndHeader();
   if (state.activeTab === "memory" && state.settingsSubTab === "usage") renderMain();
   try {
-    const res = await callTool("app_get_project_usage", { projectKey: reqKey });
+    const res = await callTool("app_get_project_usage", {
+      projectKey: reqKey,
+      refresh: refresh || undefined
+    });
     if (state.activeKey !== reqKey) return;
     if (res?.usage) {
       state.usageDetail = res.usage;
@@ -2314,6 +2526,7 @@ function renderBannerInner() {
           ? `<button class="icon-btn ${state.activeTab === "memory" ? "active" : ""}" data-key="banner-settings-btn" data-act="open-settings-gear" title="项目记忆与设置" aria-label="项目记忆与设置">${ic("settings", 15)}</button>`
           : ""
       }
+      <button class="icon-btn ${state.showGuide ? "active" : ""}" data-key="banner-guide-btn" data-act="open-guide" title="快速上手与特色指南" aria-label="快速上手与特色指南">${ic("helpCircle", 15)}</button>
       <button class="icon-btn narrow-only-btn" data-key="banner-new-proj-btn" data-act="toggle-new-proj" title="新建或接入项目" aria-label="新建或接入项目">${ic("plus", 15)}</button>
     </div>
   `;
@@ -2548,9 +2761,12 @@ function renderThreadRow(t) {
                   <button class="xs ghost" data-act="cancel-rename-thread">取消</button>
                 </div>`
               : `<div class="thread-title">
-                  ${t.pinned ? `<span class="thread-pin-ic" title="已置顶">${ic("pin", 11)}</span>` : ""}
-                  <span class="name">${esc(t.title)}</span>
+                  <span class="thread-name-group">
+                    ${t.pinned ? `<span class="thread-pin-ic" title="已置顶">${ic("pin", 11)}</span>` : ""}
+                    <span class="name">${esc(t.title)}</span>
+                  </span>
                   ${renderThreadModeBadges(t)}
+                  ${t.worktreeBranch ? `<span class="badge soft-teal worktree-badge" title="独立 Git Worktree 分支：${esc(t.worktreeBranch)}">🌿 ${esc(t.worktreeBranch)}</span>` : ""}
                   ${t.subagentCount > 0 ? `<span class="badge soft-blue" title="含 ${t.subagentCount} 个关联子代理">+${t.subagentCount}</span>` : ""}
                   ${shortModel ? `<span class="thread-quiet-meta" title="${esc(t.model)}">${esc(shortModel)}</span>` : ""}
                 </div>`
@@ -2583,6 +2799,13 @@ function renderThreadRow(t) {
                     ${
                       t.modeMeta?.goal?.active
                         ? `<button class="menu-item" data-act="cancel-thread-goal" data-tid="${esc(t.id)}" ${isBusy ? "disabled" : ""}><span class="menu-item-left">${ic("x", 13)}<span>停止 Goal 闭环</span></span></button>`
+                        : ""
+                    }
+                    ${
+                      t.worktreeBranch
+                        ? `<button class="menu-item" data-act="worktree-diff" data-tid="${esc(t.id)}"><span class="menu-item-left">${ic("gitBranch", 13)}<span>查看 Worktree Diff</span></span></button>
+                           <button class="menu-item" data-act="worktree-merge" data-tid="${esc(t.id)}"><span class="menu-item-left">${ic("check", 13)}<span>合并 Worktree 分支</span></span></button>
+                           <button class="menu-item danger-item" data-act="worktree-remove" data-tid="${esc(t.id)}"><span class="menu-item-left">${ic("trash", 13)}<span>清理 Worktree</span></span></button>`
                         : ""
                     }
                     ${
@@ -2705,7 +2928,10 @@ function renderThreadsListContent(proj) {
         ? ""
         : idle.length > 0
           ? `<div class="thread-list">${idle.map(renderThreadRow).join("")}</div>`
-          : `<div class="tiny" style="padding:8px 6px;">暂无空闲讨论串。点击上方「派发讨论串」或让协调者自动拆解派发。</div>`
+          : `<div class="tiny" style="padding:8px 6px;display:flex;align-items:center;flex-wrap:wrap;gap:6px;">
+              <span>暂无空闲讨论串。点击上方「派发讨论串」或让协调者自动拆解派发。</span>
+              ${all.length === 0 ? `<button class="xs ghost" data-act="open-guide">${ic("helpCircle", 12)} 查看 30 秒上手指南</button>` : ""}
+            </div>`
     }
 
     ${
@@ -2788,6 +3014,22 @@ function renderThreadsTab(proj) {
                 : ""
             }
             <input type="text" id="nt-scopes" placeholder="可选：负责文件范围（英文逗号分隔，防并行修改冲突，如 src/api/, test/api/）" />
+            ${
+              proj.isGitRepo
+                ? `<div class="worktree-toggle-box">
+                    <label class="worktree-toggle-label">
+                      <input type="checkbox" id="nt-use-worktree" ${state.newThreadUseWorktree ? "checked" : ""} />
+                      ${ic("gitBranch", 13)}
+                      <span>独立 Git Worktree 分支隔离</span>
+                    </label>
+                    ${
+                      state.newThreadUseWorktree
+                        ? `<input type="text" id="nt-worktree-branch" placeholder="可选分支名，如 feat/api-refactor（留空自动生成 hub/...）" />`
+                        : `<div class="tiny">在独立分支与目录中并行开发，互不干扰主工作区，完工后可直接在面板查看 Diff 并合并。</div>`
+                    }
+                  </div>`
+                : ""
+            }
             <div style="display:flex;justify-content:flex-end;gap:6px;">
               <button class="ghost" data-act="toggle-new-thread">取消</button>
               <button class="primary" data-act="submit-new-thread" ${state.busyActions.has("submit-new-thread") ? "disabled" : ""}>${state.busyActions.has("submit-new-thread") ? "派发中…" : "立即派发"}</button>
@@ -2890,6 +3132,14 @@ function renderThreadMetaStripInner(detail, proj) {
     ${
       t.modeMeta?.goal?.active
         ? `<button class="xs ghost" data-act="cancel-thread-goal" data-tid="${esc(t.id)}" title="取消当前 Goal 强制续跑循环，本轮结束后正常汇报">停止 Goal</button>`
+        : ""
+    }
+    ${
+      t.worktreeBranch
+        ? `<span class="badge soft-teal worktree-badge" title="独立 Git Worktree 分支：${esc(t.worktreeBranch)}">🌿 ${esc(t.worktreeBranch)}</span>
+           <button class="xs ghost" data-act="worktree-diff" data-tid="${esc(t.id)}" title="查看 Worktree 变更 Diff">${ic("gitBranch", 11)} Diff</button>
+           <button class="xs ghost" data-act="worktree-merge" data-tid="${esc(t.id)}" title="合并 Worktree 分支到主工作区">合并</button>
+           <button class="xs ghost" data-act="worktree-remove" data-tid="${esc(t.id)}" title="移除此 Worktree">清理</button>`
         : ""
     }
     ${effectiveModel ? `<span title="${esc(effectiveModel)}">${esc(formatModelLabel(effectiveModel, { compact: true }))}</span>` : ""}
@@ -3068,6 +3318,15 @@ function renderThreadDetailHeaderMenuInner(t) {
           ? `<button class="menu-item" data-act="copy-conv" data-cid="${esc(t.conversationId)}" data-title="${esc(t.title)}"><span class="menu-item-left">${ic("link", 13)}<span>复制直达链接</span></span></button>`
           : ""
       }
+      ${
+        t.worktreeBranch
+          ? `<div class="menu-sep"></div>
+             <button class="menu-item" data-act="worktree-diff" data-tid="${esc(t.id)}"><span class="menu-item-left">${ic("gitBranch", 13)}<span>查看 Worktree Diff</span></span></button>
+             <button class="menu-item" data-act="worktree-merge" data-tid="${esc(t.id)}"><span class="menu-item-left">${ic("check", 13)}<span>合并 Worktree 分支</span></span></button>
+             <button class="menu-item danger-item" data-act="worktree-remove" data-tid="${esc(t.id)}"><span class="menu-item-left">${ic("trash", 13)}<span>清理 Worktree</span></span></button>
+             <div class="menu-sep"></div>`
+          : ""
+      }
       <button class="menu-item" data-act="refresh-thread" data-tid="${esc(t.id)}"><span class="menu-item-left">${ic("refresh", 13)}<span>刷新对话记录</span></span></button>
     </div>`;
 }
@@ -3186,7 +3445,7 @@ function renderThreadDetailView(proj) {
               <button class="icon-btn sm" data-act="insert-slash-trigger" title="/ 使用快捷指令或技能" aria-label="/ 指令" ${!t.conversationId ? "disabled" : ""}>${ic("slash", 14)}</button>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
-              <span class="tiny">Ctrl+Enter</span>
+              <span class="tiny">${state.snapshot?.daemon?.platform === "darwin" ? "⌘+Enter" : "Ctrl+Enter"}</span>
               <button
                 class="primary tv-send-btn"
                 data-act="send-thread-followup"
@@ -3615,7 +3874,83 @@ function renderMemoryAndSettingsTab(proj) {
                   .join("")}
               </div>`
         }
+      </div>
+
+      ${(() => {
+        const cust = proj.customizations || { rules: [], skills: [] };
+        const rules = Array.isArray(cust.rules) ? cust.rules : [];
+        const skills = Array.isArray(cust.skills) ? cust.skills : [];
+        const totalCust = rules.length + skills.length;
+        return `
+      <div class="settings-section">
+        <div class="settings-section-title">
+          <span>项目 Rules & Skills · ${totalCust}</span>
+          <button class="xs soft-btn" data-act="toggle-new-rule">${ic("plus", 12)} 新建规则</button>
+        </div>
+        <div class="tiny" style="margin-top:-6px;">统一查看与编辑项目根 <code>AGENTS.md</code> / <code>GEMINI.md</code>、<code>.agents/rules/*.md</code> 与 <code>.agents/skills/*/SKILL.md</code>。</div>
+        ${
+          state.showNewRule
+            ? `
+          <div class="drawer" data-key="drawer-new-rule">
+            <input type="text" id="new-rule-name" placeholder="规则文件名，如：code-style.md（保存到 .agents/rules/）" />
+            <textarea id="new-rule-body" rows="4" placeholder="编写项目规则内容（Markdown）…"></textarea>
+            <div style="display:flex;justify-content:flex-end;gap:6px;">
+              <button class="xs ghost" data-act="toggle-new-rule">取消</button>
+              <button class="xs primary" data-act="submit-new-rule" ${state.busyActions.has("submit-new-rule") ? "disabled" : ""}>${state.busyActions.has("submit-new-rule") ? "保存中…" : "保存规则"}</button>
+            </div>
+          </div>`
+            : ""
+        }
+        ${
+          totalCust === 0
+            ? `<div class="tiny" style="padding:6px 2px;">未发现项目级 Rules 或 Skills。点击右上角「+ 新建规则」即可快速创建。</div>`
+            : `<div>
+                ${rules
+                  .map(
+                    (r) => `
+                  <div class="cust-row" data-key="rule-${esc(r.path)}">
+                    <div class="cust-left">
+                      ${ic("book", 14)}
+                      <div class="cust-info">
+                        <div class="cust-title-row">
+                          <span class="mem-link" data-act="edit-customization" data-path="${esc(r.path)}" data-name="${esc(r.relPath || r.name)}" data-kind="rule">${esc(r.name)}</span>
+                          <span class="badge soft-blue">Rule</span>
+                        </div>
+                        <div class="cust-sub" title="${esc(r.relPath || r.path)}">${esc(r.relPath || r.path)}</div>
+                      </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                      <span class="tiny tabular">${formatBytes(r.bytes)}${r.updatedAt ? ` · ${relTime(r.updatedAt)}` : ""}</span>
+                      <button class="xs ghost" data-act="edit-customization" data-path="${esc(r.path)}" data-name="${esc(r.relPath || r.name)}" data-kind="rule">编辑</button>
+                    </div>
+                  </div>`
+                  )
+                  .join("")}
+                ${skills
+                  .map(
+                    (s) => `
+                  <div class="cust-row" data-key="skill-${esc(s.path)}">
+                    <div class="cust-left">
+                      ${ic("sparkles", 14)}
+                      <div class="cust-info">
+                        <div class="cust-title-row">
+                          <span class="mem-link" data-act="edit-customization" data-path="${esc(s.path)}" data-name="${esc(s.relPath || s.name)}" data-kind="skill">${esc(s.name)}</span>
+                          <span class="badge soft-teal">Skill</span>
+                        </div>
+                        <div class="cust-sub" title="${esc(s.description || s.relPath || s.path)}">${esc(s.description || s.relPath || s.path)}</div>
+                      </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                      <span class="tiny tabular">${formatBytes(s.bytes)}${s.updatedAt ? ` · ${relTime(s.updatedAt)}` : ""}</span>
+                      <button class="xs ghost" data-act="edit-customization" data-path="${esc(s.path)}" data-name="${esc(s.relPath || s.name)}" data-kind="skill">编辑</button>
+                    </div>
+                  </div>`
+                  )
+                  .join("")}
+              </div>`
+        }
       </div>`;
+      })()}`;
   } else if (state.settingsSubTab === "routines") {
     const routines = proj.routines || [];
     const editingR = state.editingRoutineId ? routines.find((r) => r.id === state.editingRoutineId) : null;
@@ -3795,6 +4130,14 @@ function renderMemoryAndSettingsTab(proj) {
     const checkedStr = upd.checkedAtMs > 0 ? `上次检查：${relTime(new Date(upd.checkedAtMs).toISOString())}` : "尚未检查";
     const unregKey = `unregister:${cfg.key}`;
     const confirmingUnreg = state.confirmDeleteKey === unregKey;
+    const gr = cfg.guardrails || {};
+    const enforceScopeLock = gr.enforceScopeLock !== false;
+    const confirmDangerous = Boolean(gr.confirmDangerousCommands);
+    const blockedPathsStr = (gr.blockedPaths || []).join(", ");
+    const qg = cfg.qualityGate || {};
+    const qgEnabled = Boolean(qg.enabled);
+    const qgCommand = qg.command || "";
+    const qgMaxRetries = Math.min(5, Math.max(1, Number(qg.maxRetries ?? 2) || 2));
 
     body = `
       <h2 class="settings-heading">高级与提醒</h2>
@@ -3835,6 +4178,65 @@ function renderMemoryAndSettingsTab(proj) {
             <button class="xs ghost" data-act="tray-cmd" data-cmd="${prefs.muted ? "unmute" : "mute"}">${prefs.muted ? "恢复声音" : "静音"}</button>
             <button class="xs soft-btn" data-act="tray-cmd" data-cmd="test_alert">测试提醒</button>
           </div>
+        </div>
+      </div>
+
+      <div class="card" id="guardrails-gate-card">
+        <div class="card-title">
+          <span style="display:inline-flex;align-items:center;gap:6px;">${ic("shield", 14)} 安全护栏与自动质检门禁</span>
+          <span class="badge ${qgEnabled ? "soft-green" : "soft-gray"}">${qgEnabled ? "门禁已启" : "护栏就绪"}</span>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-row-info">
+            <span class="setting-row-label">并行讨论串 scopePaths 防冲突锁</span>
+            <span class="setting-row-desc">PreToolUse 引擎级硬拦截：阻止讨论串修改负责范围外或其他运行中线程占用的文件</span>
+          </div>
+          <div class="setting-row-ctrl">
+            <button id="toggle-scope-lock-btn" class="toggle-switch ${enforceScopeLock ? "on" : ""}" data-act="toggle-scope-lock" role="switch" aria-checked="${enforceScopeLock ? "true" : "false"}"></button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-row-info">
+            <span class="setting-row-label">高危终端命令强制二次确认</span>
+            <span class="setting-row-desc">执行 rm -rf、git push --force、git reset --hard、DROP TABLE 等命令前强制弹窗确认</span>
+          </div>
+          <div class="setting-row-ctrl">
+            <button id="toggle-confirm-dangerous-btn" class="toggle-switch ${confirmDangerous ? "on" : ""}" data-act="toggle-confirm-dangerous" role="switch" aria-checked="${confirmDangerous ? "true" : "false"}"></button>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:5px;padding:10px 0;border-bottom:1px solid var(--bd);">
+          <label class="setting-row-label" for="set-blocked-paths">禁止改动路径（逗号分隔）</label>
+          <span class="setting-row-desc">所有讨论串均禁止编辑或删除匹配这些路径前缀或文件名的敏感路径</span>
+          <input type="text" id="set-blocked-paths" class="input-soft" data-sync-rev="${state.guardrailsSyncRev}" value="${esc(blockedPathsStr)}" placeholder="例如：.env, secrets/, deploy/prod.yaml" />
+        </div>
+
+        <div class="setting-row" style="border-bottom:none;padding-bottom:6px;">
+          <div class="setting-row-info">
+            <span class="setting-row-label">完工自动质检门禁 (Quality Gate)</span>
+            <span class="setting-row-desc">讨论串修改代码并收尾时自动运行验收命令；失败则携带报错强制续跑修复</span>
+          </div>
+          <div class="setting-row-ctrl">
+            <button id="toggle-quality-gate-btn" class="toggle-switch ${qgEnabled ? "on" : ""}" data-act="toggle-quality-gate" role="switch" aria-checked="${qgEnabled ? "true" : "false"}"></button>
+          </div>
+        </div>
+
+        <div class="qg-fields" style="padding:4px 0 10px;">
+          <div class="qg-field cmd">
+            <label class="tiny" for="set-qg-command">验收命令</label>
+            <input type="text" id="set-qg-command" class="input-soft" data-sync-rev="${state.guardrailsSyncRev}" value="${esc(qgCommand)}" placeholder="例如：npm test 或 npm run build" />
+          </div>
+          <div class="qg-field retries">
+            <label class="tiny" for="set-qg-max-retries">最大修复重试 (1-5)</label>
+            <input type="number" id="set-qg-max-retries" class="input-soft tabular" data-sync-rev="${state.guardrailsSyncRev}" min="1" max="5" value="${qgMaxRetries}" />
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:4px;">
+          <span class="tiny">${qgEnabled && !qgCommand.trim() ? "提示：请填写验收命令并点击保存以激活自动质检。" : "仅在讨论串实际改动文件或运行命令后触发，纯问答零开销。"}</span>
+          <button class="xs primary" data-act="save-guardrails-gate" ${state.busyActions.has("save-guardrails-gate") ? "disabled" : ""}>${state.busyActions.has("save-guardrails-gate") ? "保存中…" : "保存护栏与门禁"}</button>
         </div>
       </div>
 
@@ -4127,7 +4529,14 @@ function renderProjectsDirectoryView() {
                 <div class="empty-state-icon">${ic("folder", 20)}</div>
                 <h3>${q ? "没有匹配的项目" : "欢迎使用 Project Hub"}</h3>
                 <p>${q ? "尝试换一个关键词搜索。" : "将本地文件夹接入为 Claude 风格的协调者工作台：双层记忆热同步、并行讨论串、多目录上下文与实时看板。"}</p>
-                ${!q ? `<button class="primary pill" data-act="toggle-new-proj">${ic("plus", 13)} 初始化第一个项目</button>` : ""}
+                ${
+                  !q
+                    ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;">
+                        <button class="primary pill" data-act="toggle-new-proj">${ic("plus", 13)} 初始化第一个项目</button>
+                        <button class="soft-btn pill" data-act="open-guide">${ic("helpCircle", 13)} 30 秒上手指南</button>
+                      </div>`
+                    : ""
+                }
               </div>`
             : `<div class="dir-grid">
                 ${filtered
@@ -4213,8 +4622,195 @@ function syncNewProjectDirBinding(dirVal, { autoUpdateName = false } = {}) {
   }
 }
 
+function renderWorktreeDiffLines(diffText) {
+  const lines = String(diffText || "").replace(/\r\n/g, "\n").split("\n");
+  return lines
+    .map((line) => {
+      const cls =
+        line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") || line.startsWith("diff --git")
+          ? "hunk"
+          : line.startsWith("+")
+            ? "add"
+            : line.startsWith("-")
+              ? "del"
+              : "";
+      return `<span class="diff-line${cls ? ` ${cls}` : ""}">${esc(line || " ")}</span>`;
+    })
+    .join("");
+}
+
+function renderGuideModal() {
+  const tab = state.guideTab || "quickstart";
+  let content = "";
+
+  if (tab === "quickstart") {
+    content = `
+      <div class="guide-steps">
+        <div class="guide-step-card">
+          <span class="guide-step-num">1</span>
+          <div class="guide-step-title">接入本地目录</div>
+          <div class="guide-step-desc">点击顶部「+」或直接告诉对话接入当前原生项目，写入轻量 <code>.project-hub/</code>（不改原代码）。</div>
+        </div>
+        <div class="guide-step-card">
+          <span class="guide-step-num">2</span>
+          <div class="guide-step-title">协调者总控台</div>
+          <div class="guide-step-desc">置顶的 1 条轻量主对话担任参谋长：对齐需求、拆解并行任务、维护双层记忆与实时看板。</div>
+        </div>
+        <div class="guide-step-card">
+          <span class="guide-step-num">3</span>
+          <div class="guide-step-title">派发并行讨论串</div>
+          <div class="guide-step-desc">重活交给后台独立讨论串执行，可叠加 <code>scopePaths</code> 防冲突锁、Worktree 沙箱与 Goal/Workflow 模式。</div>
+        </div>
+        <div class="guide-step-card">
+          <span class="guide-step-num">4</span>
+          <div class="guide-step-title">自动验收沉淀记忆</div>
+          <div class="guide-step-desc">完工自动触发质检门禁并回调协调者汇报，关键结论经 <code>[HUB_MEMORY]</code> 沉淀并增量热同步。</div>
+        </div>
+      </div>
+
+      <div class="guide-callout">
+        <div class="guide-callout-title">${ic("alertTriangle", 14)} 避坑与高频疑问</div>
+        <ul>
+          <li><strong>为何不要在协调者输入框直接裸敲 <code>/goal</code> 或 <code>/swarm</code>？</strong><br/>Antigravity 原生斜杠命令会作用于协调者自身对话，导致总控台陷入长循环或消耗高额配额。请用自然语言告诉协调者「派发一条启用 Goal / Swarm / Workflow 的讨论串」，或直接在右侧面板的派发/追问栏勾选模式胶囊。</li>
+          <li><strong>为何不会每 15 分钟打扰你？</strong><br/>Project Hub 全程采用事件驱动回调（<code>Stop</code> Hook + <code>hub-daemon</code>），讨论串完工、报错或提问才立即唤醒协调者，<strong>绝不</strong>私设 15 分钟轮询提醒。若需要定时早晚报或巡检，可在「记忆与设置 → 定时巡查」显式配置 5 字段 Cron 例程。</li>
+        </ul>
+      </div>`;
+  } else if (tab === "features") {
+    const feats = [
+      {
+        icon: "sparkles",
+        title: "Goal 强制闭环审校",
+        desc: "开启 Goal 模式后，Stop Hook 自动触发多轮自查续跑直至满足验收标准；运行中可随时在面板一键「停止 Goal」。"
+      },
+      {
+        icon: "cpu",
+        title: "Swarm 蜂群 & Workflow 动态编排",
+        desc: "既可授权拉起多 Worker 共享看板协作（Swarm），也可用 Workflow 模式以 Python 脚本确定性编排批量子代理流水线。"
+      },
+      {
+        icon: "lock",
+        title: "scopePaths 引擎级防冲突锁",
+        desc: "PreToolUse Hook 在工具执行前硬拦截越界文件编辑、跨线程范围碰撞、禁止路径写入，并支持高危终端命令二次确认。"
+      },
+      {
+        icon: "shield",
+        title: "自动质检门禁 (Quality Gate)",
+        desc: "在「高级与提醒」配置验收命令（如 npm test / npm run build），改动代码的讨论串完工前自动验证，失败自动带报错续跑修复。"
+      },
+      {
+        icon: "gitBranch",
+        title: "Git Worktree 分支沙箱隔离",
+        desc: "Git 仓库派发讨论串时一键开启独立 Worktree 分支与目录，互不干扰主工作区，完工在面板直接查看彩色 Diff 并安全合并或清理。"
+      },
+      {
+        icon: "eye",
+        title: "富媒体预览 & Rules/Skills 统一管理",
+        desc: "面板原生预览图片、沙箱 HTML、渲染态 Markdown，支持协调者深链直达指定讨论串/看板，并在记忆页一站式编辑项目 Rules 与 Skills。"
+      }
+    ];
+    content = `
+      <div class="guide-feat-grid">
+        ${feats
+          .map(
+            (f) => `
+          <div class="guide-feat-card">
+            <div class="guide-feat-head">
+              <span class="guide-feat-icon">${ic(f.icon, 13)}</span>
+              <span>${esc(f.title)}</span>
+            </div>
+            <div class="guide-step-desc">${esc(f.desc)}</div>
+          </div>`
+          )
+          .join("")}
+      </div>`;
+  } else {
+    content = `
+      <div class="tiny" style="margin-top:-2px;">点击任意示例右上角「一键复制」，直接粘贴发送给项目协调者对话即可驱动对应能力：</div>
+      <div class="guide-prompt-list">
+        ${GUIDE_PROMPT_EXAMPLES.map(
+          (ex, idx) => `
+          <div class="guide-prompt-card" data-key="gp-${idx}">
+            <div class="guide-prompt-head">
+              <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                <span class="badge soft-blue">${esc(ex.tag)}</span>
+                <span style="font-weight:600;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(ex.title)}</span>
+              </div>
+              <button class="xs soft-btn" data-act="copy-prompt-example" data-idx="${idx}">${ic("copy", 11)} 一键复制</button>
+            </div>
+            <div class="guide-prompt-text">${esc(ex.prompt)}</div>
+          </div>`
+        ).join("")}
+      </div>`;
+  }
+
+  return `
+    <div class="modal-backdrop" data-act="close-modal-backdrop">
+      <div class="modal-dialog wide guide-modal" role="dialog" aria-modal="true" aria-label="Project Hub 快速上手与特色指南" data-stop-backdrop="1">
+        <div class="modal-head">
+          <span class="modal-title">${ic("helpCircle", 15)} Project Hub 快速上手与特色指南</span>
+          <button class="icon-btn sm" data-act="close-guide" aria-label="关闭">${ic("x", 15)}</button>
+        </div>
+        <div class="guide-tabs" role="tablist">
+          <button class="underline-tab ${tab === "quickstart" ? "active" : ""}" data-act="set-guide-tab" data-tab="quickstart" role="tab" aria-selected="${tab === "quickstart"}">30 秒上手</button>
+          <button class="underline-tab ${tab === "features" ? "active" : ""}" data-act="set-guide-tab" data-tab="features" role="tab" aria-selected="${tab === "features"}">6 大特色能力</button>
+          <button class="underline-tab ${tab === "prompts" ? "active" : ""}" data-act="set-guide-tab" data-tab="prompts" role="tab" aria-selected="${tab === "prompts"}">协调者常用口令</button>
+        </div>
+        <div class="modal-body">${content}</div>
+        <div class="modal-foot">
+          <span class="tiny">随时点击顶栏「?」图标重新打开本指南 · Esc 关闭</span>
+          <button class="xs primary" data-act="close-guide">知道了</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 function renderModalContent() {
-  // 1. New Project Modal
+  // 0. Worktree Merge / Remove Safe Confirmation Modal (highest priority)
+  if (state.worktreeConfirm) {
+    const wc = state.worktreeConfirm;
+    const isMerge = wc.action === "merge";
+    const busy = state.busyActions.has("confirm-worktree-action");
+    return `
+      <div class="modal-backdrop" data-act="close-modal-backdrop">
+        <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="${isMerge ? "确认合并 Worktree 分支" : "确认清理 Worktree"}" data-stop-backdrop="1">
+          <div class="modal-head">
+            <span class="modal-title">${ic("gitBranch", 15)} ${isMerge ? "确认合并 Worktree 分支" : "确认清理 Worktree 沙箱"}</span>
+            <button class="icon-btn sm" data-act="cancel-worktree-confirm" aria-label="关闭">${ic("x", 15)}</button>
+          </div>
+          <div class="modal-body">
+            <div style="font-size:13px;line-height:1.6;">
+              ${
+                isMerge
+                  ? `即将把讨论串「<strong>${esc(wc.title)}</strong>」的独立分支 <code>${esc(wc.branch)}</code> 合并到当前主工作区分支。请确认已在 Diff 中核对改动且主工作区干净。`
+                  : `即将移除讨论串「<strong>${esc(wc.title)}</strong>」的隔离 Worktree 目录与分支 <code>${esc(wc.branch)}</code>。未合并的本地改动将会丢失，此操作不可撤销。`
+              }
+            </div>
+            ${
+              isMerge
+                ? `<label class="worktree-toggle-label" style="padding:8px 10px;border-radius:9px;background:var(--bg-2);">
+                    <input type="checkbox" id="wt-merge-remove-after" checked />
+                    <span>合并成功后自动清理该 Worktree 目录与临时分支</span>
+                  </label>`
+                : ""
+            }
+          </div>
+          <div class="modal-foot">
+            <span class="tiny">按 Esc 取消</span>
+            <div style="display:flex;gap:6px;">
+              <button class="ghost" data-act="cancel-worktree-confirm">取消</button>
+              <button class="${isMerge ? "primary" : "danger"}" data-act="confirm-worktree-action" ${busy ? "disabled" : ""}>${busy ? "处理中…" : isMerge ? "确认合并" : "确认清理"}</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  // 1. Built-in Quick-Start Guide & Feature Showcase Modal
+  if (state.showGuide) {
+    return renderGuideModal();
+  }
+
+  // 2. New Project Modal
   if (state.showNewProject) {
     const det = state.detectedNative;
     const canUseDetected = Boolean(det && !det.alreadyRegisteredProject);
@@ -4283,22 +4879,26 @@ function renderModalContent() {
       </div>`;
   }
 
-  // 2. Memory / Topic Editor Modal
-  if (state.editingTopic) {
+  // 3. Memory / Topic / Project Rules & Skills Editor Modal
+  if (state.editingTopic || state.editingCustomization) {
+    const cust = state.editingCustomization;
+    const titleLabel = cust ? cust.relPath || cust.name : state.editingTopic;
     const val = state.drafts.memEditor !== null ? state.drafts.memEditor : state.editingContent;
     const isDirty = state.drafts.memEditor !== null && state.drafts.memEditor !== state.editingContent;
     return `
       <div class="modal-backdrop" data-act="close-modal-backdrop">
-        <div class="modal-dialog wide" role="dialog" aria-modal="true" aria-label="编辑记忆文件" data-stop-backdrop="1">
+        <div class="modal-dialog wide" role="dialog" aria-modal="true" aria-label="编辑文件" data-stop-backdrop="1">
           <div class="modal-head">
             <span class="modal-title">
-              ${ic("fileText", 15)}
-              <span>${esc(state.editingTopic)}</span>
+              ${ic(cust ? (cust.kind === "skill" ? "sparkles" : "book") : "fileText", 15)}
+              <span>${esc(titleLabel)}</span>
+              ${cust ? `<span class="badge ${cust.kind === "skill" ? "soft-teal" : "soft-blue"}">${cust.kind === "skill" ? "Skill" : "Rule"}</span>` : ""}
               ${isDirty ? `<span class="badge soft-amber">未保存</span>` : ""}
             </span>
             <button class="icon-btn sm" data-act="close-mem-editor" aria-label="关闭">${ic("x", 15)}</button>
           </div>
           <div class="modal-body">
+            ${cust?.path ? `<div class="tiny" style="word-break:break-all;">${esc(cust.path)}</div>` : ""}
             <textarea id="ed-mem-content" class="input-soft" data-sync-rev="${state.editingSyncRev}" rows="16" style="font-family:var(--font-mono);font-size:12px;min-height:280px;">${esc(val)}</textarea>
           </div>
           <div class="modal-foot">
@@ -4312,49 +4912,111 @@ function renderModalContent() {
       </div>`;
   }
 
-  // 3. In-App File Preview Modal (seamless Global Full-Page file inspection!)
+  // 4. Rich Artifact Preview & Worktree Diff Modal
   if (state.filePreview) {
     const fp = state.filePreview;
-    const isMd = /\.(md|markdown)$/i.test(fp.name || "");
     const proj = state.snapshot?.activeProject;
+    const isWorktreeDiff = fp.kind === "worktree-diff";
+    const canToggleView = !fp.loading && !fp.error && (fp.kind === "html" || fp.kind === "markdown");
+    const viewMode = fp.viewMode === "source" ? "source" : "rendered";
+
+    let bodyHtml = "";
+    if (fp.loading) {
+      bodyHtml = `
+        <div style="display:flex;flex-direction:column;gap:8px;padding:12px 0;">
+          <div class="skel" style="height:14px;width:75%;"></div>
+          <div class="skel" style="height:14px;width:90%;"></div>
+          <div class="skel" style="height:14px;width:62%;"></div>
+        </div>`;
+    } else if (fp.error) {
+      bodyHtml = `<div class="muted" style="color:var(--red);">${esc(fp.error)}</div>`;
+    } else if (isWorktreeDiff) {
+      bodyHtml = `
+        <div class="worktree-diff-meta">
+          <span class="badge soft-teal">🌿 ${esc(fp.branch || "worktree")}</span>
+          <span class="badge ${fp.clean ? "soft-green" : "soft-amber"}">${fp.clean ? "工作区干净" : `${fp.dirtyCount} 项未提交变更`}</span>
+          ${fp.aheadCount > 0 ? `<span class="badge soft-blue">领先 ${fp.aheadCount} 个提交</span>` : ""}
+          ${fp.diffStat ? `<span class="tiny">${esc(fp.diffStat)}</span>` : ""}
+        </div>
+        ${
+          fp.statusLines?.length > 0
+            ? `<div class="tiny" style="font-family:var(--font-mono);white-space:pre-wrap;padding:6px 9px;border-radius:8px;background:var(--bg-2);border:1px solid var(--bd);">${esc(fp.statusLines.slice(0, 20).join("\n"))}</div>`
+            : ""
+        }
+        ${
+          fp.content && fp.content.trim()
+            ? `<pre class="preview-code diff-code">${renderWorktreeDiffLines(fp.content)}</pre>`
+            : `<div class="card soft tiny" style="text-align:center;padding:18px;">当前分支暂无相对主分支的代码差异。</div>`
+        }`;
+    } else if (fp.kind === "image" && fp.dataUrl) {
+      bodyHtml = `
+        <div class="preview-image-stage">
+          <img class="preview-img" src="${esc(fp.dataUrl)}" alt="${esc(fp.name)}" />
+          <div class="tiny tabular" style="display:flex;gap:10px;align-items:center;">
+            ${fp.mimeType ? `<span>${esc(fp.mimeType)}</span>` : ""}
+            ${fp.bytes ? `<span>${formatBytes(fp.bytes)}</span>` : ""}
+            <span id="preview-img-dims"></span>
+          </div>
+        </div>`;
+    } else if (fp.kind === "html") {
+      bodyHtml =
+        viewMode === "rendered"
+          ? `<iframe class="preview-iframe" data-key="pv-iframe-${esc(fp.path)}" data-static="pv-iframe-${esc(fp.path)}-${fp.bytes}" sandbox="allow-scripts" srcdoc="${esc(fp.content)}" title="${esc(fp.name)}"></iframe>`
+          : `<pre class="preview-code">${esc(fp.content)}</pre>`;
+    } else if (fp.kind === "markdown") {
+      bodyHtml =
+        viewMode === "rendered"
+          ? `<div class="preview-md-stage">${renderSimpleMarkdown(fp.content, proj)}</div>`
+          : `<pre class="preview-code">${esc(fp.content)}</pre>`;
+    } else if (fp.binary || fp.kind === "binary") {
+      bodyHtml = `<div class="card soft muted">${esc(fp.content || "该文件为二进制格式，暂不支持直接文本预览。")}</div>`;
+    } else {
+      bodyHtml = `<pre class="preview-code">${esc(fp.content)}</pre>`;
+    }
+
     return `
       <div class="modal-backdrop" data-act="close-modal-backdrop">
-        <div class="modal-dialog wide" role="dialog" aria-modal="true" aria-label="文件预览" data-stop-backdrop="1">
+        <div class="modal-dialog wide" role="dialog" aria-modal="true" aria-label="${isWorktreeDiff ? "Worktree Diff 预览" : "文件预览"}" data-stop-backdrop="1">
           <div class="modal-head">
-            <span class="modal-title">${ic("fileText", 15)}<span>${esc(fp.name)}</span>${fp.bytes ? `<span class="tiny tabular">${formatBytes(fp.bytes)}</span>` : ""}</span>
-            <div style="display:flex;align-items:center;gap:4px;">
-              <button class="xs ghost" data-act="copy-path" data-path="${esc(fp.path)}">${ic("copy", 12)} 复制路径</button>
+            <span class="modal-title">${ic(isWorktreeDiff ? "gitBranch" : "fileText", 15)}<span>${esc(fp.name)}</span>${fp.bytes ? `<span class="tiny tabular">${formatBytes(fp.bytes)}</span>` : ""}</span>
+            <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+              ${
+                !isWorktreeDiff
+                  ? `<button class="xs ghost" data-act="copy-path" data-path="${esc(fp.path)}" title="复制路径">${ic("copy", 12)}<span class="btn-label-long"> 复制路径</span></button>`
+                  : fp.worktreePath
+                    ? `<button class="xs ghost" data-act="copy-path" data-path="${esc(fp.worktreePath)}" title="复制目录">${ic("copy", 12)}<span class="btn-label-long"> 复制目录</span></button>`
+                    : ""
+              }
               <button class="icon-btn sm" data-act="close-file-preview" aria-label="关闭">${ic("x", 15)}</button>
             </div>
           </div>
           <div class="modal-body">
-            <div class="tiny" style="word-break:break-all;">${esc(fp.path)}</div>
-            ${
-              fp.loading
-                ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px 0;">
-                    <div class="skel" style="height:14px;width:75%;"></div>
-                    <div class="skel" style="height:14px;width:90%;"></div>
-                    <div class="skel" style="height:14px;width:62%;"></div>
-                  </div>`
-                : fp.error
-                  ? `<div class="muted" style="color:var(--red);">${esc(fp.error)}</div>`
-                  : fp.binary
-                    ? `<div class="card soft muted">${esc(fp.content)}</div>`
-                    : isMd
-                      ? `<div style="font-size:13.2px;line-height:1.65;">${renderSimpleMarkdown(fp.content, proj)}</div>`
-                      : `<pre class="preview-code">${esc(fp.content)}</pre>`
-            }
-            ${fp.truncated ? `<div class="tiny" style="color:var(--amber);">文件较大，仅展示前 48 KB 预览。</div>` : ""}
+            <div class="preview-toolbar">
+              <div class="tiny" style="word-break:break-all;flex:1;min-width:140px;">${esc(isWorktreeDiff ? fp.worktreePath : fp.path)}</div>
+              ${
+                canToggleView
+                  ? `<div class="preview-seg-tabs" role="tablist">
+                      <button class="preview-seg-btn ${viewMode === "rendered" ? "active" : ""}" data-act="set-preview-mode" data-mode="rendered" role="tab" aria-selected="${viewMode === "rendered"}">渲染预览</button>
+                      <button class="preview-seg-btn ${viewMode === "source" ? "active" : ""}" data-act="set-preview-mode" data-mode="source" role="tab" aria-selected="${viewMode === "source"}">源码</button>
+                    </div>`
+                  : ""
+              }
+            </div>
+            ${bodyHtml}
+            ${fp.truncated ? `<div class="tiny" style="color:var(--amber);">内容较大，仅展示前段预览。</div>` : ""}
           </div>
           <div class="modal-foot">
             <span class="tiny">按 Esc 关闭</span>
-            <div style="display:flex;gap:6px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${
-                state.caps?.updateModelContext && !fp.binary && !fp.loading && !fp.error
-                  ? `<button class="xs soft-btn" data-act="attach-file" data-path="${esc(fp.path)}">挂载到上下文</button>`
-                  : ""
+                isWorktreeDiff && !fp.loading && !fp.error
+                  ? `<button class="xs danger" data-act="worktree-remove" data-tid="${esc(fp.threadId)}">清理 Worktree</button>
+                     <button class="xs primary" data-act="worktree-merge" data-tid="${esc(fp.threadId)}">合并到主分支</button>`
+                  : state.caps?.updateModelContext && !fp.binary && fp.kind !== "image" && !fp.loading && !fp.error
+                    ? `<button class="xs soft-btn" data-act="attach-file" data-path="${esc(fp.path)}">挂载到上下文</button>`
+                    : ""
               }
-              <button class="xs primary" data-act="close-file-preview">关闭</button>
+              <button class="xs ${isWorktreeDiff ? "ghost" : "primary"}" data-act="close-file-preview">关闭</button>
             </div>
           </div>
         </div>
@@ -4498,6 +5160,23 @@ function render() {
 // ============================================================================
 
 let searchDebounceTimer = null;
+let contextFilterDebounceTimer = null;
+let dirSearchDebounceTimer = null;
+
+// Capture natural dimensions for Rich Image Preview (CSP-safe, zero inline handlers)
+document.addEventListener(
+  "load",
+  (e) => {
+    const img = e.target;
+    if (img?.tagName === "IMG" && img.classList?.contains("preview-img")) {
+      const dimEl = document.getElementById("preview-img-dims");
+      if (dimEl && img.naturalWidth && img.naturalHeight) {
+        dimEl.textContent = `${img.naturalWidth} × ${img.naturalHeight} px`;
+      }
+    }
+  },
+  true
+);
 
 document.addEventListener("compositionstart", () => {
   state.isComposing = true;
@@ -4544,10 +5223,14 @@ document.addEventListener("input", (e) => {
     }, 80);
   } else if (t.id === "context-filter-input") {
     state.contextFilter = t.value;
-    if (!state.isComposing && !e.isComposing) renderMain();
+    if (state.isComposing || e.isComposing) return;
+    clearTimeout(contextFilterDebounceTimer);
+    contextFilterDebounceTimer = setTimeout(() => renderMain(), 80);
   } else if (t.id === "search-directory") {
     state.searchDirectory = t.value;
-    if (!state.isComposing && !e.isComposing) renderMain();
+    if (state.isComposing || e.isComposing) return;
+    clearTimeout(dirSearchDebounceTimer);
+    dirSearchDebounceTimer = setTimeout(() => renderMain(), 80);
   } else if (t.id === "thread-followup-input") {
     const draft = getThreadDraft(state.activeThreadId);
     draft.text = t.value;
@@ -4587,7 +5270,18 @@ document.addEventListener("change", async (e) => {
   }
   if (target.id === "rt-cron-preset" && target.value) {
     const cronInput = document.getElementById("rt-cron");
-    if (cronInput) cronInput.value = target.value;
+    if (cronInput) {
+      cronInput.value = target.value;
+      cronInput.dataset.dirty = "1";
+    }
+    return;
+  }
+  if (target.id === "nt-use-worktree") {
+    state.newThreadUseWorktree = Boolean(target.checked);
+    renderMain();
+    if (state.newThreadUseWorktree) {
+      requestAnimationFrame(() => document.getElementById("nt-worktree-branch")?.focus());
+    }
     return;
   }
   if (target.id === "tv-file-input" && target.files?.length) {
@@ -4696,10 +5390,9 @@ document.addEventListener("click", async (e) => {
   // Guard modal backdrop click from firing when clicking inside modal dialog
   if (act === "close-modal-backdrop") {
     if (e.target.closest("[data-stop-backdrop]")) return;
-    state.showNewProject = false;
-    state.editingTopic = null;
-    state.filePreview = null;
+    closeAllModals();
     renderModalOnly();
+    renderPopoversAndHeader();
     return;
   }
 
@@ -4902,40 +5595,43 @@ document.addEventListener("click", async (e) => {
       state.showIconPicker = !state.showIconPicker;
       renderPopoversAndHeader();
     } else if (act === "pick-proj-icon") {
+      const reqKey = state.activeKey;
       const nextIcon = el.dataset.icon;
       const res = await callTool("app_update_project", {
-        projectKey: state.activeKey,
+        projectKey: reqKey,
         patch: { icon: nextIcon }
       });
       state.showIconPicker = false;
-      applySnapshot(res.snapshot);
+      applySnapshotIfSameProject(reqKey, res.snapshot);
       showToast("已更新项目图标");
     } else if (act === "pick-proj-color") {
+      const reqKey = state.activeKey;
       const nextColor = el.dataset.color;
       const res = await callTool("app_update_project", {
-        projectKey: state.activeKey,
+        projectKey: reqKey,
         patch: { color: nextColor }
       });
-      applySnapshot(res.snapshot);
+      applySnapshotIfSameProject(reqKey, res.snapshot);
     } else if (act === "apply-custom-emoji") {
+      const reqKey = state.activeKey;
       const val = document.getElementById("custom-emoji-input")?.value.trim();
       if (!val) {
         showToast("请输入 Emoji 或符号");
         return;
       }
       const res = await callTool("app_update_project", {
-        projectKey: state.activeKey,
+        projectKey: reqKey,
         patch: { icon: val }
       });
       state.showIconPicker = false;
-      applySnapshot(res.snapshot);
+      applySnapshotIfSameProject(reqKey, res.snapshot);
       showToast(`已设置项目图标 ${val}`);
     } else if (act === "toggle-usage-popover") {
       state.showUsagePopover = !state.showUsagePopover;
       renderPopoversAndHeader();
       if (state.showUsagePopover) await refreshProjectUsage();
     } else if (act === "refresh-usage") {
-      await refreshProjectUsage();
+      await refreshProjectUsage({ refresh: true });
       showToast("已刷新项目用量统计");
     } else if (act === "pick-thread-file") {
       document.getElementById("tv-file-input")?.click();
@@ -5047,22 +5743,26 @@ document.addEventListener("click", async (e) => {
       if (inp) { inp.value = ""; autoGrowTextarea(inp); }
       renderMain();
       scrollThreadChatToBottom();
+      const reqKey = state.activeKey;
       try {
         const res = await callTool("app_send_thread_message", {
-          projectKey: state.activeKey,
+          projectKey: reqKey,
           threadId: tid,
           message: finalMsg,
           attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
           modes: modesToSend.length > 0 ? modesToSend : undefined
         });
-        if (res?.thread && state.threadDetail?.thread?.id === tid) {
-          state.threadDetail.thread = res.thread;
+        if (state.activeKey === reqKey) {
+          if (res?.thread && state.threadDetail?.thread?.id === tid) {
+            state.threadDetail.thread = res.thread;
+          }
+          if (res?.snapshot) {
+            state.snapshot = res.snapshot;
+            state.lastSnapSig = computeSnapshotSig(res.snapshot);
+            if (res.snapshot.snapshotRev) state.lastSnapshotRev = res.snapshot.snapshotRev;
+          }
         }
-        if (res?.snapshot) {
-          state.snapshot = res.snapshot;
-          state.lastSnapSig = computeSnapshotSig(res.snapshot);
-          if (res.snapshot.snapshotRev) state.lastSnapshotRev = res.snapshot.snapshotRev;
-        }
+        scheduleNextPoll(2000);
         const warnNote = res?.modeWarnings?.length ? `（${res.modeWarnings[0]}）` : "";
         const modeNote = res?.appliedModes?.length ? ` [${res.appliedModes.map((m) => `/${m}`).join("+")}]` : "";
         showToast(`已投递追问${modeNote}，讨论串正在处理…${warnNote}`);
@@ -5208,11 +5908,14 @@ document.addEventListener("click", async (e) => {
       }
     } else if (act === "submit-new-thread") {
       if (state.busyActions.has("submit-new-thread")) return;
+      const reqKey = state.activeKey;
       const title = document.getElementById("nt-title")?.value.trim();
       const prompt = document.getElementById("nt-prompt")?.value.trim();
       const chosenModel = readModelPickerValue("nt-model", "nt-model-custom", "");
       const scopesRaw = document.getElementById("nt-scopes")?.value.trim() || "";
       const scopePaths = scopesRaw ? scopesRaw.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 12) : [];
+      const useWorktree = Boolean(document.getElementById("nt-use-worktree")?.checked);
+      const worktreeBranch = useWorktree ? (document.getElementById("nt-worktree-branch")?.value.trim() || "") : "";
       if (!title || !prompt) {
         showToast("⚠️ 请填写讨论串标题和任务内容");
         return;
@@ -5224,29 +5927,109 @@ document.addEventListener("click", async (e) => {
           const prevPresets = state.snapshot?.activeProject?.config?.models?.customPresets || [];
           if (!prevPresets.includes(chosenModel)) {
             await callTool("app_update_project", {
-              projectKey: state.activeKey,
+              projectKey: reqKey,
               patch: { models: { customPresets: [...prevPresets, chosenModel] } }
             });
           }
         }
         const dispatchArgs = {
-          projectKey: state.activeKey,
+          projectKey: reqKey,
           title,
           prompt,
           model: chosenModel || undefined
         };
         if (scopePaths.length > 0) dispatchArgs.scopePaths = scopePaths;
         if (state.newThreadModes.length > 0) dispatchArgs.modes = [...state.newThreadModes];
+        if (useWorktree) {
+          dispatchArgs.useWorktree = true;
+          if (worktreeBranch) dispatchArgs.worktreeBranch = worktreeBranch;
+        }
         const res = await callTool("app_dispatch_thread", dispatchArgs);
-        state.showNewThread = false;
-        state.newThreadModes = [];
-        applySnapshot(res.snapshot);
+        if (state.activeKey === reqKey) {
+          state.showNewThread = false;
+          state.newThreadModes = [];
+          state.newThreadUseWorktree = false;
+          applySnapshot(res.snapshot);
+        }
+        scheduleNextPoll(2000);
         const modeTag = res?.appliedModes?.length ? `（${res.appliedModes.map((m) => `/${m}`).join("+")}）` : "";
+        const wtTag = res?.thread?.worktreeBranch ? ` · 🌿 ${res.thread.worktreeBranch}` : "";
         const warnNote = res?.modeWarnings?.length ? ` · ${res.modeWarnings[0]}` : "";
-        showToast(`已派发讨论串「${title}」${modeTag}${warnNote}`);
+        showToast(`已派发讨论串「${title}」${modeTag}${wtTag}${warnNote}`);
       } finally {
         state.busyActions.delete("submit-new-thread");
         renderMain();
+      }
+    } else if (act === "open-guide") {
+      state.showGuide = true;
+      renderModalOnly();
+      renderPopoversAndHeader();
+    } else if (act === "close-guide") {
+      state.showGuide = false;
+      renderModalOnly();
+      renderPopoversAndHeader();
+    } else if (act === "set-guide-tab") {
+      const nextGuideTab = el.dataset.tab;
+      if (nextGuideTab) {
+        state.guideTab = nextGuideTab;
+        renderModalOnly();
+      }
+    } else if (act === "copy-prompt-example") {
+      const ex = GUIDE_PROMPT_EXAMPLES[Number(el.dataset.idx)];
+      if (ex?.prompt) {
+        const ok = await copyText(ex.prompt);
+        showToast(ok ? "已复制口令，直接粘贴发送给协调者即可" : ex.prompt);
+      }
+    } else if (act === "set-preview-mode") {
+      if (state.filePreview && (el.dataset.mode === "rendered" || el.dataset.mode === "source")) {
+        state.filePreview.viewMode = el.dataset.mode;
+        renderModalOnly();
+      }
+    } else if (act === "worktree-diff") {
+      const tid = el.dataset.tid || state.activeThreadId;
+      if (tid) await openWorktreeDiffModal(tid);
+    } else if (act === "worktree-merge" || act === "worktree-remove") {
+      const tid = el.dataset.tid || state.activeThreadId;
+      const proj = state.snapshot?.activeProject;
+      const t = (proj?.threads || []).find((x) => x.id === tid) || (state.threadDetail?.thread?.id === tid ? state.threadDetail.thread : null);
+      if (tid && t?.worktreeBranch) {
+        state.worktreeConfirm = {
+          threadId: tid,
+          title: t.title || tid,
+          branch: t.worktreeBranch,
+          action: act === "worktree-merge" ? "merge" : "remove"
+        };
+        renderModalOnly();
+      }
+    } else if (act === "cancel-worktree-confirm") {
+      state.worktreeConfirm = null;
+      renderModalOnly();
+    } else if (act === "confirm-worktree-action") {
+      const wc = state.worktreeConfirm;
+      if (!wc || state.busyActions.has("confirm-worktree-action")) return;
+      const reqKey = state.activeKey;
+      const removeAfter = wc.action === "merge" ? Boolean(document.getElementById("wt-merge-remove-after")?.checked) : undefined;
+      state.busyActions.add("confirm-worktree-action");
+      renderModalOnly();
+      try {
+        const args = { projectKey: reqKey, threadId: wc.threadId, action: wc.action };
+        if (removeAfter !== undefined) args.removeAfter = removeAfter;
+        const res = await callTool("app_worktree_action", args);
+        state.worktreeConfirm = null;
+        if (state.filePreview?.kind === "worktree-diff" && state.filePreview?.threadId === wc.threadId) {
+          state.filePreview = null;
+        }
+        applySnapshotIfSameProject(reqKey, res.snapshot);
+        if (wc.action === "merge") {
+          showToast(
+            `已将分支 ${res?.branch || wc.branch} 合并到 ${res?.baseBranch || "主分支"}${res?.removed ? "并清理 Worktree" : ""}`
+          );
+        } else {
+          showToast(`已清理 Worktree 沙箱（${res?.branch || wc.branch}）`);
+        }
+      } finally {
+        state.busyActions.delete("confirm-worktree-action");
+        renderModalOnly();
       }
     } else if (act === "toggle-resolved") {
       state.showResolved = !state.showResolved;
@@ -5431,7 +6214,10 @@ document.addEventListener("click", async (e) => {
         renderMain();
       }
     } else if (act === "edit-memory-index") {
-      const res = await callTool("app_read_memory", { projectKey: state.activeKey });
+      const reqKey = state.activeKey;
+      const res = await callTool("app_read_memory", { projectKey: reqKey });
+      if (state.activeKey !== reqKey) return;
+      state.editingCustomization = null;
       state.editingTopic = "MEMORY.md";
       state.editingContent = res.content || "";
       state.drafts.memEditor = null;
@@ -5439,11 +6225,36 @@ document.addEventListener("click", async (e) => {
       renderModalOnly();
       requestAnimationFrame(() => document.getElementById("ed-mem-content")?.focus());
     } else if (act === "edit-topic") {
+      const reqKey = state.activeKey;
       const res = await callTool("app_read_memory", {
-        projectKey: state.activeKey,
+        projectKey: reqKey,
         topicName: el.dataset.name
       });
+      if (state.activeKey !== reqKey) return;
+      state.editingCustomization = null;
       state.editingTopic = res.filename;
+      state.editingContent = res.content || "";
+      state.drafts.memEditor = null;
+      state.editingSyncRev++;
+      renderModalOnly();
+      requestAnimationFrame(() => document.getElementById("ed-mem-content")?.focus());
+    } else if (act === "edit-customization") {
+      const reqKey = state.activeKey;
+      const filePath = el.dataset.path;
+      if (!filePath || !reqKey) return;
+      const res = await callTool("app_read_customization", {
+        projectKey: reqKey,
+        filePath
+      });
+      if (state.activeKey !== reqKey) return;
+      state.editingTopic = null;
+      state.editingCustomization = {
+        path: res.path || filePath,
+        relPath: res.relPath || el.dataset.name || pathBaseName(filePath),
+        name: res.name || el.dataset.name || pathBaseName(filePath),
+        kind: res.kind || el.dataset.kind || "rule",
+        scope: res.scope || "project"
+      };
       state.editingContent = res.content || "";
       state.drafts.memEditor = null;
       state.editingSyncRev++;
@@ -5451,28 +6262,80 @@ document.addEventListener("click", async (e) => {
       requestAnimationFrame(() => document.getElementById("ed-mem-content")?.focus());
     } else if (act === "close-mem-editor") {
       state.editingTopic = null;
+      state.editingCustomization = null;
       state.drafts.memEditor = null;
       renderModalOnly();
     } else if (act === "save-mem-editor") {
       if (state.busyActions.has("save-mem-editor")) return;
+      const reqKey = state.activeKey;
       const content = document.getElementById("ed-mem-content")?.value ?? state.drafts.memEditor ?? "";
-      const isIdx = state.editingTopic === "MEMORY.md";
+      const cust = state.editingCustomization;
       state.busyActions.add("save-mem-editor");
       renderModalOnly();
       try {
-        await callTool("app_save_memory", {
-          projectKey: state.activeKey,
-          target: isIdx ? "index" : "topic",
-          topicName: isIdx ? undefined : state.editingTopic,
-          content
-        });
-        state.editingTopic = null;
-        state.drafts.memEditor = null;
-        await refreshSnapshot();
-        showToast("记忆已保存");
+        if (cust) {
+          const res = await callTool("app_save_customization", {
+            projectKey: reqKey,
+            filePath: cust.path,
+            kind: cust.kind,
+            name: cust.name,
+            content
+          });
+          state.editingCustomization = null;
+          state.drafts.memEditor = null;
+          if (res?.snapshot) applySnapshotIfSameProject(reqKey, res.snapshot);
+          else if (state.activeKey === reqKey) await refreshSnapshot();
+          showToast(`已保存 ${cust.relPath || cust.name}`);
+        } else {
+          const isIdx = state.editingTopic === "MEMORY.md";
+          await callTool("app_save_memory", {
+            projectKey: reqKey,
+            target: isIdx ? "index" : "topic",
+            topicName: isIdx ? undefined : state.editingTopic,
+            content
+          });
+          state.editingTopic = null;
+          state.drafts.memEditor = null;
+          if (state.activeKey === reqKey) await refreshSnapshot();
+          showToast("记忆已保存");
+        }
       } finally {
         state.busyActions.delete("save-mem-editor");
         renderModalOnly();
+      }
+    } else if (act === "toggle-new-rule") {
+      state.showNewRule = !state.showNewRule;
+      renderMain();
+      if (state.showNewRule) {
+        requestAnimationFrame(() => document.getElementById("new-rule-name")?.focus());
+      }
+    } else if (act === "submit-new-rule") {
+      if (state.busyActions.has("submit-new-rule")) return;
+      const reqKey = state.activeKey;
+      const ruleName = document.getElementById("new-rule-name")?.value.trim();
+      const content = document.getElementById("new-rule-body")?.value ?? "";
+      if (!ruleName) {
+        showToast("⚠️ 请输入规则文件名");
+        return;
+      }
+      state.busyActions.add("submit-new-rule");
+      renderMain();
+      try {
+        const res = await callTool("app_save_customization", {
+          projectKey: reqKey,
+          kind: "rule",
+          name: ruleName,
+          content
+        });
+        if (state.activeKey === reqKey) {
+          state.showNewRule = false;
+          if (res?.snapshot) applySnapshot(res.snapshot);
+          else await refreshSnapshot();
+        }
+        showToast(`已创建项目规则 ${res?.item?.relPath || ruleName}`);
+      } finally {
+        state.busyActions.delete("submit-new-rule");
+        renderMain();
       }
     } else if (act === "toggle-new-topic") {
       state.showNewTopic = !state.showNewTopic;
@@ -5623,6 +6486,7 @@ document.addEventListener("click", async (e) => {
       }
     } else if (act === "save-general") {
       if (state.busyActions.has("save-general")) return;
+      const reqKey = state.activeKey;
       const name = document.getElementById("set-name")?.value.trim();
       if (!name) {
         showToast("⚠️ 项目名称不能为空");
@@ -5642,16 +6506,17 @@ document.addEventListener("click", async (e) => {
       renderMain();
       try {
         const res = await callTool("app_update_project", {
-          projectKey: state.activeKey,
+          projectKey: reqKey,
           patch: { name, description, models: { coordinator, threadDefault, customPresets: nextPresets } }
         });
-        applySnapshot(res.snapshot);
+        applySnapshotIfSameProject(reqKey, res.snapshot);
         showToast("通用与模型设置已保存");
       } finally {
         state.busyActions.delete("save-general");
         renderMain();
       }
     } else if (act === "add-linked-dir") {
+      const reqKey = state.activeKey;
       const inp = document.getElementById("add-linked-path");
       const p = inp?.value.trim();
       if (!p) return;
@@ -5663,40 +6528,100 @@ document.addEventListener("click", async (e) => {
       }
       const label = pathBaseName(p) || p;
       const res = await callTool("app_update_project", {
-        projectKey: state.activeKey,
+        projectKey: reqKey,
         patch: { linkedDirs: [...cur, { path: p, label, isDefault: false }] }
       });
       if (inp) inp.value = "";
-      applySnapshot(res.snapshot);
+      applySnapshotIfSameProject(reqKey, res.snapshot);
       showToast("已添加关联文件夹");
     } else if (act === "remove-linked-dir") {
+      const reqKey = state.activeKey;
       const targetNorm = normalizeUiPath(el.dataset.path);
       state.confirmDeleteKey = null;
       const cur = (state.snapshot?.activeProject?.config?.linkedDirs || []).filter(
         (d) => d.isDefault || normalizeUiPath(d.path) !== targetNorm
       );
       const res = await callTool("app_update_project", {
-        projectKey: state.activeKey,
+        projectKey: reqKey,
         patch: { linkedDirs: cur }
       });
-      applySnapshot(res.snapshot);
+      applySnapshotIfSameProject(reqKey, res.snapshot);
       showToast("已移除关联文件夹");
     } else if (act === "toggle-pause") {
+      const reqKey = state.activeKey;
       const curPaused = Boolean(state.snapshot?.activeProject?.config?.paused);
       const res = await callTool("app_update_project", {
-        projectKey: state.activeKey,
+        projectKey: reqKey,
         patch: { paused: !curPaused }
       });
-      applySnapshot(res.snapshot);
+      applySnapshotIfSameProject(reqKey, res.snapshot);
       showToast(!curPaused ? "项目已暂停" : "项目已恢复");
     } else if (act === "toggle-archive-resolved") {
+      const reqKey = state.activeKey;
       const curVal = state.snapshot?.activeProject?.config?.archiveResolvedThreads !== false;
       const res = await callTool("app_update_project", {
-        projectKey: state.activeKey,
+        projectKey: reqKey,
         patch: { archiveResolvedThreads: !curVal }
       });
-      applySnapshot(res.snapshot);
+      applySnapshotIfSameProject(reqKey, res.snapshot);
       showToast(!curVal ? "已开启：已解决讨论串自动归档" : "已关闭：已解决讨论串保留在左侧");
+    } else if (
+      act === "toggle-scope-lock" ||
+      act === "toggle-confirm-dangerous" ||
+      act === "toggle-quality-gate" ||
+      act === "save-guardrails-gate"
+    ) {
+      if (state.busyActions.has("save-guardrails-gate")) return;
+      const reqKey = state.activeKey;
+      const cfg = state.snapshot?.activeProject?.config || {};
+      const prevGr = cfg.guardrails || {};
+      const prevQg = cfg.qualityGate || {};
+      const blockedEl = document.getElementById("set-blocked-paths");
+      const blockedRaw = blockedEl ? blockedEl.value : (prevGr.blockedPaths || []).join(", ");
+      const blockedPaths = blockedRaw.split(",").map((s) => s.trim()).filter(Boolean);
+      const cmdEl = document.getElementById("set-qg-command");
+      const retriesEl = document.getElementById("set-qg-max-retries");
+      const parsedRetries = retriesEl ? parseInt(retriesEl.value, 10) : Number(prevQg.maxRetries ?? 2);
+      const maxRetries = Number.isFinite(parsedRetries) ? Math.min(5, Math.max(1, parsedRetries)) : 2;
+      const nextEnforce = act === "toggle-scope-lock" ? !(prevGr.enforceScopeLock !== false) : prevGr.enforceScopeLock !== false;
+      const nextConfirm = act === "toggle-confirm-dangerous" ? !Boolean(prevGr.confirmDangerousCommands) : Boolean(prevGr.confirmDangerousCommands);
+      const nextQgEnabled = act === "toggle-quality-gate" ? !Boolean(prevQg.enabled) : Boolean(prevQg.enabled);
+      const nextCommand = cmdEl ? cmdEl.value.trim() : (prevQg.command || "");
+      const patch = {
+        guardrails: {
+          enforceScopeLock: nextEnforce,
+          confirmDangerousCommands: nextConfirm,
+          blockedPaths
+        },
+        qualityGate: {
+          enabled: nextQgEnabled,
+          command: nextCommand,
+          timeoutSec: Number(prevQg.timeoutSec || 60),
+          maxRetries
+        }
+      };
+      state.busyActions.add("save-guardrails-gate");
+      renderMain();
+      try {
+        const res = await callTool("app_update_project", {
+          projectKey: reqKey,
+          patch
+        });
+        state.guardrailsSyncRev++;
+        applySnapshotIfSameProject(reqKey, res.snapshot);
+        if (act === "toggle-scope-lock") {
+          showToast(nextEnforce ? "已开启 scopePaths 防冲突锁" : "已关闭 scopePaths 防冲突锁");
+        } else if (act === "toggle-confirm-dangerous") {
+          showToast(nextConfirm ? "已开启高危终端命令强制二次确认" : "已关闭高危终端命令二次确认");
+        } else if (act === "toggle-quality-gate") {
+          showToast(nextQgEnabled ? (nextCommand ? "已开启完工自动质检门禁" : "已开启自动质检门禁，请填写验收命令并保存") : "已关闭完工自动质检门禁");
+        } else {
+          showToast("安全护栏与自动质检门禁已保存");
+        }
+      } finally {
+        state.busyActions.delete("save-guardrails-gate");
+        renderMain();
+      }
     } else if (act === "toggle-auto-update") {
       const curVal = Boolean(state.snapshot?.pluginUpdate?.autoInstallUpdates);
       const res = await callTool("app_updater_action", {
@@ -5707,13 +6632,14 @@ document.addEventListener("click", async (e) => {
       renderMain();
       showToast(!curVal ? "已开启新版本自动下载安装" : "已切换为手动确认更新");
     } else if (act === "save-cross-allow") {
+      const reqKey = state.activeKey;
       const raw = document.getElementById("set-cross-allow")?.value ?? "";
       const list = raw.split(",").map((s) => s.trim()).filter(Boolean);
       const res = await callTool("app_update_project", {
-        projectKey: state.activeKey,
+        projectKey: reqKey,
         patch: { crossProjectReadAllowlist: list }
       });
-      applySnapshot(res.snapshot);
+      applySnapshotIfSameProject(reqKey, res.snapshot);
       showToast("跨项目只读权限已保存");
     } else if (act === "tray-cmd") {
       await callTool("app_tray_control", { action: el.dataset.cmd });
@@ -5954,9 +6880,9 @@ document.addEventListener("keydown", (e) => {
     }
   }
 
-  // Ctrl+S / Cmd+S inside Memory or Instructions editors
+  // Ctrl+S / Cmd+S inside Memory, Rules/Skills, or Instructions editors
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-    if (state.editingTopic) {
+    if (state.editingTopic || state.editingCustomization) {
       e.preventDefault();
       document.querySelector('[data-act="save-mem-editor"]')?.click();
       return;
@@ -5997,13 +6923,25 @@ document.addEventListener("keydown", (e) => {
   // Escape hierarchy: popovers -> modals -> inline drawers -> thread drill-in
   if (e.key === "Escape") {
     if (closeAllPopovers()) return;
+    if (state.worktreeConfirm) {
+      state.worktreeConfirm = null;
+      renderModalOnly();
+      return;
+    }
+    if (state.showGuide) {
+      state.showGuide = false;
+      renderModalOnly();
+      renderPopoversAndHeader();
+      return;
+    }
     if (state.filePreview) {
       state.filePreview = null;
       renderModalOnly();
       return;
     }
-    if (state.editingTopic) {
+    if (state.editingTopic || state.editingCustomization) {
       state.editingTopic = null;
+      state.editingCustomization = null;
       state.drafts.memEditor = null;
       renderModalOnly();
       return;
@@ -6027,6 +6965,11 @@ document.addEventListener("keydown", (e) => {
     }
     if (state.showNewTopic) {
       state.showNewTopic = false;
+      renderMain();
+      return;
+    }
+    if (state.showNewRule) {
+      state.showNewRule = false;
       renderMain();
       return;
     }
@@ -6071,15 +7014,26 @@ async function runPollTick() {
   await refreshSnapshot(null, { fromPoll: true });
 }
 
-function scheduleNextPoll(delayMs = 3500) {
+function computePollIntervalMs() {
+  const viewingThread = state.activeView === "project" && state.activeTab === "threads" && Boolean(state.activeThreadId);
+  if (viewingThread) return 3000;
+  const activeThreads = state.snapshot?.activeProject?.threads || [];
+  if (activeThreads.some((t) => t.status === "working")) return 3000;
+  const projects = state.snapshot?.projects || [];
+  if (projects.some((p) => Number(p.workingCount || 0) > 0)) return 3000;
+  return 8000;
+}
+
+function scheduleNextPoll(delayMs = null) {
   clearTimeout(state.pollTimer);
+  const wait = typeof delayMs === "number" && delayMs >= 0 ? delayMs : computePollIntervalMs();
   state.pollTimer = setTimeout(async () => {
     try {
       await runPollTick();
     } finally {
-      scheduleNextPoll(3500);
+      scheduleNextPoll();
     }
-  }, delayMs);
+  }, wait);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -6116,7 +7070,7 @@ app.onhostcontextchanged = (ctx) => {
     if (!state.snapshot) {
       await refreshSnapshot();
     }
-    scheduleNextPoll(3500);
+    scheduleNextPoll();
   } catch (e) {
     state.bootError = e?.message || "MCP App 握手失败";
     render();

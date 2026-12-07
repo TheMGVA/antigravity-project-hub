@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getFileSig } from "./paths.mjs";
+import { stripMarkdownCode } from "./modes.mjs";
 
 const DEFAULT_BRAIN_ROOT = path.join(os.homedir(), ".gemini", "antigravity", "brain");
 const VALID_CONV_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
@@ -138,12 +139,30 @@ function summarizeToolCalls(toolNames) {
 function loadFullLinesMap(fullPath, neededSteps) {
   const map = new Map();
   if (!neededSteps.size || !fs.existsSync(fullPath)) return map;
+  let fd = -1;
   try {
-    const raw = fs.readFileSync(fullPath, "utf8");
+    const st = fs.statSync(fullPath);
+    if (st.size === 0) return map;
+    // Cap memory usage on giant (>32 MB) transcripts by scanning the last 6 MB tail window
+    let raw = "";
+    const MAX_FULL_READ = 32 * 1024 * 1024;
+    if (st.size <= MAX_FULL_READ) {
+      raw = fs.readFileSync(fullPath, "utf8");
+    } else {
+      const tailLen = 6 * 1024 * 1024;
+      const buf = Buffer.alloc(tailLen);
+      fd = fs.openSync(fullPath, "r");
+      let readTotal = 0;
+      while (readTotal < tailLen) {
+        const n = fs.readSync(fd, buf, readTotal, tailLen - readTotal, st.size - tailLen + readTotal);
+        if (n <= 0) break;
+        readTotal += n;
+      }
+      raw = buf.subarray(0, readTotal).toString("utf8");
+    }
     const lines = raw.split(/\r?\n/);
     for (const line of lines) {
       if (!line) continue;
-      // Fast pre-check before JSON.parse on giant transcript_full.jsonl
       const stepMatch = line.match(/"step_index"\s*:\s*(\d+)/);
       if (!stepMatch) continue;
       const idx = Number(stepMatch[1]);
@@ -155,6 +174,10 @@ function loadFullLinesMap(fullPath, neededSteps) {
     }
   } catch {
     // Best-effort fallback to compact transcript
+  } finally {
+    if (fd >= 0) {
+      try { fs.closeSync(fd); } catch {}
+    }
   }
   return map;
 }
@@ -238,7 +261,7 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
   }
 
   const records = [];
-  const truncatedSteps = new Set();
+  const truncatedStepsList = [];
   for (const line of raw.split(/\r?\n/)) {
     if (!line) continue;
     const obj = safeJsonParse(line);
@@ -250,10 +273,17 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
       obj.truncated_fields.includes("content") &&
       typeof obj.step_index === "number"
     ) {
-      truncatedSteps.add(obj.step_index);
+      truncatedStepsList.push(obj.step_index);
     }
   }
 
+  // Only hydrate truncated steps within the visible tail window (avoids scanning ancient sliced-out turns)
+  const visibleTruncWindow = Math.max(maxItems * 2, 120);
+  const truncatedSteps = new Set(
+    truncatedStepsList.length > visibleTruncWindow
+      ? truncatedStepsList.slice(-visibleTruncWindow)
+      : truncatedStepsList
+  );
   const fullMap = loadFullLinesMap(fullPath, truncatedSteps);
 
   const items = [];
@@ -348,27 +378,28 @@ export function readThreadTranscript(conversationId, { limit = 80, brainRoot = D
         let hubSummary = "";
         let hubWaiting = "";
         const hubMemories = [];
-        const sumLineMatches = [...visibleRaw.matchAll(/^\s*\[HUB_SUMMARY:\s*(.+?)\]\s*$/gim)];
+        const visibleProse = stripMarkdownCode(visibleRaw);
+        const sumLineMatches = [...visibleProse.matchAll(/^\s*\[HUB_SUMMARY:\s*(.+?)\]\s*$/gim)];
         const sumMatch =
           sumLineMatches.length > 0
             ? sumLineMatches[sumLineMatches.length - 1]
-            : visibleRaw.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
+            : visibleProse.match(/\[HUB_SUMMARY:\s*([^\]]+)\]/i);
         if (sumMatch) hubSummary = sumMatch[1].trim();
-        const waitLineMatches = [...visibleRaw.matchAll(/^\s*\[HUB_WAITING:\s*(.+?)\]\s*$/gim)];
+        const waitLineMatches = [...visibleProse.matchAll(/^\s*\[HUB_WAITING:\s*(.+?)\]\s*$/gim)];
         const waitMatch =
           waitLineMatches.length > 0
             ? waitLineMatches[waitLineMatches.length - 1]
-            : visibleRaw.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
+            : visibleProse.match(/\[HUB_WAITING:\s*([^\]]+)\]/i);
         if (waitMatch) hubWaiting = waitMatch[1].trim();
         const memLineRe = /^\s*\[HUB_MEMORY:\s*(.+?)\]\s*$/gim;
         let mm;
-        while ((mm = memLineRe.exec(visibleRaw)) !== null && hubMemories.length < 5) {
+        while ((mm = memLineRe.exec(visibleProse)) !== null && hubMemories.length < 5) {
           const mTxt = mm[1].trim();
           if (mTxt && !hubMemories.includes(mTxt)) hubMemories.push(mTxt);
         }
         if (hubMemories.length === 0) {
           const memInlineRe = /\[HUB_MEMORY:\s*([^\]]+)\]/gi;
-          while ((mm = memInlineRe.exec(visibleRaw)) !== null && hubMemories.length < 5) {
+          while ((mm = memInlineRe.exec(visibleProse)) !== null && hubMemories.length < 5) {
             const mTxt = mm[1].trim();
             if (mTxt && !hubMemories.includes(mTxt)) hubMemories.push(mTxt);
           }

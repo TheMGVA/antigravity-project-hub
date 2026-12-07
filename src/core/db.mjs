@@ -335,6 +335,16 @@ export function updateThreadRecord(defaultDir, threadIdOrConvId, patch = {}) {
         params.push(String(patch.model || "inherit"));
         isSubstantiveChange = true;
       }
+      if (patch.workDir !== undefined) {
+        sets.push("work_dir = ?");
+        params.push(String(patch.workDir ?? ""));
+        isSubstantiveChange = true;
+      }
+      if (patch.worktreeBranch !== undefined) {
+        sets.push("worktree_branch = ?");
+        params.push(String(patch.worktreeBranch ?? ""));
+        isSubstantiveChange = true;
+      }
       if (patch.status !== undefined) {
         if (!VALID_STATUS_SET.has(patch.status)) {
           throw new Error(`Invalid thread status: ${patch.status}`);

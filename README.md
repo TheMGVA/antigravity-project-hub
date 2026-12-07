@@ -1,29 +1,34 @@
 # Project Hub (`antigravity-project-hub`)
 
 [![Release](https://img.shields.io/github/v/release/TheMGVA/antigravity-project-hub?style=flat-square&color=18181b)](https://github.com/TheMGVA/antigravity-project-hub/releases/latest)
-[![MCP Tools](https://img.shields.io/badge/MCP_Tools-67-257de0?style=flat-square)](https://github.com/TheMGVA/antigravity-project-hub)
+[![MCP Tools](https://img.shields.io/badge/MCP_Tools-71-257de0?style=flat-square)](https://github.com/TheMGVA/antigravity-project-hub)
 [![Zero Dependencies](https://img.shields.io/badge/Runtime-Zero_Dependencies-0d7a5f?style=flat-square)](#安装步骤零依赖安装即用)
 [![Platforms](https://img.shields.io/badge/OS-Windows_%7C_macOS_%7C_Linux-626269?style=flat-square)](#核心特性)
 [![License: MIT](https://img.shields.io/badge/License-MIT-94949c?style=flat-square)](LICENSE)
 
-适用于 **Google Antigravity** 的 **Claude Desktop 风格协调者项目工作台（Coordinator Project Workspace）** 插件——在本地完整复刻并扩展「常驻协调者 + 并行独立讨论串 + 自动唤醒回调 + 双层共享记忆 + 多目录上下文 + 本地定时巡查 + 实时交互总览看板 + 4 色用量与费用分析」一体化长期项目协作体验。
+适用于 **Google Antigravity** 的 **Claude Desktop 风格协调者项目工作台（Coordinator Project Workspace）** 插件——在本地完整复刻并深度扩展「常驻协调者 + 并行独立讨论串 + 引擎级防冲突锁与自动质检门禁 + Git Worktree 沙箱隔离 + Goal/Swarm/Workflow 多模式编排 + 双层共享记忆与 Rules/Skills 统一管理 + 富媒体预览 + 实时交互看板 + 4 色用量与费用分析」一体化长期项目协作体验。
 
-**零外部依赖、开箱即用**：内置预编译的单文件 MCP App（`dist/app.html`）与单文件 MCP Server（`dist/server.mjs`），Hook 与守护进程完全基于 Antigravity 自带的 Node.js 运行时（`node:sqlite` 等内置模块），**安装后无需 `npm install`**，原生支持 **Windows / macOS / Linux**（Windows 提供原生任务栏动态托盘徽标、任务栏闪烁与 Toast 通知；macOS 提供零依赖原生 `NSStatusBar` 顶部菜单栏图标与系统通知）。
+**零外部依赖、开箱即用**：内置极简预编译的单文件 MCP App（`dist/app.html`，零依赖原生 SEP-1865 Bridge）与单文件 MCP Server（`dist/server.mjs`），Hook 与守护进程完全基于 Antigravity 自带的 Node.js 运行时（`node:sqlite` 等内置模块），**安装后无需 `npm install`**，原生支持 **Windows / macOS / Linux**（Windows 提供原生任务栏动态托盘徽标、任务栏闪烁与 Toast 通知；macOS 提供零依赖原生 `NSStatusBar` 顶部菜单栏图标与系统通知）。
 
-[v1.5.0 重大更新](#v150-重大更新) · [界面预览](#界面预览) · [核心特性](#核心特性) · [架构概览](#架构概览) · [安装步骤](#安装步骤零依赖安装即用) · [**📖 详细使用教程**](docs/GUIDE.md) · [English Overview](#english-overview)
+[最新版本亮点](#最新版本亮点) · [界面预览](#界面预览) · [核心特性](#核心特性) · [架构概览](#架构概览) · [安装步骤](#安装步骤零依赖安装即用) · [**📖 详细使用教程**](docs/GUIDE.md) · [English Overview](#english-overview)
 
 ---
 
-## v1.5.0 重大更新
+## 最新版本亮点
 
-- **60fps 零抖动渲染架构**：持久化壳层骨架 + 无依赖 Keyed DOM Morpher（滚动位置、焦点、中文 IME 输入与未保存草稿 100% 保留），配合 `snapshotRev` / `ifNoneMatch` 增量轮询、`lastSignature` 对话缓存与 MCP App 最大 3 并发队列限流，彻底告别闪烁、卡顿与旧快照闪回。
-- **Claude Desktop 级双主题视觉与三栏工作台**：
-  - 完整校准浅色 / 深色双主题与 Antigravity 原生宿主 CSS 变量，换装统一 1.5px 单色 SVG 图标与柔和马卡龙项目头像；
-  - 宽屏（`>= 1040px`）新增可折叠 **`300px` 右侧知识检视器**（纸槽渐隐指令卡 + `MEMORY.md` 水位 + 置顶资料 + 4 色用量概览），窄侧栏（`360px`）标题零截断、浮层严格视口钳制；
-  - 讨论串列表静止态零冗余按钮（Hover 浮现快捷解决与 `…` 菜单，支持**置顶排序 / 行内重命名**与 `L` 形产物预览）；详情页精简为 **44px 单行面包屑 + 无框编辑体正文 + 淡蓝用户胶囊 + 悬浮圆角输入框**；新增 **2 列项目目录页**与设置页**「使用情况」4 色堆叠 Token 表**。
-- **协调者与讨论串双端深度精修 + 40+ 项底层加固**：
-  - 新增 `hub_send_thread_message`（同主题直接追问旧串）、`hub_thread_read`（按需读全串）、`[HUB_MEMORY]` 零工具记忆回传、守护进程多回调批量合并唤醒、`scopePaths` 并行文件隔离与「对齐已解决原生归档」一键工具；
-  - 跨项目绑定 5 层防串线 + 取消接入自愈；`hub-daemon` 异步非阻塞并行事件管线 + 失败退避重试；`registry.json` 跨进程文件锁 + `db.mjs` 事务局部更新；`usage.mjs` 批量 SQLite 缓存；Windows 托盘无 BOM 写入与看门狗、macOS `menubar.jxa` POSIX `$.kill` 零进程派生、以及 `.NET ZipArchive` 100% POSIX `/` 路径跨平台 Release 打包。
+- **6 大核心工作流新特性**：
+  1. **`PreToolUse` 引擎级 `scopePaths` 防冲突锁与安全护栏**：硬拦截讨论串修改负责范围外文件、跨运行中讨论串的文件碰撞与 `blockedPaths` 敏感路径写入，并可选开启高危终端命令（`rm -rf`、`git push --force`、`DROP TABLE` 等）强制二次确认。
+  2. **项目级完工自动质检门禁（Quality Gate）**：在「记忆与设置 → 高级与提醒」开启并配置验收命令（如 `npm test` / `npm run build`），改动代码的讨论串在 `Stop` Hook 收尾前自动运行验收；失败自动携带报错续跑修复（支持配置 1–5 次重试上限），并与 `/goal` 强制闭环无缝联动。
+  3. **Git Worktree 独立分支沙箱隔离**：Git 仓库派发讨论串时可一键勾选 **「独立 Git Worktree 分支隔离」**（或由协调者传 `useWorktree: true`），在 `.project-hub/worktrees/<slug>` 独立目录和分支中并行修改代码；面板内直接查看彩色 Diff，安全确认后一键合并或清理。
+  4. **原生 `Workflow` 动态编排模式（`/workflow`）**：在讨论串执行模式胶囊新增 **Workflow**（指向原生 `run_workflow` Python 编排脚本），与 **Goal**（强制闭环审校）、**Swarm**（多 Worker 看板协作）、**Plan**、**Boost**、**Grill-me**、**Teamwork**、**Browser** 组成完整编排矩阵。
+  5. **富媒体 Artifact 预览 & 协调者主动深链跳转**：文件预览弹窗全面升级，支持**图片原生居中预览（含分辨率/体积）**、**HTML 沙箱渲染预览（`sandbox="allow-scripts"`，可切换渲染/源码）**、**Markdown 渲染/源码切换**；`open_project_hub` 支持传入 `threadId` / `dashboardId`，协调者可主动驱动面板跳往目标讨论串或看板。
+  6. **统一项目 Rules & Skills 管理 + 0-Token 内联状态胶囊 + 内置 30 秒交互指南**：在「记忆与设置 → 记忆与指令」一站式查看、编辑项目 `AGENTS.md` / `GEMINI.md` / `.agents/rules/*.md` / `.agents/skills/*/SKILL.md` 并一键新建规则；`PreInvocation` Hook 附带 0-Token `metadata.user_markdown` 内联进度提示；顶栏新增 **`?` 快速上手与特色指南**弹窗（含 30 秒工作流、避坑提示、6 大能力卡片与 7 条一键复制协调者常用口令）。
+- **100× 响应速度与体积大瘦身 + 协议防骚扰加固**：
+  - 前端换装零依赖原生 SEP-1865 `mcp_bridge.js`（彻底移除 `zod` 与重型 SDK 依赖）并启用 CSS/JS 深度压缩，服务端同步启用全量压缩与裁剪闲置 Zod 多语言包，大幅缩减打包体积与首次打开耗时；
+  - `app_snapshot` 新增纯 `statSync` `ifNoneMatch` 毫秒级快路径 + 6 秒用量内存缓存 + 增量字节偏移日志解析；前端启用 **3s（活跃/运行中）↔ 8s（全空闲）自适应轮询**、Markdown 渲染缓存以及 `.thread-row` / `.tv-msg` `content-visibility: auto` 60fps 滚动优化；
+  - 升级协调者协议至 **`1.6.0-v6`**，明令禁止协调者私自调用原生 `schedule` 设置 15 分钟轮询提醒（坚持纯事件驱动 `Stop` Hook + `hub-daemon` 自动唤醒，定时巡查仅由用户在「定时巡查」显式配置）。
+
+> **使用避坑提示**：切勿在**协调者**原生输入框里直接裸敲 `/goal` 或 `/swarm`（那会作用于协调者自身对话）；应直接用自然语言告诉协调者「派发一条开启 Goal / Swarm / Workflow 模式的讨论串」，或在面板派发/追问栏勾选对应模式胶囊！
 
 ---
 
@@ -71,21 +76,20 @@
 
 ## 核心特性
 
-1. **Claude 参谋长式常驻协调者 + 并行独立讨论串（防上下文膨胀）**
-   - 每个原生 Antigravity 项目可绑定并置顶 1 条**常驻协调者（Coordinator）**对话（`1.4.1-v4` 协议，现有项目零迁移自动热升级）：区分闲聊与派活、不确定的先 1–2 句对齐、同主题补充优先用 `hub_send_thread_message` 原串追问、新独立任务用 `hub_dispatch_thread` 并行派发并可选声明 `scopePaths` 防文件冲突；验收时支持 `hub_thread_read` 按需拉取清洗后的多轮详情。
-   - 讨论串首轮上下文零重复注入（`SessionStart` 单次注入 + `PreInvocation` 双标志零竞态兜底），内置 4 条轻量 Worker 执行协议；完工时只需在末尾附 1–2 行 `[HUB_MEMORY: ...]` 即可免工具将关键决策/踩坑置顶回传协调者统一落盘。
-   - `Stop` Hook 带 `fullyIdle` / `TERMINAL_CUSTOM_HOOK` 防假完工门控与 2 分钟防抖，经 `hub-daemon` 串行排队并支持多条积压回调**批量合并唤醒**（最多 6 条合为 1 条），避免并发波次下的唤醒风暴。
-   - 标记「已解决」时自动校验实时 `RUN_STATE_RUNNING`（运行中禁止误归档），并显式回传原生归档同步状态；设置页提供**「对齐归档」**一键补齐历史遗留项。
+1. **Claude 参谋长式常驻协调者 + 并行独立讨论串 + 引擎级护栏与质检门禁**
+   - 每个原生 Antigravity 项目可绑定并置顶 1 条**常驻协调者（Coordinator）**对话（`1.6.0-v6` 协议，现有项目零迁移自动热升级，严禁私设 15 分钟轮询定时器）：区分闲聊与派活、同主题优先 `hub_send_thread_message` 原串追问、新独立任务用 `hub_dispatch_thread` 并行派发并可选启用 `scopePaths` 防冲突锁、**独立 Git Worktree 分支隔离（`useWorktree`）**及 **Goal / Swarm / Workflow / Plan / Boost / Grill-me / Teamwork / Browser** 执行模式。
+   - **`PreToolUse` 引擎级安全护栏**：自动硬拦截讨论串修改 `scopePaths` 范围外文件、其他运行中讨论串已声明占用的文件以及项目 `blockedPaths` 敏感路径；可选对高危终端命令强制二次确认。
+   - **`Stop` Hook 自动质检门禁（Quality Gate）**：对改动代码的讨论串在收尾前自动运行项目配置的验收命令（如 `npm test` / `npm run build`），失败自动带报错强制续跑修复直至通过或达到重试上限；同时保留 `fullyIdle` 防假完工门控、`[HUB_MEMORY]` 免工具记忆回传与多回调批量合并唤醒。
 
-2. **60fps 零抖动双主题工作台（宽屏全页 + 窄侧栏双形态）**
-   - **宽屏三栏（`>= 1040px`）**：可收起左侧项目栏（含「所有项目」2 列总览）+ 居中阅读主列 + 可折叠 `300px` 右侧知识检视器（状态跨重开持久化）。
-   - **窄侧栏（`360px` `aux_pane`）**：单行可点击项目名切换器（零截断）、横向可滚标签栏、所有浮层与弹窗自动视口边界钳制。
-   - **讨论串列表与内嵌对话视图**：静止态清爽无按钮，Hover 浮现快捷「解决」与 `…` 菜单（置顶、行内重命名、复制直达链接、标为已读）；点击进入 44px 单行面包屑对话视图，支持无框编辑体 Markdown 与外链直开、悬浮圆角输入框（拖拽/粘贴截图、本机任意文件与系统文件夹选择器、`@` 文件/规则/记忆/讨论串/MCP 补全、`/` 技能与命令补全、按串隔离草稿与中文 IME 完整保护）。
+2. **60fps 极速双主题工作台 + 富媒体预览 + 内置上手指南**
+   - **零依赖原生 MCP Bridge & 自适应轮询**：`dist/app.html` 彻底去除重型外部依赖，配合纯 `statSync` `ifNoneMatch` 毫秒级未变更快路径、3s/8s 自适应轮询、Markdown 渲染缓存与 `content-visibility: auto` 滚动优化，上百条讨论串/消息依旧丝滑流畅。
+   - **宽屏三栏（`>= 1040px`）& 窄侧栏（`360px`）双形态**：可折叠左侧项目栏 + 居中阅读主列 + 可折叠 `300px` 右侧知识检视器；顶栏新增 **`?` 快速上手与特色指南**弹窗（30 秒四步入门、6 大特色卡片、7 条一键复制协调者常用口令），并支持 `open_project_hub(threadId / dashboardId)` 主动深链跳转。
+   - **富媒体预览与内嵌对话视图**：原生支持**图片预览**、**沙箱 HTML 预览（渲染/源码切换）**、**Markdown 渲染/源码切换**与 **Git Worktree 彩色 Diff 审阅 + 一键安全合并/清理**；内嵌对话视图支持拖拽/粘贴截图、系统文件夹选择器、`@` 补全、`/` 技能与模式胶囊、按串隔离草稿与中文 IME 完整保护。
 
-3. **双层共享记忆（`MEMORY.md` + `memory/topics/`）与增量 Diff 热同步**
-   - **常驻索引层（`MEMORY.md`）**：新建讨论串自动单次注入；内置 12 KB 提醒 / 16 KB 软上限水位监测与一键「让协调者瘦身」。
-   - **按需专题层（`memory/topics/*.md`）**：长明细、排障日志与历史摘要拆至专题文件，索引层仅留精炼索引。
-   - **跨轮增量 Diff 热同步（`PreInvocation` Hook）**：自动计算行级增量 Diff 注入变更片段（自带协调者自写防回声抑制），并追踪 `CHECKPOINT` 压缩自动补注协议保鲜提醒。
+3. **双层共享记忆（`MEMORY.md` + `memory/topics/`）+ 项目 Rules & Skills 统一管理**
+   - **常驻索引层（`MEMORY.md`）+ 按需专题层（`memory/topics/*.md`）**：12 KB 提醒 / 16 KB 软上限水位监测与一键「让协调者瘦身」。
+   - **跨轮增量 Diff 热同步 + 0-Token 内联状态胶囊（`PreInvocation` Hook）**：自动注入行级变更 Diff（防自回声）并附带 `metadata.user_markdown` 轻提示，不污染对话上下文。
+   - **项目 Rules & Skills 一站式管理**：在「记忆与设置 → 记忆与指令」直接查看、编辑项目 `AGENTS.md` / `GEMINI.md` / `.agents/rules/*.md` / `.agents/skills/*/SKILL.md` 并一键新建规则。
 
 4. **精确模型路由 + 项目用量与成本分析**
    - 完整支持 Antigravity 原生模型分组（`Gemini 4 Neon / Carbon / Hydrogen`、`Claude Opus / Sonnet 5.5`、讨论串专用编排器及自定义模型 ID），协调者默认屏蔽重型编排器。
@@ -108,23 +112,25 @@
 
 ```text
 Antigravity App
-├── Project Hub MCP App UI (dist/app.html) ──▶ MCP Server (dist/server.mjs, 67 tools)
-│   • 60fps 持久壳层 + Keyed DOM Morpher             • snapshotRev/ifNoneMatch + SQLite 批量缓存
-│   • 浅色/深色宿主 Token + 360px/1280px 响应式      • 跨项目唯一性防线 + 严格 Schema 校验
+├── Project Hub MCP App UI (dist/app.html) ──▶ MCP Server (dist/server.mjs, 71 tools)
+│   • 零依赖 SEP-1865 Bridge + Keyed DOM Morpher    • statSync <2ms ifNoneMatch + 6s 用量缓存
+│   • 自适应 3s/8s 轮询 + content-visibility 60fps  • Git Worktree / 富媒体预览 / Rules&Skills API
+│   • 富媒体预览 + 内置 30s 指南 + 深链跳转          • 跨项目唯一性防线 + 严格 Schema 校验
 │                                                    │
 │                                     (no-CSRF proxy via atomic file queue)
 │                                                    ▼
 ├── Lifecycle Hooks (src/hooks/handler.mjs) ──▶ Sidecar Daemon (src/sidecar/daemon.mjs)
-│   • SessionStart: 单次注入指令/记忆/协议          • 异步非阻塞并行事件管线 + 退避重试
-│   • PreInvocation: Diff 热同步/防自回声/保鲜      • ConversationService CRUD 代理（带超时）
-│   • PreToolUse: 精准锚定 ask_question 强提醒      • 批量合并唤醒协调者 + 讨论串追问投递
-│   • Stop: 假完工门控/[HUB_MEMORY] 抽取/防抖       • 15s 本地 Cron 巡查 + Win/macOS/Linux 提醒
+│   • SessionStart: 单次注入指令/记忆/1.6.0-v6协议  • 异步非阻塞并行事件管线 + 退避重试
+│   • PreInvocation: Diff 热同步 + user_markdown    • ConversationService CRUD 代理（带超时）
+│   • PreToolUse: scopePaths锁/高危确认/ask_question • 批量合并唤醒协调者 + 讨论串追问投递
+│   • Stop: Quality Gate 质检门禁/Goal闭环/记忆抽取 • 15s 本地 Cron 巡查 + Win/macOS/Linux 提醒
 │                                                • 零限流 GitHub 版本检测 + 延迟无报错热更新
 │
 └── 项目本地隐藏目录 (<defaultDir>/.project-hub/)
-    ├── project.json          # 项目配置、关联目录、模型路由、白名单
+    ├── project.json          # 项目配置、关联目录、模型路由、guardrails、qualityGate
     ├── instructions.md       # 常驻项目指令（不修改项目根 AGENTS.md）
-    ├── state.db              # SQLite WAL（讨论串含 pinned/scopePaths、定时巡查、日志）
+    ├── state.db              # SQLite WAL（讨论串含 pinned/scopePaths/modes/worktreeBranch）
+    ├── worktrees/            # Git Worktree 隔离沙箱工作区（按需创建/合并/清理）
     ├── memory/               # MEMORY.md + topics/*.md（含 legacy-history.md）
     ├── library/              # pinned.json + artifacts-index.json + artifacts/ + uploads/
     └── dashboards/*.json     # 实时交互式总览看板数据
@@ -206,10 +212,15 @@ node test/v15_regressions.test.mjs
 
 ## English Overview
 
-**Project Hub (`v1.5.0`)** brings a **Claude Desktop-grade Coordinator Project Workspace** natively to **Google Antigravity** (67 MCP tools, zero runtime dependencies) — featuring:
+**Project Hub** brings a **Claude Desktop-grade Coordinator Project Workspace** natively to **Google Antigravity** (71 MCP tools, zero runtime dependencies) — featuring:
 
-- **60fps Zero-Jank Dual-Theme MCP App**: Persistent shell + zero-dependency keyed DOM morpher (preserving scroll, focus, CJK IME composition & unsaved drafts), calibrated Light & Dark Antigravity host CSS tokens, collapsible `300px` Right Knowledge Inspector on wide screens (`>= 1040px`), 2-column Projects Directory, zero-truncation `360px` aux side pane, calm resting thread rows with hover quick-actions (`…` menu for inline Rename / Pin / Resolve), 44px single-line breadcrumb thread drill-in with borderless editorial prose & floating rounded composer (`📎` files/paste/drop, OS folder picker, `@` mentions, `/` commands), paper-in-well fade-masked Instructions card, 2-pane Settings with CSS iOS toggles, and a full **Usage tab** with 3-KPI summary, 4-color stacked token bar (Input / Output / Cache Write / Cache Read) & optional `usage-monitor` SQLite cost/subagent attribution.
-- **Hardened Coordinator & Worker Thread Engine**: Chief-of-Staff Coordinator protocol (`1.4.1-v4`) with `hub_send_thread_message` & `hub_thread_read`, single-injection Turn-0 worker context + zero-tool `[HUB_MEMORY]` relay, `scopePaths` parallel isolation, `fullyIdle` Stop-hook gating, non-blocking async `hub-daemon` with batch wake coalescing & transient retry, cross-project 5-layer isolation with self-healing unregister, cross-process `registry.json` locking + transactional SQLite partial updates, `realpathSync` symlink containment, one-click legacy project upgrade with overdue auto-archiving & archive reconciliation, cross-platform native desktop alerts (**Windows taskbar tray + WinRT toast**, **zero-dependency macOS native `NSStatusBar`**, **Linux `notify-send`**), and a **zero-rate-limit GitHub hot-updater** with deferred non-blocking `RefreshMcpServers` reload and 100% POSIX `/` release ZIPs.
+- **Ultra-Fast Zero-Dep MCP App UI**: Built on a lightweight zero-dependency SEP-1865 `mcp_bridge.js` (dropping `zod` & heavy SDK bloat from the UI bundle), persistent shell + keyed DOM morpher, adaptive `3s / 8s` polling, `content-visibility: auto` 60fps scrolling, memoized Markdown rendering, calibrated Light & Dark themes, collapsible `300px` Right Knowledge Inspector, 360px zero-overflow aux pane, **Rich Artifact Preview** (base64 images with dimensions, sandboxed HTML iframe with rendered/source toggle, Markdown rendered/source toggle), Coordinator deep-link jumps (`open_project_hub(threadId / dashboardId)`), **Unified Project Rules & Skills Manager**, and a built-in **`?` 30-Second Quick-Start Guide** with 7 one-click copyable Coordinator prompts.
+- **Engine-Level Guardrails, Auto Quality Gate, Git Worktree Isolation & Multi-Mode Orchestration**:
+  - `PreToolUse` engine-level **`scopePaths` conflict lock**, cross-thread active scope collision prevention, `blockedPaths` protection, and optional dangerous-command `force_ask` confirmation;
+  - `Stop`-hook **Project Auto Quality Gate** running your verification command (e.g. `npm test` / `npm run build`) before worker completion with bounded auto-fix retry loops, seamlessly integrated with `/goal` forced completion loops;
+  - **Real Git Worktree Isolation** (`useWorktree` / `hub_worktree_action` / `app_worktree_action`) with in-panel colored Diff viewer and safe-confirmed Merge & Remove;
+  - Full worker mode matrix: **Goal**, **Swarm**, **Workflow** (native `run_workflow` Python orchestration), **Plan**, **Boost**, **Grill-me**, **Teamwork**, and **Browser**;
+  - Event-driven Chief-of-Staff Coordinator protocol (`1.6.0-v6`, explicitly forbidding unsolicited 15-minute polling timers), zero-token `metadata.user_markdown` inline progress pills, sub-2ms `ifNoneMatch` snapshot fast path, dual-tier `MEMORY.md` + topics diff hot-sync, 4-color token/cost analytics (`usage-monitor` SQLite reconciliation), cross-platform native alerts (**Windows tray + WinRT toast**, **zero-dep macOS `NSStatusBar`**, **Linux `notify-send`**), and zero-rate-limit GitHub hot-updates.
 
 ### Zero-Dependency Install
 No `npm install` needed — `dist/app.html` and `dist/server.mjs` are pre-bundled and hooks/sidecars run directly on Antigravity's built-in Node.js runtime:

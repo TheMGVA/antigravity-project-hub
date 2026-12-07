@@ -16,7 +16,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(?:ask_question|ask_user_question|notify_user)$",
+        "matcher": "^(?:ask_question|ask_user_question|notify_user|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|run_command|run_terminal_command)$",
         "hooks": [
           {
             "type": "command",
@@ -30,7 +30,7 @@
       {
         "type": "command",
         "command": "node ./src/hooks/handler.mjs",
-        "timeout": 15
+        "timeout": 90
       }
     ]
   }

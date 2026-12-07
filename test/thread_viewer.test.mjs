@@ -465,10 +465,14 @@ async function callMcp(name, args = {}) {
 try {
   await client.connect(transport);
 
-  // Verify 67 tools including thread viewer, Coordinator follow-up/read, usage, composer, native OS folder picker, archive reconcile & UI prefs tools
+  // Verify 71 tools including thread viewer, Coordinator follow-up/read, usage, composer, native OS folder picker, archive reconcile, UI prefs, worktree & customizations tools
   const { tools } = await client.listTools();
   const names = new Set(tools.map((t) => t.name));
-  assert.equal(tools.length, 67, `Expected 67 MCP tools, got ${tools.length}`);
+  assert.equal(tools.length, 71, `Expected 71 MCP tools, got ${tools.length}`);
+  assert.ok(names.has("hub_worktree_action"), "Missing hub_worktree_action");
+  assert.ok(names.has("app_worktree_action"), "Missing app_worktree_action");
+  assert.ok(names.has("app_read_customization"), "Missing app_read_customization");
+  assert.ok(names.has("app_save_customization"), "Missing app_save_customization");
   assert.ok(names.has("app_reconcile_resolved_archives"), "Missing app_reconcile_resolved_archives");
   assert.ok(names.has("hub_send_thread_message"), "Missing hub_send_thread_message");
   assert.ok(names.has("hub_thread_read"), "Missing hub_thread_read");

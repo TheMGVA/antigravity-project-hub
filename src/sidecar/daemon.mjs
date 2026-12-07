@@ -11,12 +11,12 @@ import {
   writeDaemonStatus
 } from "../core/queue.mjs";
 import {
-  callConversationRpc,
+  callConversationRpcDirect,
   createConversation,
   getConversation,
   getConversationServiceConfig
 } from "../core/conversation_client.mjs";
-import { getProject, listProjects, registerThreadConversation } from "../core/registry.mjs";
+import { getProject, getRegistryPath, listProjects, registerThreadConversation } from "../core/registry.mjs";
 import {
   addActivityLog,
   claimRoutineSlot,
@@ -28,7 +28,7 @@ import {
   updateThreadRecord
 } from "../core/db.mjs";
 import { matchesCron, minuteSlotKey } from "../core/cron.mjs";
-import { nowIso, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
+import { getFileSig, getProjectHubPaths, nowIso, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
 import {
   handleUpdaterAction,
   maybeRunBackgroundUpdateCycle,
@@ -39,6 +39,7 @@ import {
 
 const UUID_EXTRACT_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const MAX_WIN_CMD_MSG_CHARS = 22000;
+const MAX_WIN_BATCH_CMD_MSG_CHARS = 6500;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const globalDataDir = resolveGlobalDataDir();
@@ -357,15 +358,43 @@ let balloonSeq = prevOverlayState.balloonSeq || 0;
 let lastForceFlash = false;
 let testAlertUntilMs = 0;
 let lastOverlayPayloadSig = "";
+let lastOverlayFsSig = "";
+let cachedOverlayProjectDirs = [];
 let lastBalloon = {
   title: prevOverlayState.balloonTitle || "",
   body: prevOverlayState.balloonBody || "",
   level: prevOverlayState.balloonLevel || "info"
 };
 
+function computeOverlayFsSig() {
+  const regSig = getFileSig(getRegistryPath(globalDataDir));
+  const parts = [regSig];
+  for (const dir of cachedOverlayProjectDirs) {
+    const p = getProjectHubPaths(dir);
+    parts.push(getFileSig(p.stateDb), getFileSig(`${p.stateDb}-wal`));
+  }
+  return parts.join("|");
+}
+
 function syncOverlayState(bumpFlash = false, overrideHighlight = null, opts = {}) {
   try {
+    // Fast statSync short-circuit when idle so 3s timer never opens SQLite DBs needlessly
+    if (
+      !bumpFlash &&
+      !opts.balloonTitle &&
+      !opts.isTest &&
+      !overrideHighlight &&
+      testAlertUntilMs <= Date.now() &&
+      lastOverlayFsSig &&
+      fs.existsSync(overlayStatePath)
+    ) {
+      const fastSig = computeOverlayFsSig();
+      if (fastSig === lastOverlayFsSig) return;
+    }
+
     const projects = listProjects(globalDataDir).filter((p) => !p.missing);
+    cachedOverlayProjectDirs = projects.map((p) => p.defaultDir).filter(Boolean);
+    lastOverlayFsSig = computeOverlayFsSig();
     const waitingItems = [];
     const workingItems = [];
     const readyItems = [];
@@ -687,9 +716,9 @@ async function checkRoutinesTick() {
   }
 }
 
-async function handleEvent(filePath) {
+async function handleEvent(filePath, preloadedEv = null) {
   if (!fs.existsSync(filePath)) return;
-  const ev = readJsonSafe(filePath, null);
+  const ev = preloadedEv || readJsonSafe(filePath, null);
   if (!ev) {
     // Grace retry for files <500ms old in case a Windows writer just hit non-atomic fallback
     try {
@@ -725,8 +754,18 @@ async function handleEvent(filePath) {
       archiveEventFile(filePath, false, { error: `Disallowed ConversationService method: ${ev.method}` }, globalDataDir);
       return;
     }
+    // Fail fast if daemon itself lacks ANTIGRAVITY_CSRF_TOKEN — NEVER call proxied callConversationRpc (prevents recursive conv_rpc fork bomb!)
+    if (!getConversationServiceConfig().available) {
+      archiveEventFile(
+        filePath,
+        false,
+        { error: "ConversationService unavailable in hub-daemon (ANTIGRAVITY_CSRF_TOKEN not set)" },
+        globalDataDir
+      );
+      return;
+    }
     try {
-      const data = await callConversationRpc(ev.method, ev.body || {}, globalDataDir);
+      const data = await callConversationRpcDirect(ev.method, ev.body || {});
       // Immediately register thread conversation inside daemon to eliminate IPC race before SessionStart hook
       if (ev.method === "CreateConversation" && ev.registerThread?.projectKey && ev.registerThread?.threadId) {
         const createdId = data?.conversation?.id || data?.id;
@@ -922,11 +961,14 @@ async function handleEvent(filePath) {
     }
 
     // Coalesce multiple queued wake_coordinator callbacks for the SAME Coordinator once it turns idle
-    // Respect each otherEv's own project paused state and cap total message size under Win32 CreateProcess limits!
+    // Respect each otherEv's own project paused/expired state and cap total message size under Win32 CreateProcess / cmd.exe limits!
+    const isWinBatchApi = process.platform === "win32" && /\.(cmd|bat)$/i.test(agentApi.path || "");
+    const maxCmdMsgChars = isWinBatchApi ? MAX_WIN_BATCH_CMD_MSG_CHARS : MAX_WIN_CMD_MSG_CHARS;
     const coalesced = [];
     let batchCharBudget = String(ev.message || "").length;
     if (!isThreadFollowup && !ev.skipIdleCheck) {
       const otherPending = listPendingEventFiles(globalDataDir);
+      const nowMs = Date.now();
       for (const otherPath of otherPending) {
         if (otherPath === filePath || inFlightFiles.has(otherPath) || coalesced.length >= 5) continue;
         const otherEv = readJsonSafe(otherPath, null);
@@ -934,12 +976,14 @@ async function handleEvent(filePath) {
           otherEv &&
           otherEv.type === "wake_coordinator" &&
           otherEv.coordinatorConversationId === convId &&
-          !otherEv.skipIdleCheck
+          !otherEv.skipIdleCheck &&
+          !(otherEv.expiresAt && nowMs > Number(otherEv.expiresAt)) &&
+          !(otherEv.nextRetryAt && nowMs < Number(otherEv.nextRetryAt))
         ) {
           const otherProj = otherEv.projectKey ? getProject(otherEv.projectKey, globalDataDir) : null;
           if (otherProj?.paused && !otherEv.force) continue;
           const addLen = String(otherEv.message || "").length + 120;
-          if (batchCharBudget + addLen > MAX_WIN_CMD_MSG_CHARS) continue;
+          if (batchCharBudget + addLen > maxCmdMsgChars) continue;
           batchCharBudget += addLen;
           inFlightFiles.add(otherPath);
           coalesced.push({ filePath: otherPath, ev: otherEv });
@@ -964,8 +1008,9 @@ async function handleEvent(filePath) {
         `请一次性合并验收以上 ${allBatch.length} 条汇报：统一按需更新 \`MEMORY.md\` / \`memory/topics/\`（\`hub_memory_write\`）、各讨论串状态（\`hub_thread_update\`）与总览看板（\`hub_dashboard_upsert\`），然后仅用一份精炼总览汇报给用户（无需逐条重复；未经用户明确指示禁止自动续派新串）。`
       ].join("\n");
     }
-    if (finalMessage.length > MAX_WIN_CMD_MSG_CHARS + 2000) {
-      finalMessage = finalMessage.slice(0, MAX_WIN_CMD_MSG_CHARS) + "\n\n…(消息过长已截断，详见对应讨论串)…";
+    const hardCap = isWinBatchApi ? MAX_WIN_BATCH_CMD_MSG_CHARS : MAX_WIN_CMD_MSG_CHARS + 2000;
+    if (finalMessage.length > hardCap) {
+      finalMessage = finalMessage.slice(0, Math.max(500, hardCap - 80)) + "\n\n…(消息过长已截断，详见对应讨论串)…";
     }
 
     const cmdArgs = ["send-message"];
@@ -979,14 +1024,19 @@ async function handleEvent(filePath) {
       finalRes = await runAgentApiAsync(agentApi, cmdArgs, 45000);
       const ok = finalRes.status === 0 && !finalRes.error;
       if (!ok) {
-        // Retry transient agentapi failures up to 4 times with backoff instead of dropping up to 6 coalesced callbacks!
+        // Retry transient agentapi failures up to 4 times with backoff across primary + ALL coalesced peers!
         const sendAttempts = (ev.sendAttempts || 0) + 1;
         if (sendAttempts <= 4) {
           const backoffMs = Math.min(20_000, 3000 * sendAttempts);
+          const retryAt = Date.now() + backoffMs;
           ev.sendAttempts = sendAttempts;
-          ev.nextRetryAt = Date.now() + backoffMs;
+          ev.nextRetryAt = retryAt;
           writeJsonAtomic(filePath, ev);
-          // Leave coalesced files untouched in pending/ so they will be retried cleanly too!
+          for (const c of coalesced) {
+            c.ev.sendAttempts = (c.ev.sendAttempts || 0) + 1;
+            c.ev.nextRetryAt = retryAt;
+            try { writeJsonAtomic(c.filePath, c.ev); } catch {}
+          }
           console.error(
             `[hub-daemon] ${ev.type} id=${ev.id} send failed (retry ${sendAttempts}/4 in ${backoffMs}ms): status=${finalRes.status} err=${finalRes.error || finalRes.stderr.slice(0, 160)}`
           );
@@ -1154,7 +1204,7 @@ function pollLoop() {
       }
 
       inFlightFiles.add(f);
-      handleEvent(f)
+      handleEvent(f, ev)
         .catch((e) => console.error(`[hub-daemon] handleEvent error (${path.basename(f)}): ${e?.message || e}`))
         .finally(() => {
           inFlightFiles.delete(f);

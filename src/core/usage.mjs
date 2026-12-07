@@ -27,6 +27,19 @@ const pricingCache = new Map();
 const transcriptStatsCache = new Map();
 const sqliteGraphCache = new Map();
 const sqliteStepsCache = new Map(); // sqlitePath -> { cacheKey, byLower: Map<lowerId, rec|null> }
+const projectUsageSummaryCache = new Map(); // projectKey|defaultDir -> { cacheKey, ts, summary }
+const PROJECT_USAGE_CACHE_TTL_MS = 6000;
+
+export function invalidateProjectUsageCache(projectKey = null) {
+  if (!projectKey) {
+    projectUsageSummaryCache.clear();
+    return;
+  }
+  const prefix = `${projectKey}|`;
+  for (const k of projectUsageSummaryCache.keys()) {
+    if (k.startsWith(prefix)) projectUsageSummaryCache.delete(k);
+  }
+}
 
 function readJsonQuiet(filePath) {
   try {
@@ -427,8 +440,13 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
   if (!cid || !/^[a-zA-Z0-9_-]{6,128}$/.test(cid)) return empty;
 
   const tPath = path.join(brainRoot, cid, ".system_generated", "logs", "transcript.jsonl");
-  const sig = getFileSig(tPath);
-  if (!sig) return empty;
+  let st;
+  try {
+    st = fs.statSync(tPath);
+  } catch {
+    return empty;
+  }
+  const sig = `${Math.trunc(st.mtimeMs)}:${st.size}`;
 
   const cacheKey = `${cid}|${afterStepIndex}|${umInfo?.pricingSig || (umInfo?.available ? umInfo.catalogVersion || "um" : "no-um")}|${brainRoot}`;
   const cached = transcriptStatsCache.get(cacheKey);
@@ -436,19 +454,45 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
     return cached.stats;
   }
 
-  let inputTokens = 0;
-  let cacheReadTokens = 0;
-  let cacheWriteTokens = 0;
-  let outputTokens = 0;
-  let turns = 0;
-  let lastModel = null;
-  let costUsd = 0;
-  let unpricedTokens = 0;
-  const candidateChildUuids = new Set();
-  const subagentToolCallIds = new Set();
+  // Incremental byte-offset read when transcript grew append-only (avoids O(N^2) re-reading multi-MB transcripts)
+  const canResume = Boolean(cached && typeof cached.offset === "number" && st.size >= cached.offset && cached.offset > 0);
+  let inputTokens = canResume ? cached.acc.inputTokens : 0;
+  let cacheReadTokens = canResume ? cached.acc.cacheReadTokens : 0;
+  let cacheWriteTokens = canResume ? cached.acc.cacheWriteTokens : 0;
+  let outputTokens = canResume ? cached.acc.outputTokens : 0;
+  let turns = canResume ? cached.acc.turns : 0;
+  let lastModel = canResume ? cached.acc.lastModel : null;
+  let costUsd = canResume ? cached.acc.costUsd : 0;
+  let unpricedTokens = canResume ? cached.acc.unpricedTokens : 0;
+  const candidateChildUuids = new Set(canResume ? cached.acc.candidateChildUuids : []);
+  const subagentToolCallIds = new Set(canResume ? cached.acc.subagentToolCallIds : []);
+  let nextOffset = canResume ? cached.offset : 0;
 
+  let fd = -1;
   try {
-    const raw = fs.readFileSync(tPath, "utf8");
+    const startOff = nextOffset;
+    const readLen = st.size - startOff;
+    let raw = "";
+    if (readLen > 0) {
+      const buf = Buffer.alloc(readLen);
+      fd = fs.openSync(tPath, "r");
+      let got = 0;
+      while (got < readLen) {
+        const n = fs.readSync(fd, buf, got, readLen - got, startOff + got);
+        if (n <= 0) break;
+        got += n;
+      }
+      const chunk = buf.subarray(0, got).toString("utf8");
+      const lastNl = chunk.lastIndexOf("\n");
+      if (lastNl >= 0) {
+        raw = chunk.slice(0, lastNl);
+        nextOffset = startOff + Buffer.byteLength(chunk.slice(0, lastNl + 1), "utf8");
+      } else {
+        // Complete single line without trailing newline: parse it, keep nextOffset at startOff unless file is tiny
+        raw = chunk;
+        nextOffset = startOff;
+      }
+    }
     const selfLower = cid.toLowerCase();
     for (const line of raw.split(/\r?\n/)) {
       if (!line) continue;
@@ -541,7 +585,12 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
         }
       }
     }
-  } catch {}
+  } catch {
+  } finally {
+    if (fd >= 0) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
 
   const childConversationIds = [];
   for (const childId of candidateChildUuids) {
@@ -568,7 +617,23 @@ function parseTranscriptUsage(conversationId, umInfo, { brainRoot = DEFAULT_BRAI
   if (transcriptStatsCache.size > 600) {
     transcriptStatsCache.clear();
   }
-  transcriptStatsCache.set(cacheKey, { sig, stats });
+  transcriptStatsCache.set(cacheKey, {
+    sig,
+    offset: nextOffset,
+    acc: {
+      inputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      outputTokens,
+      turns,
+      lastModel,
+      costUsd,
+      unpricedTokens,
+      candidateChildUuids: Array.from(candidateChildUuids),
+      subagentToolCallIds: Array.from(subagentToolCallIds)
+    },
+    stats
+  });
   return stats;
 }
 
@@ -750,6 +815,32 @@ export function computeConversationUsage(conversationId, umInfo, opts = {}) {
 export function computeProjectUsageSummary(proj, opts = {}) {
   const umInfo = loadOptionalUsageMonitorPricing(opts);
   const brainRoot = opts.brainRoot || DEFAULT_BRAIN_ROOT;
+  const hubPaths = getProjectHubPaths(proj.defaultDir);
+  const dbSig = `${getFileSig(hubPaths.stateDb)}|${getFileSig(`${hubPaths.stateDb}-wal`)}`;
+  const sqliteSig = umInfo?.sqliteAvailable
+    ? `${getFileSig(umInfo.sqlitePath)}|${getFileSig(`${umInfo.sqlitePath}-wal`)}`
+    : "no-sq";
+  const summarySlotKey = `${proj.key}|${proj.defaultDir}`;
+  const summaryCacheKey = [
+    proj.coordinatorConversationId || "",
+    dbSig,
+    sqliteSig,
+    umInfo?.pricingSig || "",
+    brainRoot,
+    opts.umDataDir || "",
+    opts.umPluginDir || "",
+    Array.isArray(opts.threads) ? `t:${opts.threads.length}:${opts.threads[0]?.updatedAt || ""}` : "",
+    Array.isArray(opts.artifacts) ? `a:${opts.artifacts.length}` : "",
+    Array.isArray(opts.pinned) ? `p:${opts.pinned.length}` : ""
+  ].join("|");
+
+  if (!opts.refresh) {
+    const cached = projectUsageSummaryCache.get(summarySlotKey);
+    if (cached && cached.cacheKey === summaryCacheKey && Date.now() - cached.ts < PROJECT_USAGE_CACHE_TTL_MS) {
+      return cached.summary;
+    }
+  }
+
   const threads = Array.isArray(opts.threads)
     ? opts.threads
     : listThreads(proj.defaultDir, { includeResolved: true });
@@ -974,7 +1065,7 @@ export function computeProjectUsageSummary(proj, opts = {}) {
   } catch {}
   const filesCount = pinnedFilesCount + artifactsCount;
 
-  return {
+  const summary = {
     projectKey: proj.key,
     projectName: proj.name,
     usageMonitorInstalled: umInfo.available,
@@ -1004,4 +1095,11 @@ export function computeProjectUsageSummary(proj, opts = {}) {
     },
     items
   };
+  if (projectUsageSummaryCache.size > 32) projectUsageSummaryCache.clear();
+  projectUsageSummaryCache.set(summarySlotKey, {
+    cacheKey: summaryCacheKey,
+    ts: Date.now(),
+    summary
+  });
+  return summary;
 }

@@ -26,6 +26,15 @@ export const THREAD_MODES = [
     description: "原生多代理蜂群模式：仅限用户明确授权时启用，读取 native_swarm 技能并拉起多 Worker 看板并行协作（配额消耗较高）"
   },
   {
+    id: "workflow",
+    cmd: "/workflow",
+    label: "动态工作流",
+    shortLabel: "Workflow",
+    tone: "teal",
+    quotaHeavy: false,
+    description: "确定性多代理动态工作流：读取 run-workflow 技能并用 Python 脚本编排 parallel/pipeline/phase 批量子代理"
+  },
+  {
     id: "plan",
     cmd: "/plan",
     label: "先出方案",
@@ -96,6 +105,9 @@ export const THREAD_MODE_MAP = new Map(THREAD_MODES.map((m) => [m.id, m]));
 const MODE_ALIASES = new Map([
   ["goal", "goal"],
   ["swarm", "swarm"],
+  ["workflow", "workflow"],
+  ["run-workflow", "workflow"],
+  ["run_workflow", "workflow"],
   ["plan", "plan"],
   ["boost", "boost"],
   ["grill-me", "grill-me"],
@@ -137,6 +149,10 @@ export function getBuiltinSwarmSkillPaths() {
     swarmSkillPath: path.join(builtinRoot, "native_swarm", "SKILL.md"),
     swarmPaneSkillPath: path.join(builtinRoot, "swarm_pane", "SKILL.md")
   };
+}
+
+export function getBuiltinWorkflowSkillPath() {
+  return path.join(os.homedir(), ".gemini", "antigravity", "builtin", "skills", "run-workflow", "SKILL.md");
 }
 
 function readSkillNameFromMd(skillMdPath) {
@@ -340,6 +356,7 @@ export function buildInitialModeMeta({ modes = [], skills = [], goalMaxRounds, p
   }
 
   return {
+    ...prev,
     modesRev: Number(prev.modesRev || 0) + 1,
     skills: [...mergedSkillsMap.values()],
     ...(goal ? { goal } : {})
@@ -366,12 +383,18 @@ export function formatModesSummaryLine(modes = [], skills = []) {
   return parts.join(" + ");
 }
 
+export function stripMarkdownCode(text) {
+  return String(text || "")
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/`[^`\n]+`/g, "");
+}
+
 export function hasGoalCompleteMarker(text) {
-  return /<!--\s*GOAL_COMPLETE\s*-->/i.test(String(text || ""));
+  return /<!--\s*GOAL_COMPLETE\s*-->/i.test(stripMarkdownCode(text));
 }
 
 export function hasGoalCancelledMarker(text) {
-  return /<!--\s*GOAL_CANCELLED\s*-->/i.test(String(text || ""));
+  return /<!--\s*GOAL_CANCELLED\s*-->/i.test(stripMarkdownCode(text));
 }
 
 export function stripGoalMarkers(text) {
@@ -422,6 +445,21 @@ export function buildThreadModesProtocolText({ modes = [], modeMeta = {} } = {})
       ]
         .filter(Boolean)
         .join("\n")
+    );
+  }
+
+  if (activeModes.includes("workflow")) {
+    const workflowSkillPath = getBuiltinWorkflowSkillPath();
+    const hasWorkflowSkill = fs.existsSync(workflowSkillPath);
+    blocks.push(
+      [
+        `### /workflow — 原生动态工作流编排模式 (\`run_workflow\`)`,
+        `- 用户已为本讨论串启用 **\`/workflow\`** 模式：使用 Antigravity 原生 \`run_workflow\` 工具编写确定性 Python 编排脚本，以 \`parallel\` / \`pipeline\` / \`phase\` + \`agent\` / \`call_tool\` 高效扇出并聚合批量独立或分阶段任务。`,
+        hasWorkflowSkill
+          ? `- <SKILL>在编写或运行工作流脚本之前，请先调用 \`read_file\` 阅读内置技能规范：\`${workflowSkillPath}\`</SKILL>`
+          : `- 请先查阅 \`~/.gemini/antigravity/builtin/skills/run-workflow/SKILL.md\` 并使用 \`run_workflow\` 执行确定性 Python 编排。`,
+        `- 扇出独立目标并行处理、分阶段汇总核验，最后输出精炼 \`[HUB_SUMMARY: ...]\`${activeModes.includes("goal") ? " 与 `<!-- GOAL_COMPLETE -->`" : ""}。`
+      ].join("\n")
     );
   }
 

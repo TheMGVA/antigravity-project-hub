@@ -123,7 +123,7 @@ export function getFileSig(filePath) {
   }
 }
 
-export function withFileLockSync(lockPath, fn, { timeoutMs = 4000, staleMs = 15000 } = {}) {
+export function withFileLockSync(lockPath, fn, { timeoutMs = 6000, staleMs = 15000 } = {}) {
   ensureDir(path.dirname(lockPath));
   const deadline = Date.now() + timeoutMs;
   let acquired = false;
@@ -143,7 +143,12 @@ export function withFileLockSync(lockPath, fn, { timeoutMs = 4000, staleMs = 150
         try {
           const st = fs.statSync(lockPath);
           if (Date.now() - st.mtimeMs > staleMs) {
-            try { fs.unlinkSync(lockPath); } catch {}
+            // Atomic rename-then-unlink prevents two waiters from deleting a fresh lock acquired by the winner
+            const staleTmp = `${lockPath}.stale.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+            try {
+              fs.renameSync(lockPath, staleTmp);
+              try { fs.unlinkSync(staleTmp); } catch {}
+            } catch {}
             continue;
           }
         } catch {
@@ -153,17 +158,18 @@ export function withFileLockSync(lockPath, fn, { timeoutMs = 4000, staleMs = 150
         sleepSync(12 + (process.pid % 11));
         continue;
       }
-      // Unexpected filesystem error -> fall through safely without deadlocking
-      break;
+      throw e;
     }
+  }
+
+  if (!acquired) {
+    throw new Error(`Lock timeout after ${timeoutMs}ms: ${lockPath}`);
   }
 
   try {
     return fn();
   } finally {
-    if (acquired) {
-      try { fs.unlinkSync(lockPath); } catch {}
-    }
+    try { fs.unlinkSync(lockPath); } catch {}
   }
 }
 
@@ -191,6 +197,25 @@ export function isPathWithin(targetPath, rootPath) {
   if (target === root) return true;
   const prefix = root.endsWith("/") ? root : root + "/";
   return target.startsWith(prefix);
+}
+
+export function resolveRealpathOrNearest(p) {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    const tail = [];
+    let cur = abs;
+    while (true) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs;
+      tail.unshift(path.basename(cur));
+      cur = parent;
+      try {
+        return path.join(fs.realpathSync(cur), ...tail);
+      } catch {}
+    }
+  }
 }
 
 export function nowIso() {

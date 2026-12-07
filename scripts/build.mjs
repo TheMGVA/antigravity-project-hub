@@ -7,6 +7,23 @@ import { buildUiBundle } from "./build_ui.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 
+const stripZodLocalesPlugin = {
+  name: "strip-zod-locales",
+  setup(build) {
+    build.onResolve({ filter: /locales\/index\.js$|\/locales$/ }, (args) => {
+      if (args.importer && args.importer.includes("zod")) {
+        return { path: "zod-locales-stub", namespace: "zod-stub" };
+      }
+      return undefined;
+    });
+    build.onLoad({ filter: /.*/, namespace: "zod-stub" }, () => ({
+      contents: 'export { default as en } from "./en.js"; export { default as zhCN } from "./zh-CN.js";',
+      resolveDir: path.join(repoRoot, "node_modules", "zod", "v4", "locales"),
+      loader: "js"
+    }));
+  }
+};
+
 export async function buildServerBundle() {
   const distDir = path.join(repoRoot, "dist");
   fs.mkdirSync(distDir, { recursive: true });
@@ -21,7 +38,9 @@ export async function buildServerBundle() {
       platform: "node",
       format: "esm",
       target: ["node22"],
-      minifySyntax: true,
+      minify: true,
+      legalComments: "none",
+      plugins: [stripZodLocalesPlugin],
       external: ["node:*"],
       banner: {
         js: [

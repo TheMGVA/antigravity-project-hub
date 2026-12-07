@@ -14,7 +14,7 @@ export function isConversationApiAvailable(globalDataDir) {
   return Boolean(ds.alive && ds.status?.conversationServiceAvailable);
 }
 
-async function callConversationRpcDirect(method, body, timeoutMs = DIRECT_RPC_TIMEOUT_MS) {
+export async function callConversationRpcDirect(method, body, timeoutMs = DIRECT_RPC_TIMEOUT_MS) {
   const { address, csrfToken } = getConversationServiceConfig();
   if (!csrfToken) {
     throw new Error("ANTIGRAVITY_CSRF_TOKEN is not available in this process environment");

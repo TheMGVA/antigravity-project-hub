@@ -7,13 +7,21 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 
 export async function buildUiBundle() {
-  const css = fs.readFileSync(path.join(repoRoot, "src", "ui", "styles.css"), "utf8");
+  const rawCss = fs.readFileSync(path.join(repoRoot, "src", "ui", "styles.css"), "utf8");
+  const cssBuilt = await esbuild.transform(rawCss, {
+    loader: "css",
+    minify: true,
+    legalComments: "none"
+  });
+  const css = cssBuilt.code;
   const built = await esbuild.build({
     entryPoints: [path.join(repoRoot, "src", "ui", "app.js")],
     bundle: true,
     format: "iife",
     target: ["chrome120"],
     minify: true,
+    legalComments: "none",
+    drop: ["debugger"],
     write: false
   });
   const js = built.outputFiles[0].text;
