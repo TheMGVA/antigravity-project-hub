@@ -270,7 +270,7 @@ async function fetchBufferWithTimeout(url, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
   }
 }
 
-async function waitForQuietQueue(globalDataDir, maxWaitMs = 3500) {
+async function waitForQuietQueue(globalDataDir, maxWaitMs = 600) {
   const pendingDir = path.join(resolveGlobalDataDir(globalDataDir), "queue", "pending");
   const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline) {
@@ -278,19 +278,63 @@ async function waitForQuietQueue(globalDataDir, maxWaitMs = 3500) {
       if (!fs.existsSync(pendingDir)) return true;
       const pendingFiles = fs.readdirSync(pendingDir).filter((f) => f.endsWith(".json"));
       if (pendingFiles.length === 0) return true;
+      // Only wait for active RPC/updater calls; never block MCP reload on background wake_coordinator retries
+      let hasBlocking = false;
+      for (const f of pendingFiles) {
+        const ev = readJsonSafe(path.join(pendingDir, f), null);
+        if (!ev || ev.type === "updater_action" || ev.type === "conv_rpc") {
+          hasBlocking = true;
+          break;
+        }
+      }
+      if (!hasBlocking) return true;
     } catch {
       return true;
     }
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 80));
   }
   return false;
+}
+
+export function markPostUpdateMcpRefreshed({
+  ok = true,
+  globalDataDir = null,
+  rootDir = DEFAULT_PLUGIN_ROOT
+} = {}) {
+  try {
+    const dir = resolveGlobalDataDir(globalDataDir);
+    const saved = readJsonSafe(path.join(dir, "update-status.json"), null) || {};
+    const prevResult = saved.lastUpdateResult || lastUpdateResult || {};
+    const nextResult = {
+      ...prevResult,
+      ok: prevResult.ok !== false,
+      mcpServerRefreshed: Boolean(ok),
+      mcpReloadScheduled: false,
+      mcpRefreshedAtMs: Date.now()
+    };
+    lastUpdateResult = nextResult;
+    const base = getUpdateSnapshot(dir, rootDir);
+    persistUpdateStatus(
+      {
+        ...saved,
+        ...base,
+        updating: false,
+        lastUpdateResult: nextResult
+      },
+      dir
+    );
+    return nextResult;
+  } catch {
+    return null;
+  }
 }
 
 export async function refreshProjectHubMcpServer({
   serverName = "project-hub_hub",
   timeoutMs = 6000,
   globalDataDir = null,
-  waitQuietMs = 0
+  waitQuietMs = 0,
+  retries = 1
 } = {}) {
   const lsAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || "").trim();
   const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || "").trim();
@@ -301,29 +345,38 @@ export async function refreshProjectHubMcpServer({
     await waitForQuietQueue(globalDataDir, waitQuietMs);
   }
   const url = `http://${lsAddr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers`;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  timer.unref?.();
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-codeium-csrf-token": csrf
-      },
-      body: JSON.stringify({ serverName }),
-      signal: ctrl.signal
-    });
-    if (!res.ok) {
+  const maxAttempts = Math.max(1, Math.min(3, Number(retries) || 1));
+  let lastFail = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    timer.unref?.();
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-codeium-csrf-token": csrf
+        },
+        body: JSON.stringify({ serverName }),
+        signal: ctrl.signal
+      });
+      if (res.ok) {
+        return { ok: true, status: res.status, serverName, attempt };
+      }
       const txt = await res.text().catch(() => "");
-      return { ok: false, status: res.status, error: txt.slice(0, 200) || `HTTP ${res.status}` };
+      lastFail = { ok: false, status: res.status, error: txt.slice(0, 200) || `HTTP ${res.status}`, attempt };
+    } catch (e) {
+      lastFail = { ok: false, error: e?.message || "RefreshMcpServers failed", attempt };
+    } finally {
+      clearTimeout(timer);
     }
-    return { ok: true, status: res.status, serverName };
-  } catch (e) {
-    return { ok: false, error: e?.message || "RefreshMcpServers failed" };
-  } finally {
-    clearTimeout(timer);
+    if (attempt < maxAttempts) {
+      await new Promise((r) => setTimeout(r, 450));
+    }
   }
+  return lastFail || { ok: false, error: "RefreshMcpServers failed" };
 }
 
 function parseVersionFromReleaseLocation(locationHeader, repo) {
@@ -792,6 +845,22 @@ const ATOMIC_CRITICAL_FILES = new Set([
   "dist/app.html"
 ]);
 
+function copySidecarJsonPreservingRev(srcPath, dstPath) {
+  try {
+    const incoming = JSON.parse(fs.readFileSync(srcPath, "utf8").replace(/^\uFEFF/, ""));
+    if (fs.existsSync(dstPath)) {
+      const existing = JSON.parse(fs.readFileSync(dstPath, "utf8").replace(/^\uFEFF/, ""));
+      const prevRev = existing?.env?.PROJECT_HUB_DAEMON_REV;
+      if (prevRev) {
+        incoming.env = { ...(incoming.env || {}), PROJECT_HUB_DAEMON_REV: prevRev };
+      }
+    }
+    writeJsonAtomic(dstPath, incoming);
+    return;
+  } catch {}
+  copyFileAtomic(srcPath, dstPath);
+}
+
 function copyPluginTree(srcRoot, dstRoot) {
   const deferredCritical = [];
   const walkCopy = (curSrc, curDst, relPrefix = "") => {
@@ -807,6 +876,10 @@ function copyPluginTree(srcRoot, dstRoot) {
         walkCopy(srcPath, dstPath, rel);
       } else if (ATOMIC_CRITICAL_FILES.has(rel)) {
         deferredCritical.push([srcPath, dstPath]);
+      } else if (rel === "sidecars/hub-daemon/sidecar.json") {
+        // Preserve existing PROJECT_HUB_DAEMON_REV during file copy so macOS FSEvents does NOT
+        // restart hub-daemon prematurely before deferred RefreshMcpServers finishes!
+        copySidecarJsonPreservingRev(srcPath, dstPath);
       } else if (/\.(?:mjs|js|json)$/i.test(entry.name)) {
         copyFileAtomic(srcPath, dstPath);
       } else {
@@ -859,7 +932,7 @@ async function tryGitFastForwardUpdate(targetRoot, currentVersion) {
 function schedulePostUpdateReload({
   globalDataDir,
   targetRoot = DEFAULT_PLUGIN_ROOT,
-  delayMs = 1200,
+  delayMs = 500,
   restartDaemon = true,
   stampRev = false
 } = {}) {
@@ -867,17 +940,13 @@ function schedulePostUpdateReload({
   // so the in-flight app_updater_action tool call completes cleanly with ZERO broken-pipe / MCP error!
   const timer = setTimeout(async () => {
     try {
-      await waitForQuietQueue(globalDataDir, 3500);
-      const mcpRes = await refreshProjectHubMcpServer({ globalDataDir });
-      if (lastUpdateResult && lastUpdateResult.ok) {
-        lastUpdateResult = {
-          ...lastUpdateResult,
-          mcpServerRefreshed: Boolean(mcpRes?.ok),
-          mcpReloadScheduled: false
-        };
-        const snap = getUpdateSnapshot(globalDataDir, targetRoot);
-        persistUpdateStatus({ ...snap, updating: false }, globalDataDir);
-      }
+      await waitForQuietQueue(globalDataDir, 600);
+      const mcpRes = await refreshProjectHubMcpServer({ globalDataDir, retries: 2 });
+      markPostUpdateMcpRefreshed({
+        ok: Boolean(mcpRes?.ok),
+        globalDataDir,
+        rootDir: targetRoot
+      });
       if (stampRev) {
         stampSidecarRev(targetRoot);
       }
@@ -887,7 +956,7 @@ function schedulePostUpdateReload({
         try {
           hotRestartCallback();
         } catch {}
-      }, 800).unref?.();
+      }, 450).unref?.();
     }
   }, delayMs);
   timer.unref?.();
@@ -906,7 +975,12 @@ export async function performPluginUpdate({
     const isLiveRoot = path.resolve(targetRoot) === path.resolve(DEFAULT_PLUGIN_ROOT);
 
     persistUpdateStatus(
-      { ...getUpdateSnapshot(globalDataDir, targetRoot), updating: true, updatingStartedAtMs: Date.now() },
+      {
+        ...getUpdateSnapshot(globalDataDir, targetRoot),
+        updating: true,
+        updatingStartedAtMs: Date.now(),
+        updatingFromVersion: previousVersion
+      },
       globalDataDir
     );
 
@@ -943,7 +1017,7 @@ export async function performPluginUpdate({
           schedulePostUpdateReload({
             globalDataDir,
             targetRoot,
-            delayMs: 1200,
+            delayMs: 500,
             restartDaemon: true,
             stampRev: false
           });
@@ -1078,7 +1152,7 @@ export async function performPluginUpdate({
           schedulePostUpdateReload({
             globalDataDir,
             targetRoot,
-            delayMs: 1200,
+            delayMs: 500,
             restartDaemon: true,
             stampRev: true
           });
@@ -1157,11 +1231,11 @@ export async function handleUpdaterAction(data = {}, { globalDataDir, rootDir = 
     if (!canRefresh) {
       return { ok: false, skipped: true, reason: "missing_ls_env", ...readPersistedUpdateStatus(globalDataDir, rootDir) };
     }
-    // Defer RefreshMcpServers by 900ms so this MCP tool call returns cleanly before project-hub_hub restarts
+    // Defer RefreshMcpServers by 450ms so this MCP tool call returns cleanly before project-hub_hub restarts
     schedulePostUpdateReload({
       globalDataDir,
       targetRoot: rootDir,
-      delayMs: 900,
+      delayMs: 450,
       restartDaemon: false,
       stampRev: false
     });

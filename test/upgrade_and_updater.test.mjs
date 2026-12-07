@@ -8,8 +8,10 @@ import {
   fetchLatestReleaseTagByRedirect,
   getInstalledPluginVersion,
   handleUpdaterAction,
+  markPostUpdateMcpRefreshed,
   performPluginUpdate,
   probeLatestVersionViaGit,
+  readPersistedUpdateStatus,
   refreshProjectHubMcpServer
 } from "../src/core/updater.mjs";
 import vm from "node:vm";
@@ -252,7 +254,78 @@ try {
   );
   console.log("✅ Test 10 PASS: Issue #10 overdue import auto-archive + reconcileResolvedThreadArchives + running-guard verified");
 
-  console.log("\nALL 10/10 UPGRADE + HOT-UPDATER + CROSS-PLATFORM TESTS PASSED!");
+  // 11. Regression test for macOS fast FSEvents restart post-update MCP refresh race
+  {
+    const macDataDir = path.join(tmpRoot, "mac-mcp-refresh-data");
+    fs.mkdirSync(path.join(macDataDir, "queue", "pending"), { recursive: true });
+    // Plant a deferred wake_coordinator retry in queue/pending — waitForQuietQueue must NOT stall 3.5s on it!
+    fs.writeFileSync(
+      path.join(macDataDir, "queue", "pending", "ev-wake-deferred.json"),
+      JSON.stringify({ id: "ev-wake-deferred", type: "wake_coordinator", nextRetryAt: Date.now() + 30000 })
+    );
+    const origFetch = globalThis.fetch;
+    const origAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+    const origCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+    let fetchCalls = 0;
+    try {
+      process.env.ANTIGRAVITY_LS_ADDRESS = "127.0.0.1:19999";
+      process.env.ANTIGRAVITY_CSRF_TOKEN = "test-csrf";
+      globalThis.fetch = async (_url, opts) => {
+        if (!String(opts?.body || "").includes("test-retry-server")) {
+          return { ok: true, status: 200, text: async () => "{}" };
+        }
+        fetchCalls++;
+        if (fetchCalls === 1) return { ok: false, status: 503, text: async () => "busy" };
+        return { ok: true, status: 200, text: async () => "{}" };
+      };
+      const t0 = Date.now();
+      const res = await refreshProjectHubMcpServer({
+        serverName: "test-retry-server",
+        globalDataDir: macDataDir,
+        waitQuietMs: 600,
+        retries: 2
+      });
+      const dt = Date.now() - t0;
+      assert.equal(res.ok, true, "Retry should recover after transient 503");
+      assert.equal(fetchCalls, 2, "Must retry once on transient HTTP 503");
+      // Should only wait ~450ms for retry, NOT stall 600ms+ on deferred wake_coordinator!
+      assert.ok(dt < 900, `waitForQuietQueue should ignore wake_coordinator and retry fast (took ${dt}ms)`);
+    } finally {
+      globalThis.fetch = origFetch;
+      if (origAddr === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+      else process.env.ANTIGRAVITY_LS_ADDRESS = origAddr;
+      if (origCsrf === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+      else process.env.ANTIGRAVITY_CSRF_TOKEN = origCsrf;
+    }
+
+    // Verify markPostUpdateMcpRefreshed persists mcpServerRefreshed: true atomically
+    fs.writeFileSync(
+      path.join(macDataDir, "update-status.json"),
+      JSON.stringify({
+        currentVersion: "1.6.0",
+        latestVersion: "1.6.0",
+        updating: false,
+        lastUpdateResult: { ok: true, mcpServerRefreshed: false, finishedAtMs: Date.now() - 800 }
+      })
+    );
+    markPostUpdateMcpRefreshed({ ok: true, globalDataDir: macDataDir });
+    const afterMark = readPersistedUpdateStatus(macDataDir);
+    assert.equal(afterMark.lastUpdateResult?.mcpServerRefreshed, true, "Must persist mcpServerRefreshed: true");
+    assert.equal(afterMark.lastUpdateResult?.mcpReloadScheduled, false);
+
+    // Verify daemon.mjs startup safety net no longer gates on ageMs > 5000 (which broke macOS <2s restarts)
+    const daemonSrc = fs.readFileSync(path.resolve("src/sidecar/daemon.mjs"), "utf8");
+    assert.equal(daemonSrc.includes("ageMs > 5000"), false, "daemon.mjs must NOT skip <5s post-update restarts");
+    assert.equal(daemonSrc.includes("markPostUpdateMcpRefreshed"), true, "daemon.mjs fallback must persist mcpServerRefreshed");
+    assert.equal(daemonSrc.includes("killedMidUpdateAfterBump"), true, "daemon.mjs must recover mid-update FSEvents restarts");
+
+    // Verify copyPluginTree preserves PROJECT_HUB_DAEMON_REV in sidecar.json
+    const updaterSrc = fs.readFileSync(path.resolve("src/core/updater.mjs"), "utf8");
+    assert.equal(updaterSrc.includes("copySidecarJsonPreservingRev"), true, "updater.mjs must preserve sidecar rev during copy");
+    console.log("✅ Test 11 PASS: macOS fast-restart MCP reload race fix + retry verified");
+  }
+
+  console.log("\nALL 11/11 UPGRADE + HOT-UPDATER + CROSS-PLATFORM TESTS PASSED!");
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

@@ -30,7 +30,9 @@ import {
 import { matchesCron, minuteSlotKey } from "../core/cron.mjs";
 import { getFileSig, getProjectHubPaths, nowIso, readJsonSafe, resolveGlobalDataDir, writeJsonAtomic } from "../core/paths.mjs";
 import {
+  compareSemver,
   handleUpdaterAction,
+  markPostUpdateMcpRefreshed,
   maybeRunBackgroundUpdateCycle,
   readPersistedUpdateStatus,
   refreshProjectHubMcpServer,
@@ -551,15 +553,40 @@ registerHotRestartHandler(() => {
   process.exit(0);
 });
 
-// Safety net for Issue #1: only refresh MCP on startup if a recent update did NOT finish its scheduled refresh
+// Safety net for fast OS-watcher restarts (especially macOS FSEvents):
+// If hub-daemon restarted right after files were updated — BEFORE the previous daemon's deferred
+// RefreshMcpServers timer could fire — immediately finish refreshing project-hub_hub and persist the flag!
 try {
   const persistedUpd = readPersistedUpdateStatus(globalDataDir);
+  const rawUpd = readJsonSafe(path.join(globalDataDir, "update-status.json"), null);
   const lr = persistedUpd?.lastUpdateResult;
-  const ageMs = Date.now() - (lr?.finishedAtMs || 0);
-  if (lr?.ok && !lr?.mcpServerRefreshed && ageMs > 5000 && ageMs < 120_000) {
-    refreshProjectHubMcpServer({ globalDataDir, waitQuietMs: 2500 })
-      .then((r) => console.log(`[hub-daemon] post-update fallback MCP refresh result:`, JSON.stringify(r)))
-      .catch(() => {});
+  const finishAgeMs = lr?.finishedAtMs ? Date.now() - lr.finishedAtMs : Infinity;
+  const needsFinishedRefresh = Boolean(lr?.ok && !lr?.mcpServerRefreshed && finishAgeMs >= 0 && finishAgeMs < 120_000);
+  // Also catch the rare millisecond window where git pull / copyPluginTree triggered an instant FSEvents kill
+  // right before persistUpdateStatus({ updating: false, lastUpdateResult }) completed
+  const startAgeMs = rawUpd?.updatingStartedAtMs ? Date.now() - Number(rawUpd.updatingStartedAtMs) : Infinity;
+  const killedMidUpdateAfterBump = Boolean(
+    rawUpd?.updating &&
+      rawUpd?.updatingFromVersion &&
+      persistedUpd?.currentVersion &&
+      compareSemver(persistedUpd.currentVersion, rawUpd.updatingFromVersion) > 0 &&
+      startAgeMs >= 0 &&
+      startAgeMs < 120_000
+  );
+  if (needsFinishedRefresh || killedMidUpdateAfterBump) {
+    const elapsedMs = needsFinishedRefresh ? finishAgeMs : startAgeMs;
+    const graceMs = Math.max(0, 600 - elapsedMs);
+    setTimeout(async () => {
+      try {
+        const latest = readPersistedUpdateStatus(globalDataDir);
+        if (latest?.lastUpdateResult?.mcpServerRefreshed) return;
+        const r = await refreshProjectHubMcpServer({ globalDataDir, waitQuietMs: 600, retries: 2 });
+        console.log(`[hub-daemon] post-update fallback MCP refresh result:`, JSON.stringify(r));
+        if (r?.ok) {
+          markPostUpdateMcpRefreshed({ ok: true, globalDataDir });
+        }
+      } catch {}
+    }, graceMs).unref?.();
   }
 } catch {}
 const prunedInit = pruneRuntimeStorage(globalDataDir);
