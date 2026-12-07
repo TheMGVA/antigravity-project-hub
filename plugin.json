@@ -1,8 +1,8 @@
 {
   "name": "project-hub",
   "displayName": "Project Hub",
-  "version": "1.5.0",
-  "description": "Claude-style Coordinator Project workspace for Google Antigravity: persistent coordinator, one-click upgrade for existing legacy projects, parallel worker threads with in-panel conversation viewer & inline follow-up, collapsible sidebar & smooth motion, serialized auto-wakeup, dual-tier MEMORY.md + topic files with diff hot-sync, multi-folder context, local cron routines, live interactive dashboards, Windows tray & macOS native menu bar icon, and zero-rate-limit GitHub hot-updates with MCP auto-reload.",
+  "version": "1.6.0",
+  "description": "仿照 Claude Desktop 协调者项目打造的 Google Antigravity 本地协作工作台：常驻协调者总控、并行独立讨论串、目录防冲突锁与 Git Worktree 隔离、完工自动验收、双层共享记忆与实时进度看板。",
   "author": {
     "name": "TheMGVA",
     "url": "https://github.com/TheMGVA"

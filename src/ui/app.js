@@ -5,7 +5,7 @@ import {
   applyHostFonts
 } from "./mcp_bridge.js";
 
-const UI_VERSION = "1.5.0";
+const UI_VERSION = "1.6.0";
 const MAX_ATTACHMENTS = 10;
 const app = new App({ name: "Project Hub", version: UI_VERSION }, {}, { autoResize: false });
 
@@ -4685,34 +4685,34 @@ function renderGuideModal() {
   } else if (tab === "features") {
     const feats = [
       {
-        icon: "sparkles",
-        title: "Goal 强制闭环审校",
-        desc: "开启 Goal 模式后，Stop Hook 自动触发多轮自查续跑直至满足验收标准；运行中可随时在面板一键「停止 Goal」。"
-      },
-      {
-        icon: "cpu",
-        title: "Swarm 蜂群 & Workflow 动态编排",
-        desc: "既可授权拉起多 Worker 共享看板协作（Swarm），也可用 Workflow 模式以 Python 脚本确定性编排批量子代理流水线。"
-      },
-      {
-        icon: "lock",
-        title: "scopePaths 引擎级防冲突锁",
-        desc: "PreToolUse Hook 在工具执行前硬拦截越界文件编辑、跨线程范围碰撞、禁止路径写入，并支持高危终端命令二次确认。"
-      },
-      {
-        icon: "shield",
-        title: "自动质检门禁 (Quality Gate)",
-        desc: "在「高级与提醒」配置验收命令（如 npm test / npm run build），改动代码的讨论串完工前自动验证，失败自动带报错续跑修复。"
+        icon: "grid",
+        title: "仿照 Claude Desktop 协调者项目",
+        desc: "每个项目置顶 1 条轻量的协调者主对话负责沟通需求、拆分任务与汇总进展；写代码、查问题、跑测试的重活交给后台独立讨论串并行执行，主对话始终清爽不跑偏。"
       },
       {
         icon: "gitBranch",
-        title: "Git Worktree 分支沙箱隔离",
-        desc: "Git 仓库派发讨论串时一键开启独立 Worktree 分支与目录，互不干扰主工作区，完工在面板直接查看彩色 Diff 并安全合并或清理。"
+        title: "多任务并行不打架（目录锁 + Worktree）",
+        desc: "可为每条讨论串划定负责目录，越界或撞车会自动拦截；Git 项目还可一键开启独立 Worktree 分支和目录，互不干扰主工作区，完工在面板看彩色 Diff 再合并或清理。"
+      },
+      {
+        icon: "shield",
+        title: "完工自动验收 & Goal 闭环自查",
+        desc: "可在项目设置里配一条验收命令（如 npm test），改完代码的讨论串完工前会自动验证，失败则带报错继续修；复杂任务还可开 Goal 闭环审校，或用 Swarm / Workflow 批量协作。"
+      },
+      {
+        icon: "book",
+        title: "跨对话共享记忆与规则管理",
+        desc: "所有讨论串共用长期项目指令和双层共享记忆（MEMORY.md + 专题笔记），任意对话敲定的方案会自动同步到其他对话；项目里的 Rules 与 Skills 也能直接在面板查看和编辑。"
       },
       {
         icon: "eye",
-        title: "富媒体预览 & Rules/Skills 统一管理",
-        desc: "面板原生预览图片、沙箱 HTML、渲染态 Markdown，支持协调者深链直达指定讨论串/看板，并在记忆页一站式编辑项目 Rules 与 Skills。"
+        title: "进度看板、富媒体预览与面板追问",
+        desc: "在侧栏或宽屏三栏里一眼看清所有讨论串，点开即可贴截图、继续追问；支持实时进度看板（打勾直接通知协调者）、图片/HTML/Markdown 原地预览与按串拆分的用量统计。"
+      },
+      {
+        icon: "clock",
+        title: "安静的桌面提醒与本地定时巡查",
+        desc: "后台任务完工、报错或等你拍板时，Windows 任务栏与 macOS 菜单栏会自动提醒并亮出角标，平时不打扰；需要定时汇总或周期检查时，可按需配置本地定时巡查。"
       }
     ];
     content = `
@@ -4759,7 +4759,7 @@ function renderGuideModal() {
         </div>
         <div class="guide-tabs" role="tablist">
           <button class="underline-tab ${tab === "quickstart" ? "active" : ""}" data-act="set-guide-tab" data-tab="quickstart" role="tab" aria-selected="${tab === "quickstart"}">30 秒上手</button>
-          <button class="underline-tab ${tab === "features" ? "active" : ""}" data-act="set-guide-tab" data-tab="features" role="tab" aria-selected="${tab === "features"}">6 大特色能力</button>
+          <button class="underline-tab ${tab === "features" ? "active" : ""}" data-act="set-guide-tab" data-tab="features" role="tab" aria-selected="${tab === "features"}">核心功能</button>
           <button class="underline-tab ${tab === "prompts" ? "active" : ""}" data-act="set-guide-tab" data-tab="prompts" role="tab" aria-selected="${tab === "prompts"}">协调者常用口令</button>
         </div>
         <div class="modal-body">${content}</div>
