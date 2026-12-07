@@ -6,6 +6,7 @@
 
 [![Release](https://img.shields.io/github/v/release/TheMGVA/antigravity-project-hub?style=flat-square&color=18181b)](https://github.com/TheMGVA/antigravity-project-hub/releases/latest)
 [![Platforms](https://img.shields.io/badge/OS-Windows_%7C_macOS_%7C_Linux-52525b?style=flat-square)](#安装)
+[![LINUX DO](https://img.shields.io/badge/Community-LINUX_DO-1c1c1e?style=flat-square)](https://linux.do)
 [![License: MIT](https://img.shields.io/badge/License-MIT-71717a?style=flat-square)](LICENSE)
 
 仿照 **Claude Desktop 协调者项目（Projects）** 的工作方式，为 **Google Antigravity** 做的本地项目管理插件。
@@ -161,6 +162,12 @@ node test/v15_regressions.test.mjs
 
 ---
 
+## 社区与致谢
+
+感谢 [**LINUX DO**](https://linux.do) 社区 —— 真诚、友善、团结、专业，共建你我引以为荣之社区。欢迎前往 [LINUX DO](https://linux.do) 交流使用体验、反馈建议与分享玩法。
+
+---
+
 ## English
 
 **Project Hub** brings a **Claude Desktop Projects-style** coordinator workspace to **Google Antigravity** (Windows, macOS, Linux — zero runtime dependencies, no `npm install` needed).
@@ -172,6 +179,8 @@ node test/v15_regressions.test.mjs
 - **Interactive Panel & Quiet Native Alerts**: Light/Dark wide & 360px aux-pane UI with in-panel follow-up, live checkbox dashboards, image/HTML/Markdown preview, per-thread token/cost breakdown, local Cron routines, and native Windows 11 / macOS / Linux notifications.
 
 Install by cloning into `~/.gemini/config/plugins/project-hub` (or extracting the ZIP from [Releases](https://github.com/TheMGVA/antigravity-project-hub/releases/latest)), restart Antigravity, and tell any project chat: *"Attach this project to Project Hub as Coordinator and open the Project Hub panel."*
+
+Proudly shared with the [LINUX DO](https://linux.do) community.
 
 ## License
 
