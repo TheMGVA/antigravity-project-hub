@@ -114,7 +114,7 @@ const globalDataDir = resolveGlobalDataDir();
 const uiPrefsPath = path.join(globalDataDir, "ui-prefs.json");
 const SERVER_VERSION = (() => {
   const v = getInstalledPluginVersion(pluginRoot);
-  return v && v !== "0.0.0" ? v : "1.6.1";
+  return v && v !== "0.0.0" ? v : "1.6.2";
 })();
 
 function loadUiPrefs() {
