@@ -575,7 +575,7 @@ try {
   );
   if (needsFinishedRefresh || killedMidUpdateAfterBump) {
     const elapsedMs = needsFinishedRefresh ? finishAgeMs : startAgeMs;
-    const graceMs = Math.max(0, 600 - elapsedMs);
+    const graceMs = Math.max(300, 900 - elapsedMs);
     setTimeout(async () => {
       try {
         const latest = readPersistedUpdateStatus(globalDataDir);

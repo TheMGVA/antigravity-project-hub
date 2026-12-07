@@ -888,6 +888,9 @@ const state = {
   installingUpdate: false,
   reloadingMcp: false,
   postUpdateReloadPending: false,
+  postUpdateReloadReady: false,
+  postUpdateTargetVersion: "",
+  autoMcpHealAttempted: false,
   syncingLegacy: false,
   reconcilingArchives: false,
   snapshotEpoch: 0,
@@ -1422,6 +1425,49 @@ async function refreshSnapshot(selectKey = null, { fromPoll = false } = {}) {
   }
 }
 
+let postUpdateReloadTimer = null;
+function beginPostUpdateReloadCountdown(targetVersion = "", waitMs = 2400) {
+  state.postUpdateReloadPending = true;
+  state.postUpdateReloadReady = false;
+  state.postUpdateTargetVersion = String(targetVersion || "").trim();
+  renderAlerts();
+  if (postUpdateReloadTimer) clearTimeout(postUpdateReloadTimer);
+  postUpdateReloadTimer = setTimeout(() => {
+    postUpdateReloadTimer = null;
+    if (!state.postUpdateReloadPending) return;
+    state.postUpdateReloadReady = true;
+    renderAlerts();
+    const verTxt = state.postUpdateTargetVersion ? ` v${state.postUpdateTargetVersion}` : "";
+    showToast(`更新与 MCP 热重载已完成，现在重开一次面板即可使用${verTxt}`);
+  }, waitMs);
+}
+
+function maybeAutoHealServerMismatch(serverVersion) {
+  if (
+    !serverVersion ||
+    compareUiSemver(UI_VERSION, serverVersion) <= 0 ||
+    state.postUpdateReloadPending ||
+    state.reloadingMcp ||
+    state.autoMcpHealAttempted
+  ) {
+    return;
+  }
+  state.autoMcpHealAttempted = true;
+  state.reloadingMcp = true;
+  renderAlerts();
+  callTool("app_updater_action", { action: "refresh_mcp" })
+    .then((res) => {
+      if (res?.ok) {
+        beginPostUpdateReloadCountdown(UI_VERSION, 2000);
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      state.reloadingMcp = false;
+      renderAlerts();
+    });
+}
+
 function applySnapshot(snap, { fromPoll = false } = {}) {
   if (!snap || snap.unchanged) return;
   const sig = computeSnapshotSig(snap);
@@ -1440,6 +1486,7 @@ function applySnapshot(snap, { fromPoll = false } = {}) {
   state.lastSnapSig = sig;
   state.snapshot = snap;
   state.activeKey = snap.activeKey;
+  if (snap.version) maybeAutoHealServerMismatch(snap.version);
   if (projectChanged) {
     resetProjectScopedState();
   }
@@ -2544,9 +2591,16 @@ function renderAlertsInner() {
   const serverVersion = snap?.version || "";
   const hasServerMismatch = Boolean(serverVersion && compareUiSemver(UI_VERSION, serverVersion) > 0);
   if (state.postUpdateReloadPending) {
-    return `
+    const verTxt = state.postUpdateTargetVersion ? ` <strong>v${esc(state.postUpdateTargetVersion)}</strong>` : "";
+    if (state.postUpdateReloadReady) {
+      return `
       <div class="reload-banner">
-        <span>${ic("checkCircle", 14)} 插件正在后台平滑热重载（约 2 秒完成）；请关闭并重新打开一次 Project Hub 面板以加载新版本。</span>
+        <span>${ic("checkCircle", 14)} 更新与 MCP 热重载已完成，现在关闭并重新打开一次 Project Hub 面板即可使用${verTxt || "新版本"}。</span>
+      </div>`;
+    }
+    return `
+      <div class="mismatch-banner">
+        <span>${ic("clock", 14)} 正在后台热重载 MCP 服务端与守护进程（约 2 秒），请稍候提示就绪后再重开面板…</span>
       </div>`;
   }
   if (hasServerMismatch) {
@@ -5498,8 +5552,7 @@ document.addEventListener("click", async (e) => {
       try {
         const res = await callTool("app_updater_action", { action: "refresh_mcp" });
         if (res?.ok) {
-          state.postUpdateReloadPending = true;
-          showToast("已安排后台平滑热重载 MCP（约 1 秒），稍后重开面板即可");
+          beginPostUpdateReloadCountdown(UI_VERSION, 2000);
         } else {
           showToast("请在 Antigravity 的 MCP Servers 设置中重启 project-hub_hub");
         }
@@ -6738,8 +6791,11 @@ document.addEventListener("click", async (e) => {
         const res = await callTool("app_updater_action", { action: "install" });
         if (state.snapshot && res?.pluginUpdate) state.snapshot.pluginUpdate = res.pluginUpdate;
         if (res?.ok && res?.updated) {
-          if (res?.restarting || res?.mcpReloadScheduled) state.postUpdateReloadPending = true;
-          showToast(res.message || `已更新至 v${res.currentVersion}，重开面板即可加载新界面`);
+          if (res?.restarting || res?.mcpReloadScheduled) {
+            beginPostUpdateReloadCountdown(res.currentVersion || "", 2400);
+          } else {
+            showToast(res.message || `已更新至 v${res.currentVersion}，重开面板即可加载新界面`);
+          }
         } else if (res?.ok && !res?.updated) {
           showToast(res.message || `当前已是最新版本 v${res.currentVersion}`);
         } else {
