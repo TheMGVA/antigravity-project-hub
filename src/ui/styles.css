@@ -2937,6 +2937,10 @@ textarea { resize: vertical; line-height: 1.55; }
  * Responsive Breakpoints (1040px Inspector, 820px Settings, 740px Aux Pane, 420px Narrow)
  * ============================================================================ */
 
+@media (min-width: 1040px) {
+  .usage-pill-wrap.hide-when-wide-inspector { display: none; }
+}
+
 @media (max-width: 1039px) {
   .inspector { display: none; }
   .inspector-toggle-btn { display: none; }

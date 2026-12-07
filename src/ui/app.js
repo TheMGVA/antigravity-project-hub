@@ -2186,6 +2186,10 @@ function renderBannerInner() {
   const usageShort = up && up.totalTokens > 0 ? formatCompactTokens(up.totalTokens) : "用量";
   const usageCost = up && up.usageMonitorInstalled && up.displayCost !== null ? ` · ${formatCurrency(up.displayCost, up.currencySymbol)}` : "";
   const showInspectorBtn = Boolean(proj && state.activeView === "project" && state.activeTab === "threads");
+  const inUsageTab = Boolean(
+    proj && state.activeView === "project" && state.activeTab === "memory" && state.settingsSubTab === "usage"
+  );
+  const hideUsageWhenWideInspector = Boolean(showInspectorBtn && !state.inspectorCollapsed);
 
   return `
     <div class="proj-banner-left">
@@ -2229,8 +2233,8 @@ function renderBannerInner() {
 
     <div class="proj-banner-right">
       ${
-        proj && state.activeView === "project"
-          ? `<div class="usage-pill-wrap">
+        proj && state.activeView === "project" && !inUsageTab
+          ? `<div class="usage-pill-wrap ${hideUsageWhenWideInspector ? "hide-when-wide-inspector" : ""}">
               <button class="usage-pill-btn" data-act="toggle-usage-popover" title="查看项目与讨论串 Token / 成本消耗" aria-expanded="${state.showUsagePopover ? "true" : "false"}">
                 ${ic("barChart", 12)}
                 <span>${esc(usageShort)}<span class="usage-pill-cost">${esc(usageCost)}</span></span>
@@ -4634,6 +4638,7 @@ document.addEventListener("click", async (e) => {
     } else if (act === "toggle-inspector") {
       state.inspectorCollapsed = !state.inspectorCollapsed;
       state.inspectorPrefsLoaded = true;
+      if (!state.inspectorCollapsed) state.showUsagePopover = false;
       renderInspector();
       renderPopoversAndHeader();
       callTool("app_set_ui_prefs", { inspectorCollapsed: state.inspectorCollapsed }).catch(() => {});
@@ -5245,7 +5250,9 @@ document.addEventListener("click", async (e) => {
     } else if (act === "set-subtab") {
       state.settingsSubTab = el.dataset.sub;
       state.confirmDeleteKey = null;
+      if (state.settingsSubTab === "usage") state.showUsagePopover = false;
       renderMain();
+      renderPopoversAndHeader();
       if (state.settingsSubTab === "usage" && state.usageDetail?.projectKey !== state.activeKey) {
         await refreshProjectUsage();
       }
