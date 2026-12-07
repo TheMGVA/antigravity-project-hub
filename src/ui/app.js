@@ -2110,7 +2110,6 @@ function renderSidebarInner() {
       </div>
       <div style="display:flex;align-items:center;gap:2px;">
         <button class="icon-btn sm" data-act="toggle-new-proj" title="新建或接入项目" aria-label="新建或接入项目">${ic("plus", 14)}</button>
-        <button class="icon-btn sm" data-act="toggle-rail" title="收起侧边栏" aria-label="收起侧边栏">${ic("sidebar", 14)}</button>
       </div>
     </div>
 
