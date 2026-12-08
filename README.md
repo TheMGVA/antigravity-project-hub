@@ -164,7 +164,7 @@ node test/v15_regressions.test.mjs
 
 ## 社区与致谢
 
-感谢 [**LINUX DO**](https://linux.do) 社区 —— 真诚、友善、团结、专业，共建你我引以为荣之社区。欢迎前往 [LINUX DO](https://linux.do) 交流使用体验、反馈建议与分享玩法。
+感谢 [**LINUX DO**](https://linux.do) 社区 —— 真诚、友善、团结、专业，共建你我引以为荣之社区。欢迎前往 [**LINUX DO 讨论原帖**](https://linux.do/t/topic/3318146) 交流使用体验、反馈建议与分享玩法。
 
 ---
 
@@ -180,7 +180,7 @@ node test/v15_regressions.test.mjs
 
 Install by cloning into `~/.gemini/config/plugins/project-hub` (or extracting the ZIP from [Releases](https://github.com/TheMGVA/antigravity-project-hub/releases/latest)), restart Antigravity, and tell any project chat: *"Attach this project to Project Hub as Coordinator and open the Project Hub panel."*
 
-Proudly shared with the [LINUX DO](https://linux.do) community.
+Proudly shared with the [LINUX DO](https://linux.do) community ([discussion thread](https://linux.do/t/topic/3318146)).
 
 ## License
 
